@@ -100,19 +100,20 @@ struct ParameterParser {
     }
 };
 
-template <typename RawType, typename UserType>
-struct ParameterParser<TrivialParameterBase<RawType, UserType>> {
+template <typename RawType, typename UserType, typename FormatType>
+struct ParameterParser<TrivialParameterBase<RawType, UserType, FormatType>> {
     static UserType Parse(std::string&& str_value) {
-        auto raw_value = openapi::ParseParameter(std::move(str_value), parse::To<RawType>());
-        return Convert(std::move(raw_value), convert::To<UserType>());
+        return impl::RawToUser<TrivialParameterBase<RawType, UserType, FormatType>>(
+            openapi::ParseParameter(std::move(str_value), parse::To<RawType>())
+        );
     }
 };
 
-template <In kIn, char Delimiter, typename RawType, typename UserType>
-struct ParameterParser<ArrayParameterBase<kIn, Delimiter, RawType, UserType>> {
+template <In kIn, char Delimiter, typename RawType, typename UserType, typename FormatType>
+struct ParameterParser<ArrayParameterBase<kIn, Delimiter, RawType, UserType, FormatType>> {
     static auto Parse(std::string&& str_value) {
         std::vector<UserType> result;
-        openapi::ParameterParser<TrivialParameterBase<RawType, UserType>> parser;
+        openapi::ParameterParser<TrivialParameterBase<RawType, UserType, FormatType>> parser;
         constexpr char kDelimiter = Delimiter;
         const auto parts = utils::text::SplitIntoStringViewVector(str_value, std::string_view{&kDelimiter, 1});
 
@@ -124,10 +125,10 @@ struct ParameterParser<ArrayParameterBase<kIn, Delimiter, RawType, UserType>> {
     }
 };
 
-template <char Delimiter, typename RawType, typename UserType>
-struct ParameterParser<ArrayParameterBase<In::kQueryExplode, Delimiter, RawType, UserType>> {
+template <char Delimiter, typename RawType, typename UserType, typename FormatType>
+struct ParameterParser<ArrayParameterBase<In::kQueryExplode, Delimiter, RawType, UserType, FormatType>> {
     static auto Parse(std::vector<std::string>&& str_value) {
-        openapi::ParameterParser<TrivialParameterBase<RawType, UserType>> parser;
+        openapi::ParameterParser<TrivialParameterBase<RawType, UserType, FormatType>> parser;
 
         std::vector<UserType> result;
         result.reserve(str_value.size());
