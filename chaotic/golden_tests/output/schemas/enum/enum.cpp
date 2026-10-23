@@ -207,7 +207,7 @@ Enum::Foo Convert(
     if (result.has_value()) {
         return *result;
     }
-    throw std::runtime_error(fmt::format("Invalid enum value ({}) for type ::ns::Enum::Foo", value));
+    throw std::runtime_error(fmt::format("Invalid enum value ({}), expected one of: {}", value, kFooInEnumMapping.DescribeSecond()));
 }
 
 std::optional<Enum::Foo> TryConvert(
@@ -253,7 +253,7 @@ Enum::Open Convert(
     if (result.has_value()) {
         return *result;
     }
-    throw std::runtime_error(fmt::format("Invalid enum value ({}) for type ::ns::Enum::Open", value));
+    throw std::runtime_error(fmt::format("Invalid enum value ({}), expected one of: {}", value, kOpenInEnumMapping.DescribeSecond()));
 }
 
 std::optional<Enum::Open> TryConvert(

@@ -1809,7 +1809,7 @@ V1LikeTriggerRequest::Animation Convert(
     if (result.has_value()) {
         return *result;
     }
-    throw std::runtime_error(fmt::format("Invalid enum value ({}) for type ::ns::V1LikeTriggerRequest::Animation", value));
+    throw std::runtime_error(fmt::format("Invalid enum value ({}), expected one of: {}", value, kAnimationInV1LikeTriggerRequestMapping.DescribeSecond()));
 }
 
 std::optional<V1LikeTriggerRequest::Animation> TryConvert(
