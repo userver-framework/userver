@@ -116,33 +116,45 @@ struct ParameterParser<TrivialParameterBase<RawType, UserType, FormatType>> {
     }
 };
 
-template <In kIn, char Delimiter, typename RawType, typename UserType, typename FormatType>
-struct ParameterParser<ArrayParameterBase<kIn, Delimiter, RawType, UserType, FormatType>> {
-    static auto Parse(std::string&& str_value) {
-        std::vector<UserType> result;
-        openapi::ParameterParser<TrivialParameterBase<RawType, UserType, FormatType>> parser;
+template <
+    In kIn,
+    char Delimiter,
+    typename RawType,
+    typename UserItemType,
+    typename FormatType,
+    typename ContainerType,
+    typename UserType>
+struct ParameterParser<ArrayParameterBase<kIn, Delimiter, RawType, UserItemType, FormatType, ContainerType, UserType>> {
+    static UserType Parse(std::string&& str_value) {
+        openapi::ParameterParser<TrivialParameterBase<RawType, UserItemType, FormatType>> parser;
         constexpr char kDelimiter = Delimiter;
         const auto parts = utils::text::SplitIntoStringViewVector(str_value, std::string_view{&kDelimiter, 1});
 
-        result.reserve(parts.size());
+        ContainerType result;
         for (const auto part : parts) {
-            result.emplace_back(parser.Parse(std::string{part}));
+            result.insert(result.end(), parser.Parse(std::string{part}));
         }
-        return result;
+        return impl::ConvertIfNeeded<UserType>(std::move(result));
     }
 };
 
-template <char Delimiter, typename RawType, typename UserType, typename FormatType>
-struct ParameterParser<ArrayParameterBase<In::kQueryExplode, Delimiter, RawType, UserType, FormatType>> {
-    static auto Parse(std::vector<std::string>&& str_value) {
-        openapi::ParameterParser<TrivialParameterBase<RawType, UserType, FormatType>> parser;
+template <
+    char Delimiter,
+    typename RawType,
+    typename UserItemType,
+    typename FormatType,
+    typename ContainerType,
+    typename UserType>
+struct ParameterParser<
+    ArrayParameterBase<In::kQueryExplode, Delimiter, RawType, UserItemType, FormatType, ContainerType, UserType>> {
+    static UserType Parse(std::vector<std::string>&& str_value) {
+        openapi::ParameterParser<TrivialParameterBase<RawType, UserItemType, FormatType>> parser;
 
-        std::vector<UserType> result;
-        result.reserve(str_value.size());
+        ContainerType result;
         for (auto&& str_item : str_value) {
-            result.emplace_back(parser.Parse(std::move(str_item)));
+            result.insert(result.end(), parser.Parse(std::move(str_item)));
         }
-        return result;
+        return impl::ConvertIfNeeded<UserType>(std::move(result));
     }
 };
 
