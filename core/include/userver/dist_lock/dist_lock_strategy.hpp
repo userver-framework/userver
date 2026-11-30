@@ -7,6 +7,8 @@
 #include <exception>
 #include <string>
 
+#include <userver/utils/required.hpp>
+
 USERVER_NAMESPACE_BEGIN
 
 namespace dist_lock {
@@ -33,7 +35,7 @@ enum class LockOperationResult {
 /// Parameters for @ref dist_lock::DistLockStrategyBase::ExecuteOperation.
 struct LockOperationOptions {
     /// Duration for which the lock is acquired or refreshed.
-    std::chrono::milliseconds lock_ttl;
+    utils::Required<std::chrono::milliseconds> lock_ttl;
 
     /// Acquisition, refresh, or a read-only liveness check.
     LockOperation operation{LockOperation::kAcquire};

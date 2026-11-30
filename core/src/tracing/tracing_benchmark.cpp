@@ -59,7 +59,9 @@ BENCHMARK(TracingOpentracingCtr);
 void TracingScopeTimeLaps(benchmark::State& state) {
     const logging::DefaultLoggerGuard guard{logging::impl::MakeNoopLoggerForTests()};
     std::vector<std::string> scope_names;
-    for (std::int64_t i = 0; i < state.range(0); ++i) {
+    const auto count = state.range(0);
+    scope_names.reserve(count);
+    for (std::int64_t i = 0; i < count; ++i) {
         scope_names.push_back(fmt::format("attempt.{}.call", i));
     }
 

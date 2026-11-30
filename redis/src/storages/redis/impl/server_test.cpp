@@ -85,18 +85,25 @@ public:
     RedisServerWithPendingUnsubscribe()
         : MockRedisServer(kDbName)
     {
-        using storages::redis::ReplyData;
         RegisterPingHandler();
         RegisterHandlerWithConstReply(
             "SUBSCRIBE",
             {kPendingUnsubscribeChannel},
-            ReplyData::Array{ReplyData("subscribe"), ReplyData(kPendingUnsubscribeChannel), ReplyData(1)}
+            storages::redis::ReplyData::Array{
+                storages::redis::ReplyData("subscribe"),
+                storages::redis::ReplyData(kPendingUnsubscribeChannel),
+                storages::redis::ReplyData(1)
+            }
         );
         const std::string ping_channel{storages::redis::impl::CmdWithArgs::kSubscriberPingChannelName};
         RegisterHandlerWithConstReply(
             "SUBSCRIBE",
             {ping_channel},
-            ReplyData::Array{ReplyData("subscribe"), ReplyData(ping_channel), ReplyData(2)}
+            storages::redis::ReplyData::Array{
+                storages::redis::ReplyData("subscribe"),
+                storages::redis::ReplyData(ping_channel),
+                storages::redis::ReplyData(2)
+            }
         );
     }
 
@@ -199,16 +206,23 @@ bool IsConnected(const storages::redis::impl::Redis& redis) {
 }
 
 void RegisterSubscriptionHandlers(MockRedisServer& server, const std::string& channel) {
-    using storages::redis::ReplyData;
     server.RegisterHandlerWithConstReply(
         "SUBSCRIBE",
         {channel},
-        ReplyData::Array{ReplyData("subscribe"), ReplyData(channel), ReplyData(1)}
+        storages::redis::ReplyData::Array{
+            storages::redis::ReplyData("subscribe"),
+            storages::redis::ReplyData(channel),
+            storages::redis::ReplyData(1)
+        }
     );
     server.RegisterHandlerWithConstReply(
         "UNSUBSCRIBE",
         {channel},
-        ReplyData::Array{ReplyData("unsubscribe"), ReplyData(channel), ReplyData(0)}
+        storages::redis::ReplyData::Array{
+            storages::redis::ReplyData("unsubscribe"),
+            storages::redis::ReplyData(channel),
+            storages::redis::ReplyData(0)
+        }
     );
 }
 
@@ -218,8 +232,7 @@ void CheckSubscriptionsBypassBuffering(
     const std::string& channel,
     storages::redis::impl::ConnectionMode mode
 ) {
-    using namespace storages::redis;
-    const bool has_command_connection = impl::HasCommands(mode);
+    const bool has_command_connection = storages::redis::impl::HasCommands(mode);
     struct Replies {
         engine::SingleConsumerEvent subscribed;
         engine::SingleConsumerEvent unsubscribed;
@@ -230,8 +243,8 @@ void CheckSubscriptionsBypassBuffering(
     const auto replies = std::make_shared<Replies>();
     const auto before_gets = get_handler.GetReplyCount();
     if (has_command_connection) {
-        ASSERT_TRUE(holder.GetConnection(impl::ConnectionKind::kCommand)
-                        ->AsyncCommand(impl::PrepareCommand(
+        ASSERT_TRUE(holder.GetConnection(storages::redis::impl::ConnectionKind::kCommand)
+                        ->AsyncCommand(storages::redis::impl::PrepareCommand(
                             {"GET", "first"},
                             [replies](const auto&, const auto& reply) {
                                 if (!reply->IsOk() || !reply->data.IsString() || reply->data.GetString() != "value") {
@@ -241,8 +254,8 @@ void CheckSubscriptionsBypassBuffering(
                             }
                         )));
     }
-    ASSERT_TRUE(holder.GetConnection(impl::ConnectionKind::kSubscription)
-                    ->AsyncCommand(impl::PrepareCommand(
+    ASSERT_TRUE(holder.GetConnection(storages::redis::impl::ConnectionKind::kSubscription)
+                    ->AsyncCommand(storages::redis::impl::PrepareCommand(
                         {"SUBSCRIBE", channel},
                         [replies](const auto&, const auto& reply) {
                             if (!reply->IsOk() || !reply->data.IsArray()) {
@@ -261,8 +274,8 @@ void CheckSubscriptionsBypassBuffering(
     // The ordinary connection still waits for the second command to reach its threshold.
     EXPECT_EQ(get_handler.GetReplyCount(), before_gets);
     if (has_command_connection) {
-        ASSERT_TRUE(holder.GetConnection(impl::ConnectionKind::kCommand)
-                        ->AsyncCommand(impl::PrepareCommand(
+        ASSERT_TRUE(holder.GetConnection(storages::redis::impl::ConnectionKind::kCommand)
+                        ->AsyncCommand(storages::redis::impl::PrepareCommand(
                             {"GET", "second"},
                             [replies](const auto&, const auto& reply) {
                                 if (!reply->IsOk() || !reply->data.IsString() || reply->data.GetString() != "value") {
@@ -274,8 +287,11 @@ void CheckSubscriptionsBypassBuffering(
         ASSERT_TRUE(replies->first_get.WaitForEventFor(kSuccessTimeout));
         ASSERT_TRUE(replies->second_get.WaitForEventFor(kSuccessTimeout));
     }
-    ASSERT_TRUE(holder.GetConnection(impl::ConnectionKind::kSubscription)
-                    ->AsyncCommand(impl::PrepareCommand({"UNSUBSCRIBE", channel}, impl::ReplyCallback{})));
+    ASSERT_TRUE(holder.GetConnection(storages::redis::impl::ConnectionKind::kSubscription)
+                    ->AsyncCommand(storages::redis::impl::PrepareCommand(
+                        {"UNSUBSCRIBE", channel},
+                        storages::redis::impl::ReplyCallback{}
+                    )));
     ASSERT_TRUE(replies->unsubscribed.WaitForEventFor(kSuccessTimeout));
     EXPECT_TRUE(replies->valid.load());
     EXPECT_EQ(get_handler.GetReplyCount(), before_gets + (has_command_connection ? 2 : 0));
@@ -287,16 +303,15 @@ void CheckSubscriptionRouting(
     storages::redis::CommandControl cc,
     storages::redis::ServerId& selected_server
 ) {
-    using namespace storages::redis;
     struct Replies {
         engine::SingleConsumerEvent subscribed;
         engine::SingleConsumerEvent unsubscribed;
-        ServerId server_id;
+        storages::redis::ServerId server_id;
         std::atomic_bool valid{true};
     };
     const auto replies = std::make_shared<Replies>();
     sentinel.AsyncCommand(
-        impl::PrepareCommand(
+        storages::redis::impl::PrepareCommand(
             {"SUBSCRIBE", channel},
             [replies](const auto&, const auto& reply) {
                 if (!reply->IsOk() || !reply->data.IsArray()) {
@@ -322,7 +337,11 @@ void CheckSubscriptionRouting(
     }
     selected_server = replies->server_id;
     cc.force_server_id = replies->server_id;
-    sentinel.AsyncCommand(impl::PrepareCommand({"UNSUBSCRIBE", channel}, impl::ReplyCallback{}, cc), false, 0);
+    sentinel.AsyncCommand(
+        storages::redis::impl::PrepareCommand({"UNSUBSCRIBE", channel}, storages::redis::impl::ReplyCallback{}, cc),
+        false,
+        0
+    );
     ASSERT_TRUE(replies->unsubscribed.WaitForEventFor(kSuccessTimeout));
     EXPECT_TRUE(replies->valid.load());
 }
@@ -891,39 +910,56 @@ UTEST(Redis, SentinelAuth) {
 }
 
 UTEST(Redis, SubscriptionDefaultsAreIndependentFromCommandDefaults) {
-    using namespace storages::redis;
     MockRedisServer server{"standalone"};
     server.RegisterPingHandler();
     const auto subscribed = server.RegisterHandlerWithConstReply(
         "SUBSCRIBE",
         {"independent-defaults"},
-        ReplyData::Array{ReplyData("subscribe"), ReplyData("independent-defaults"), ReplyData(1)}
+        storages::redis::ReplyData::Array{
+            storages::redis::ReplyData("subscribe"),
+            storages::redis::ReplyData("independent-defaults"),
+            storages::redis::ReplyData(1)
+        }
     );
     server.RegisterHandlerWithConstReply(
         "UNSUBSCRIBE",
         {"independent-defaults"},
-        ReplyData::Array{ReplyData("unsubscribe"), ReplyData("independent-defaults"), ReplyData(0)}
+        storages::redis::ReplyData::Array{
+            storages::redis::ReplyData("unsubscribe"),
+            storages::redis::ReplyData("independent-defaults"),
+            storages::redis::ReplyData(0)
+        }
     );
-    const auto thread_pool = std::make_shared<impl::ThreadPools>(1, 1);
+    const auto thread_pool = std::make_shared<storages::redis::impl::ThreadPools>(1, 1);
     secdist::RedisSettings settings;
     settings.shards = {"standalone"};
     settings.sentinels.emplace_back(kLocalhost, server.GetPort());
-    auto config = impl::SentinelStaticConfig{"test", {ShardingStrategy::kRedisStandalone}, {}, {}};
-    config.connection_mode = impl::ConnectionMode::kCommandsAndSubscriptions;
+    auto config = storages::redis::impl::SentinelStaticConfig{
+        "test",
+        {storages::redis::ShardingStrategy::kRedisStandalone},
+        {},
+        {}
+    };
+    config.connection_mode = storages::redis::impl::ConnectionMode::kCommandsAndSubscriptions;
     // A command-only server constraint must never leak into subscriptions.
-    config.command_control.force_server_id = ServerId::Generate();
+    config.command_control.force_server_id = storages::redis::ServerId::Generate();
     config.subscription_command_control.emplace().allow_reads_from_master = true;
-    const auto sentinel =
-        impl::Sentinel::CreateSentinel(thread_pool, settings, "standalone", dynamic_config::GetDefaultSource(), config);
-    const RedisWaitConnected wait{WaitConnectedMode::kMaster, true, kSuccessTimeout};
+    const auto sentinel = storages::redis::impl::Sentinel::CreateSentinel(
+        thread_pool,
+        settings,
+        "standalone",
+        dynamic_config::GetDefaultSource(),
+        config
+    );
+    const storages::redis::RedisWaitConnected wait{storages::redis::WaitConnectedMode::kMaster, true, kSuccessTimeout};
     sentinel->WaitConnectedOnce(wait);
-    sentinel->WaitConnectedOnce(wait, impl::ConnectionKind::kSubscription);
+    sentinel->WaitConnectedOnce(wait, storages::redis::impl::ConnectionKind::kSubscription);
 
-    auto command_defaults = std::make_shared<CommandControl>();
-    command_defaults->force_server_id = ServerId::Generate();
+    auto command_defaults = std::make_shared<storages::redis::CommandControl>();
+    command_defaults->force_server_id = storages::redis::ServerId::Generate();
     sentinel->SetConfigDefaultCommandControl(command_defaults);
-    CommandControl subscription_defaults;
-    subscription_defaults.force_server_id = ServerId::Generate();
+    storages::redis::CommandControl subscription_defaults;
+    subscription_defaults.force_server_id = storages::redis::ServerId::Generate();
     sentinel->SetSubscriberDefaultCommandControl(subscription_defaults);
     subscription_defaults.force_server_id.reset();
     subscription_defaults.max_retries = 5;
@@ -932,34 +968,33 @@ UTEST(Redis, SubscriptionDefaultsAreIndependentFromCommandDefaults) {
     EXPECT_NE(sentinel->GetCommandControl({}).max_retries, subscription_defaults.max_retries);
 
     auto token = sentinel->Subscribe("independent-defaults", [](const auto&, const auto&) {
-        return impl::Sentinel::Outcome::kOk;
+        return storages::redis::impl::Sentinel::Outcome::kOk;
     });
     EXPECT_TRUE(subscribed->WaitForFirstReply(kSuccessTimeout));
 }
 
 UTEST(Redis, SubscriptionConnectionsDoNotMonitorReplication) {
-    using namespace storages::redis;
     RedisServerWithReplicationMonitoring server;
     const auto auth = server.RegisterStatusReplyHandler("AUTH", {"new-password"}, "OK");
-    impl::Statistics command_statistics;
-    impl::Statistics subscription_statistics;
-    const auto pool = std::make_shared<impl::ThreadPools>(1, 1);
+    storages::redis::impl::Statistics command_statistics;
+    storages::redis::impl::Statistics subscription_statistics;
+    const auto pool = std::make_shared<storages::redis::impl::ThreadPools>(1, 1);
     auto ev_thread = pool->GetSentinelThreadPool().NextThread();
-    const ReplicationMonitoringSettings monitoring{true, true};
+    const storages::redis::ReplicationMonitoringSettings monitoring{true, true};
     const auto holder = ev_thread.RunInEvLoopSyncWithResult([&] {
-        auto connection = impl::RedisConnectionHolder::Create(
+        auto connection = storages::redis::impl::RedisConnectionHolder::Create(
             ev_thread,
             pool->GetRedisThreadPool(),
             kDbName,
             kLocalhost,
             server.GetPort(),
-            Credentials{"", Password{""}},
+            storages::redis::Credentials{"", storages::redis::Password{""}},
             kDatabaseIndex,
             {},
             monitoring,
             {},
             command_statistics,
-            impl::RedisConnectionHolder::makeSentinelNodeRedisCreationSettings()
+            storages::redis::impl::RedisConnectionHolder::makeSentinelNodeRedisCreationSettings()
         );
         connection->EnableSubscriptions(subscription_statistics);
         // Exercise dynamic updates as well as the initial connection settings.
@@ -971,10 +1006,12 @@ UTEST(Redis, SubscriptionConnectionsDoNotMonitorReplication) {
     // the subscription connection. Two INFO rounds give both timers a chance to run.
     ASSERT_TRUE(server.WaitForInfoRequests(2));
     EXPECT_EQ(server.GetInfoConnectionCount(), 1);
-    EXPECT_TRUE(holder->GetConnection(impl::ConnectionKind::kCommand)->IsSyncing());
-    EXPECT_FALSE(holder->GetConnection(impl::ConnectionKind::kSubscription)->IsSyncing());
+    EXPECT_TRUE(holder->GetConnection(storages::redis::impl::ConnectionKind::kCommand)->IsSyncing());
+    EXPECT_FALSE(holder->GetConnection(storages::redis::impl::ConnectionKind::kSubscription)->IsSyncing());
 
-    ev_thread.RunInEvLoopSync([&] { holder->UpdateCredentials(Credentials{"", Password{"new-password"}}); });
+    ev_thread.RunInEvLoopSync([&] {
+        holder->UpdateCredentials(storages::redis::Credentials{"", storages::redis::Password{"new-password"}});
+    });
     const auto deadline = engine::Deadline::FromDuration(kSuccessTimeout);
     while (auth->GetReplyCount() < 2 && !deadline.IsReached()) {
         engine::SleepFor(kWaitPeriod);
@@ -985,49 +1022,56 @@ UTEST(Redis, SubscriptionConnectionsDoNotMonitorReplication) {
 
     ASSERT_TRUE(server.WaitForInfoRequests(2));
     EXPECT_EQ(server.GetInfoConnectionCount(), 1);
-    EXPECT_TRUE(holder->GetConnection(impl::ConnectionKind::kCommand)->IsSyncing());
-    EXPECT_FALSE(holder->GetConnection(impl::ConnectionKind::kSubscription)->IsSyncing());
+    EXPECT_TRUE(holder->GetConnection(storages::redis::impl::ConnectionKind::kCommand)->IsSyncing());
+    EXPECT_FALSE(holder->GetConnection(storages::redis::impl::ConnectionKind::kSubscription)->IsSyncing());
 }
 
 UTEST(Redis, SubscriptionCommandsBypassCommandBuffering) {
-    using namespace storages::redis;
-    for (const auto mode : {impl::ConnectionMode::kCommandsAndSubscriptions, impl::ConnectionMode::kSubscriptions}) {
-        const bool has_commands = impl::HasCommands(mode);
+    for (const auto mode :
+         {storages::redis::impl::ConnectionMode::kCommandsAndSubscriptions,
+          storages::redis::impl::ConnectionMode::kSubscriptions})
+    {
+        const bool has_commands = storages::redis::impl::HasCommands(mode);
         SCOPED_TRACE(has_commands ? "shared" : "subscription-only");
         MockRedisServer server{kDbName};
         server.RegisterPingHandler();
         for (const auto* channel : {"buffering-initial", "buffering-dynamic", "buffering-reconnect"}) {
             RegisterSubscriptionHandlers(server, channel);
         }
-        RegisterSubscriptionHandlers(server, std::string{impl::CmdWithArgs::kSubscriberPingChannelName});
+        RegisterSubscriptionHandlers(
+            server,
+            std::string{storages::redis::impl::CmdWithArgs::kSubscriberPingChannelName}
+        );
         const auto gets = server.RegisterHandlerWithConstReply("GET", std::string{"value"});
         const auto auth = server.RegisterStatusReplyHandler("AUTH", {"new-password"}, "OK");
-        impl::Statistics command_statistics;
-        impl::Statistics subscription_statistics;
-        const auto pool = std::make_shared<impl::ThreadPools>(1, 1);
+        storages::redis::impl::Statistics command_statistics;
+        storages::redis::impl::Statistics subscription_statistics;
+        const auto pool = std::make_shared<storages::redis::impl::ThreadPools>(1, 1);
         auto ev_thread = pool->GetSentinelThreadPool().NextThread();
-        CommandsBufferingSettings buffering;
+        storages::redis::CommandsBufferingSettings buffering;
         buffering.buffering_enabled = true;
         buffering.commands_buffering_threshold = 2;
         buffering
             .watch_command_timer_interval = std::chrono::duration_cast<std::chrono::microseconds>(kSuccessTimeout * 2);
         const auto holder = ev_thread.RunInEvLoopSyncWithResult([&] {
-            auto connection = impl::RedisConnectionHolder::Create(
+            auto connection = storages::redis::impl::RedisConnectionHolder::Create(
                 ev_thread,
                 pool->GetRedisThreadPool(),
                 kDbName,
                 kLocalhost,
                 server.GetPort(),
-                Credentials{"", Password{""}},
+                storages::redis::Credentials{"", storages::redis::Password{""}},
                 kDatabaseIndex,
                 buffering,
                 {},
                 {},
                 has_commands ? command_statistics : subscription_statistics,
-                impl::RedisConnectionHolder::makeSentinelNodeRedisCreationSettings(),
+                storages::redis::impl::RedisConnectionHolder::makeSentinelNodeRedisCreationSettings(),
                 {},
                 std::chrono::seconds{35},
-                has_commands ? impl::ConnectionKind::kCommand : impl::ConnectionKind::kSubscription
+                has_commands
+                    ? storages::redis::impl::ConnectionKind::kCommand
+                    : storages::redis::impl::ConnectionKind::kSubscription
             );
             if (has_commands) {
                 connection->EnableSubscriptions(subscription_statistics);
@@ -1040,7 +1084,9 @@ UTEST(Redis, SubscriptionCommandsBypassCommandBuffering) {
         pool->SynchronizeEventLoops();
         ASSERT_NO_FATAL_FAILURE(CheckSubscriptionsBypassBuffering(*holder, *gets, "buffering-dynamic", mode));
 
-        ev_thread.RunInEvLoopSync([&] { holder->UpdateCredentials(Credentials{"", Password{"new-password"}}); });
+        ev_thread.RunInEvLoopSync([&] {
+            holder->UpdateCredentials(storages::redis::Credentials{"", storages::redis::Password{"new-password"}});
+        });
         const auto deadline = engine::Deadline::FromDuration(kSuccessTimeout);
         const size_t expected_auths = has_commands ? 2 : 1;
         while (auth->GetReplyCount() < expected_auths && !deadline.IsReached()) {
@@ -1052,50 +1098,62 @@ UTEST(Redis, SubscriptionCommandsBypassCommandBuffering) {
 }
 
 UTEST(Redis, ConnectionModesCreateOnlyRequestedDataConnections) {
-    using namespace storages::redis;
     for (const auto mode :
-         {impl::ConnectionMode::kCommands,
-          impl::ConnectionMode::kSubscriptions,
-          impl::ConnectionMode::kCommandsAndSubscriptions})
+         {storages::redis::impl::ConnectionMode::kCommands,
+          storages::redis::impl::ConnectionMode::kSubscriptions,
+          storages::redis::impl::ConnectionMode::kCommandsAndSubscriptions})
     {
         SCOPED_TRACE(static_cast<int>(mode));
         MockRedisServer server{kDbName};
         server.RegisterPingHandler();
         const auto auth = server.RegisterStatusReplyHandler("AUTH", {"password"}, "OK");
-        const auto pool = std::make_shared<impl::ThreadPools>(1, 1);
+        const auto pool = std::make_shared<storages::redis::impl::ThreadPools>(1, 1);
         secdist::RedisSettings settings;
         settings.shards = {"standalone"};
         settings.sentinels.emplace_back(kLocalhost, server.GetPort());
-        settings.password = Password{"password"};
-        auto config = impl::SentinelStaticConfig{"test", {ShardingStrategy::kRedisStandalone}, {}, {}};
+        settings.password = storages::redis::Password{"password"};
+        auto config = storages::redis::impl::SentinelStaticConfig{
+            "test",
+            {storages::redis::ShardingStrategy::kRedisStandalone},
+            {},
+            {}
+        };
         config.connection_mode = mode;
-        const auto sentinel =
-            impl::Sentinel::CreateSentinel(pool, settings, kDbName, dynamic_config::GetDefaultSource(), config);
-        const RedisWaitConnected wait{WaitConnectedMode::kMaster, true, kSuccessTimeout};
-        const bool commands = mode != impl::ConnectionMode::kSubscriptions;
-        const bool subscriptions = mode != impl::ConnectionMode::kCommands;
+        const auto sentinel = storages::redis::impl::Sentinel::CreateSentinel(
+            pool,
+            settings,
+            kDbName,
+            dynamic_config::GetDefaultSource(),
+            config
+        );
+        const storages::redis::RedisWaitConnected
+            wait{storages::redis::WaitConnectedMode::kMaster, true, kSuccessTimeout};
+        const bool commands = mode != storages::redis::impl::ConnectionMode::kSubscriptions;
+        const bool subscriptions = mode != storages::redis::impl::ConnectionMode::kCommands;
         if (commands) {
-            sentinel->WaitConnectedOnce(wait, impl::ConnectionKind::kCommand);
+            sentinel->WaitConnectedOnce(wait, storages::redis::impl::ConnectionKind::kCommand);
         }
         if (subscriptions) {
-            sentinel->WaitConnectedOnce(wait, impl::ConnectionKind::kSubscription);
+            sentinel->WaitConnectedOnce(wait, storages::redis::impl::ConnectionKind::kSubscription);
         }
-        const HealthCheckParams health{WaitConnectedMode::kMaster, 0, 0};
-        EXPECT_EQ(sentinel->IsReady(health, impl::ConnectionKind::kCommand), commands);
-        EXPECT_EQ(sentinel->IsReady(health, impl::ConnectionKind::kSubscription), subscriptions);
+        const storages::redis::HealthCheckParams health{storages::redis::WaitConnectedMode::kMaster, 0, 0};
+        EXPECT_EQ(sentinel->IsReady(health, storages::redis::impl::ConnectionKind::kCommand), commands);
+        EXPECT_EQ(sentinel->IsReady(health, storages::redis::impl::ConnectionKind::kSubscription), subscriptions);
         EXPECT_EQ(auth->GetReplyCount(), static_cast<size_t>(commands) + static_cast<size_t>(subscriptions));
     }
 }
 
 UTEST(Redis, SubscriptionOnlySupportsNearestAndForcedServerRouting) {
-    using namespace storages::redis;
     MockSentinelServers mock;
     mock.RegisterSentinelMastersSlaves();
     mock.ForEachServer([](auto& server) { server.RegisterPingHandler(); });
     const auto register_subscriptions = [](auto& server) {
         RegisterSubscriptionHandlers(server, "nearest-subscriber");
         RegisterSubscriptionHandlers(server, "forced-subscriber");
-        RegisterSubscriptionHandlers(server, std::string{impl::CmdWithArgs::kSubscriberPingChannelName});
+        RegisterSubscriptionHandlers(
+            server,
+            std::string{storages::redis::impl::CmdWithArgs::kSubscriberPingChannelName}
+        );
     };
     for (auto& server : mock.masters) {
         register_subscriptions(server);
@@ -1108,24 +1166,24 @@ UTEST(Redis, SubscriptionOnlySupportsNearestAndForcedServerRouting) {
     for (const auto& server : mock.sentinels) {
         settings.sentinels.emplace_back(kLocalhost, server.GetPort());
     }
-    impl::SubscribeRedisGroup group;
+    storages::redis::impl::SubscribeRedisGroup group;
     group.db = "subscriber";
-    const auto sentinel = impl::Sentinel::CreateSentinel(
+    const auto sentinel = storages::redis::impl::Sentinel::CreateSentinel(
         mock.thread_pool,
         settings,
         kDbName,
         dynamic_config::GetDefaultSource(),
-        impl::MakeSentinelStaticConfig(group)
+        storages::redis::impl::MakeSentinelStaticConfig(group)
     );
-    sentinel->WaitConnectedDebug(false, impl::ConnectionKind::kSubscription);
-    const HealthCheckParams health{WaitConnectedMode::kMasterAndSlave, 0, 0};
-    EXPECT_TRUE(sentinel->IsReady(health, impl::ConnectionKind::kSubscription));
-    EXPECT_FALSE(sentinel->IsReady(health, impl::ConnectionKind::kCommand));
+    sentinel->WaitConnectedDebug(false, storages::redis::impl::ConnectionKind::kSubscription);
+    const storages::redis::HealthCheckParams health{storages::redis::WaitConnectedMode::kMasterAndSlave, 0, 0};
+    EXPECT_TRUE(sentinel->IsReady(health, storages::redis::impl::ConnectionKind::kSubscription));
+    EXPECT_FALSE(sentinel->IsReady(health, storages::redis::impl::ConnectionKind::kCommand));
 
-    CommandControl cc;
-    cc.strategy = CommandControl::Strategy::kNearestServerPing;
+    storages::redis::CommandControl cc;
+    cc.strategy = storages::redis::CommandControl::Strategy::kNearestServerPing;
     cc.best_dc_count = 1;
-    ServerId selected_server;
+    storages::redis::ServerId selected_server;
     ASSERT_NO_FATAL_FAILURE(CheckSubscriptionRouting(*sentinel, "nearest-subscriber", cc, selected_server));
 
     cc.force_server_id = selected_server;
@@ -1169,16 +1227,17 @@ UTEST(Redis, SubscriptionConnectionsUpdateCredentials) {
 }
 
 UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
-    using namespace storages::redis;
-    for (const auto kind : {impl::ConnectionKind::kCommand, impl::ConnectionKind::kSubscription}) {
-        SCOPED_TRACE(kind == impl::ConnectionKind::kCommand ? "command" : "subscription");
+    for (const auto kind :
+         {storages::redis::impl::ConnectionKind::kCommand, storages::redis::impl::ConnectionKind::kSubscription})
+    {
+        SCOPED_TRACE(kind == storages::redis::impl::ConnectionKind::kCommand ? "command" : "subscription");
         RedisServerForConnectionLifecycle server;
-        impl::Statistics command_statistics;
-        impl::Statistics subscription_statistics;
-        const auto pool = std::make_shared<impl::ThreadPools>(1, 1);
+        storages::redis::impl::Statistics command_statistics;
+        storages::redis::impl::Statistics subscription_statistics;
+        const auto pool = std::make_shared<storages::redis::impl::ThreadPools>(1, 1);
         auto ev_thread = pool->GetSentinelThreadPool().NextThread();
         auto holder = ev_thread.RunInEvLoopSyncWithResult([&] {
-            auto connection = impl::RedisConnectionHolder::Create(
+            auto connection = storages::redis::impl::RedisConnectionHolder::Create(
                 ev_thread,
                 pool->GetRedisThreadPool(),
                 kDbName,
@@ -1190,82 +1249,88 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
                 {},
                 {},
                 command_statistics,
-                impl::RedisConnectionHolder::makeSentinelNodeRedisCreationSettings(),
+                storages::redis::impl::RedisConnectionHolder::makeSentinelNodeRedisCreationSettings(),
                 {},
                 std::chrono::seconds::zero()
             );
             connection->EnableSubscriptions(subscription_statistics);
             return connection;
         });
-        const auto wait_connected = [&](const std::shared_ptr<impl::Redis>& redis) {
+        const auto wait_connected = [&](const std::shared_ptr<storages::redis::impl::Redis>& redis) {
             ASSERT_TRUE(redis);
             const auto connected = std::make_shared<engine::SingleConsumerEvent>();
             const boost::signals2::scoped_connection observer{
-                redis->signal_state_change.connect([connected](impl::Redis::State state) {
-                    if (state == impl::Redis::State::kConnected) {
+                redis->signal_state_change.connect([connected](storages::redis::impl::Redis::State state) {
+                    if (state == storages::redis::impl::Redis::State::kConnected) {
                         connected->Send();
                     }
                 })
             };
-            if (redis->GetState() != impl::Redis::State::kConnected) {
+            if (redis->GetState() != storages::redis::impl::Redis::State::kConnected) {
                 ASSERT_TRUE(connected->WaitForEventFor(kSuccessTimeout));
             }
             pool->SynchronizeEventLoops();
         };
         const auto pause_disconnect =
-            [&](const std::shared_ptr<impl::Redis>& redis, MockRedisServer::PausedReplyPtr& reply) {
+            [&](const std::shared_ptr<storages::redis::impl::Redis>& redis, MockRedisServer::PausedReplyPtr& reply) {
                 reply = server.RegisterPausedReplyHandler(
                     "GET",
-                    ReplyData::CreateError("READONLY You can't write against a read only slave")
+                    storages::redis::ReplyData::CreateError("READONLY You can't write against a read only slave")
                 );
-                CommandControl control;
+                storages::redis::CommandControl control;
                 control.timeout_single = kSuccessTimeout * 4;
-                ASSERT_TRUE(redis->AsyncCommand(
-                    impl::PrepareCommand({"GET", "disconnect"}, [](const auto&, const auto&) {}, control)
-                ));
+                ASSERT_TRUE(redis->AsyncCommand(storages::redis::impl::PrepareCommand(
+                    {"GET", "disconnect"},
+                    [](const auto&, const auto&) {},
+                    control
+                )));
                 ASSERT_TRUE(reply->WaitForRequest(kSuccessTimeout));
             };
         const auto watch_disconnect =
-            [](const std::shared_ptr<impl::Redis>& redis,
+            [](const std::shared_ptr<storages::redis::impl::Redis>& redis,
                const std::shared_ptr<engine::SingleConsumerEvent>& disconnected) {
                 return boost::signals2::scoped_connection{
-                    redis->signal_state_change.connect([disconnected](impl::Redis::State state) {
-                        if (state == impl::Redis::State::kDisconnected || state == impl::Redis::State::kDisconnectError)
+                    redis->signal_state_change.connect([disconnected](storages::redis::impl::Redis::State state) {
+                        if (state == storages::redis::impl::Redis::State::kDisconnected ||
+                            state == storages::redis::impl::Redis::State::kDisconnectError)
                         {
                             disconnected->Send();
                         }
                     })
                 };
             };
-        for (const auto role : {impl::ConnectionKind::kCommand, impl::ConnectionKind::kSubscription}) {
+        for (const auto role :
+             {storages::redis::impl::ConnectionKind::kCommand, storages::redis::impl::ConnectionKind::kSubscription})
+        {
             ASSERT_NO_FATAL_FAILURE(wait_connected(holder->GetConnection(role)));
         }
         {
             const auto previous = holder->GetConnection(kind);
             const auto sibling_kind =
-                kind == impl::ConnectionKind::kCommand
-                    ? impl::ConnectionKind::kSubscription
-                    : impl::ConnectionKind::kCommand;
+                kind == storages::redis::impl::ConnectionKind::kCommand
+                    ? storages::redis::impl::ConnectionKind::kSubscription
+                    : storages::redis::impl::ConnectionKind::kCommand;
             const auto sibling = holder->GetConnection(sibling_kind);
             MockRedisServer::PausedReplyPtr reply;
             ASSERT_NO_FATAL_FAILURE(pause_disconnect(previous, reply));
             const auto reconnected = std::make_shared<engine::SingleConsumerEvent>();
-            const boost::signals2::scoped_connection observer{
-                holder->signal_state_change
-                    .connect([weak_holder = std::weak_ptr{holder}, kind, previous, reconnected](impl::Redis::State state
-                             ) {
-                        const auto holder = weak_holder.lock();
-                        if (!holder) {
-                            return;
-                        }
-                        const auto current = holder->GetConnection(kind);
-                        if (state == impl::Redis::State::kConnected && current != previous &&
-                            current->GetState() == impl::Redis::State::kConnected)
-                        {
-                            reconnected->Send();
-                        }
-                    })
-            };
+            const boost::signals2::scoped_connection observer{holder->signal_state_change.connect(
+                [weak_holder = std::weak_ptr{holder},
+                 kind,
+                 previous,
+                 reconnected](storages::redis::impl::Redis::State state) {
+                    const auto holder = weak_holder.lock();
+                    if (!holder) {
+                        return;
+                    }
+                    const auto current = holder->GetConnection(kind);
+                    if (state == storages::redis::impl::Redis::State::kConnected && current != previous &&
+                        current->GetState() == storages::redis::impl::Redis::State::kConnected)
+                    {
+                        reconnected->Send();
+                    }
+                }
+            )};
             reply->ReleaseReply();
             ASSERT_TRUE(reconnected->WaitForEventFor(kSuccessTimeout));
             pool->SynchronizeEventLoops();
@@ -1282,16 +1347,22 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
             const auto disconnect_observer = watch_disconnect(previous, disconnected);
             const auto forwarded_disconnects = std::make_shared<std::atomic<std::size_t>>(0);
             const boost::signals2::scoped_connection observer{
-                holder->signal_state_change.connect([forwarded_disconnects](impl::Redis::State state) {
-                    if (state == impl::Redis::State::kDisconnecting || state == impl::Redis::State::kDisconnected ||
-                        state == impl::Redis::State::kDisconnectError)
+                holder->signal_state_change.connect([forwarded_disconnects](storages::redis::impl::Redis::State state) {
+                    if (state == storages::redis::impl::Redis::State::kDisconnecting ||
+                        state == storages::redis::impl::Redis::State::kDisconnected ||
+                        state == storages::redis::impl::Redis::State::kDisconnectError)
                     {
                         ++*forwarded_disconnects;
                     }
                 })
             };
-            ev_thread.RunInEvLoopSync([&] { holder->UpdateCredentials(Credentials{"", Password{"new-password"}}); });
-            for (const auto role : {impl::ConnectionKind::kCommand, impl::ConnectionKind::kSubscription}) {
+            ev_thread.RunInEvLoopSync([&] {
+                holder->UpdateCredentials(storages::redis::Credentials{"", storages::redis::Password{"new-password"}});
+            });
+            for (const auto role :
+                 {storages::redis::impl::ConnectionKind::kCommand, storages::redis::impl::ConnectionKind::kSubscription
+                 })
+            {
                 ASSERT_NO_FATAL_FAILURE(wait_connected(holder->GetConnection(role)));
             }
             ASSERT_NE(holder->GetConnection(kind), previous);
@@ -1300,8 +1371,11 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
             ASSERT_TRUE(disconnected->WaitForEventFor(kSuccessTimeout));
             pool->SynchronizeEventLoops();
             EXPECT_EQ(forwarded_disconnects->load(), 0);
-            for (const auto role : {impl::ConnectionKind::kCommand, impl::ConnectionKind::kSubscription}) {
-                EXPECT_EQ(holder->GetState(role), impl::Redis::State::kConnected);
+            for (const auto role :
+                 {storages::redis::impl::ConnectionKind::kCommand, storages::redis::impl::ConnectionKind::kSubscription
+                 })
+            {
+                EXPECT_EQ(holder->GetState(role), storages::redis::impl::Redis::State::kConnected);
                 EXPECT_TRUE(holder->IsReady(role));
             }
         }
@@ -1311,7 +1385,7 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
             ASSERT_NO_FATAL_FAILURE(pause_disconnect(redis, reply));
             const auto disconnected = std::make_shared<engine::SingleConsumerEvent>();
             const auto observer = watch_disconnect(redis, disconnected);
-            const std::weak_ptr<impl::RedisConnectionHolder> weak_holder{holder};
+            const std::weak_ptr<storages::redis::impl::RedisConnectionHolder> weak_holder{holder};
             holder.reset();
             EXPECT_TRUE(weak_holder.expired());
             reply->ReleaseReply();

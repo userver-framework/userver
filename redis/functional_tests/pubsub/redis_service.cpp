@@ -167,8 +167,8 @@ Publisher::Publisher(const components::ComponentConfig& config, const components
         *context.FindComponent<components::Redis>("key-value-database")
              .GetSubscribeClient(config["db"].As<std::string>());
     shared_sentinel_ =
-        &static_cast<storages::redis::ClientImpl&>(*redis_client_).GetNative() ==
-        &static_cast<const storages::redis::SubscribeClientImpl&>(subscribe_client).GetNative();
+        &dynamic_cast<const storages::redis::ClientImpl&>(*redis_client_).GetNative() ==
+        &dynamic_cast<const storages::redis::SubscribeClientImpl&>(subscribe_client).GetNative();
 }
 
 std::string Publisher::HandleRequestThrow(const server::http::HttpRequest& request, server::request::RequestContext&)

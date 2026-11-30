@@ -159,15 +159,18 @@ struct EndpointFixture {
         listening.owner.Shutdown();
     }
 
-    grpc_event_engine::experimental::PosixEndpointWithFdSupport& Posix() {
-        return static_cast<grpc_event_engine::experimental::PosixEndpointWithFdSupport&>(*endpoint);
+    grpc_event_engine::experimental::EndpointSupportsFdExtension& Posix() const {
+        auto* endpoint_ext = grpc_event_engine::experimental::QueryExtension<
+            grpc_event_engine::experimental::EndpointSupportsFdExtension>(endpoint.get());
+        UINVARIANT(endpoint_ext, "Endpoint does not support file descriptor operations");
+        return *endpoint_ext;
     }
 
     void Send(const std::string& bytes) {
         UINVARIANT(peer.SendAll(bytes.data(), bytes.size(), Deadline()) == bytes.size(), "Peer send failed");
     }
 
-    y_absl::Status Read(Completion& completion, std::int64_t hint = 1) {
+    y_absl::Status Read(Completion& completion, std::int64_t hint = 1) const {
         const grpc_event_engine::experimental::EventEngine::Endpoint::ReadArgs args{hint};
         if (endpoint
                 ->Read([&completion](auto status) { completion.Done(std::move(status)); }, &completion.buffer, &args))
@@ -178,7 +181,7 @@ struct EndpointFixture {
         return completion.Wait();
     }
 
-    std::string ReadBytes(std::size_t size, std::int64_t hint = 1) {
+    std::string ReadBytes(std::size_t size, std::int64_t hint = 1) const {
         std::string result;
         while (result.size() < size) {
             Completion read;

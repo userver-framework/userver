@@ -139,7 +139,7 @@ dist_lock::LockOperationResult DistLockStrategy::RunLockQuery(
 ) {
     auto cc_ptr = cc_.Read();
     // make_interval(secs => ...) accepts seconds, including fractional seconds.
-    const auto lock_ttl_seconds = std::chrono::duration_cast<std::chrono::duration<double>>(options.lock_ttl).count();
+    const auto lock_ttl_seconds = std::chrono::duration_cast<std::chrono::duration<double>>(*options.lock_ttl).count();
     const auto owner_id = MakeOwnerId(owner_prefix_, locker_id);
     try {
         if (options.operation == dist_lock::LockOperation::kFallback) {

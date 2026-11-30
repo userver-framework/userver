@@ -55,7 +55,7 @@ public:
     CmdWithArgs(std::string&& command_name, Args&&... arguments) {
         UASSERT(!command_name.empty());
         UASSERT(command_name.size() == std::strlen(command_name.c_str()));
-        const std::size_t args_count = (std::size_t{1} + ... + GetArgsCount(arguments));
+        const auto args_count = (std::size_t{1} + ... + GetArgsCount(arguments));
         args_.reserve(args_count);
         PutArg(std::move(command_name));
         (this->PutArg(std::forward<Args>(arguments)), ...);

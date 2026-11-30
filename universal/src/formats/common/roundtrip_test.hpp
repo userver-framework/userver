@@ -26,7 +26,7 @@
 
 USERVER_NAMESPACE_BEGIN
 
-namespace {
+namespace formats::test {
 
 template <typename Key>
 struct SerializationUnsizedMap : std::map<Key, int> {
@@ -53,7 +53,7 @@ private:
     mutable std::size_t begin_calls_{0};
 };
 
-}  // namespace
+}  // namespace formats::test
 
 template <class Builder>
 struct Roundtrip : public ::testing::Test {
@@ -116,7 +116,7 @@ TYPED_TEST_P(Roundtrip, SizedAndUnsizedArrays) {
 }
 
 TYPED_TEST_P(Roundtrip, SinglePassArray) {
-    const SerializationSinglePassRange input{"1 2 3"};
+    const formats::test::SerializationSinglePassRange input{"1 2 3"};
     const auto value = TypeParam{input}.ExtractValue();
     EXPECT_THAT(value.template As<std::vector<int>>(), testing::ElementsAre(1, 2, 3));
     EXPECT_EQ(input.GetBeginCalls(), 1);
@@ -181,10 +181,10 @@ TYPED_TEST_P(Roundtrip, UnsizedMapSerialization) {
         EXPECT_EQ(common["key"].template As<int>(), 42);
         EXPECT_EQ(automatic["key"].template As<int>(), 42);
     };
-    SerializationUnsizedMap<std::string> plain;
+    formats::test::SerializationUnsizedMap<std::string> plain;
     plain["key"] = 42;
     check(plain);
-    SerializationUnsizedMap<Key> strong;
+    formats::test::SerializationUnsizedMap<Key> strong;
     strong[Key{"key"}] = 42;
     check(strong);
 }

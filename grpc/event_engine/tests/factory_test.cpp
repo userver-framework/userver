@@ -43,7 +43,7 @@ public:
             EXPECT_TRUE(engine::current_task::IsTaskProcessorThread());
             if (engine::current_task::IsTaskProcessorThread()) {
                 EXPECT_EQ(&engine::current_task::GetTaskProcessor(), expected_);
-                ++callbacks_on_target;
+                ++callbacks_on_target_;
             }
         }
         class Reactor final : public grpc::ServerGenericBidiReactor {
@@ -72,10 +72,11 @@ public:
         return new Reactor;
     }
 
-    std::atomic<unsigned> callbacks_on_target{0};
+    unsigned GetCallbacksOnTarget() const { return callbacks_on_target_.load(); }
 
 private:
     engine::TaskProcessor* expected_;
+    std::atomic<unsigned> callbacks_on_target_{0};
 };
 
 bool Next(grpc::CompletionQueue& queue, void* expected) {
@@ -170,7 +171,7 @@ TEST(GrpcEventEngineFactory, CallbackRpcAndShutdownWorkWithOneWorkerAndTheSameBl
     ASSERT_GT(port, 0);
     CheckEcho(port, {"hello"});
     CheckEcho(port, {std::string(64 * 1024, 'a'), std::string(1024 * 1024, 'b'), "tail"});
-    EXPECT_EQ(service.callbacks_on_target, 2);
+    EXPECT_EQ(service.GetCallbacksOnTarget(), 2);
 }
 
 TEST(GrpcEventEngineFactory, SeparateOwnersKeepTheirTaskProcessorsAndLifetimes) {

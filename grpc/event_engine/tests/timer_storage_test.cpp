@@ -42,6 +42,7 @@ TEST(GrpcEventEngineTimerStorage, NodesReleasedOnAnotherThreadAreReused) {
     constexpr std::size_t kNodes = 64;
     Storage storage;
     std::vector<Node*> nodes;
+    nodes.reserve(kNodes);
     for (std::size_t i = 0; i < kNodes; ++i) {
         nodes.push_back(&Acquire(storage));
     }
@@ -101,6 +102,7 @@ TEST(GrpcEventEngineTimerStorage, NodeCountIsBoundedWhenAnotherThreadReleases) {
         }
     });
     std::vector<std::thread> acquirers;
+    acquirers.reserve(kAcquirers);
     for (std::size_t i = 0; i < kAcquirers; ++i) {
         acquirers.emplace_back([&] {
             for (std::size_t j = 0; j < kNodesPerAcquirer; ++j) {

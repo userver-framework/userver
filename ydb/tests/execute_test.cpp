@@ -1,11 +1,10 @@
 #include <chrono>
-#include <cstdlib>
-
 #include <thread>
-#include <userver/utils/fast_scope_guard.hpp>
 
+#include <userver/engine/subprocess/environment_variables.hpp>
 #include <userver/utest/utest.hpp>
 #include <userver/utils/enumerate.hpp>
+#include <userver/utils/fast_scope_guard.hpp>
 #include <userver/ydb/exceptions.hpp>
 #include <userver/ydb/impl/cast.hpp>
 
@@ -102,8 +101,9 @@ UTEST_F(YdbExecute, SnapshotKeepsConnectionAcrossRouting) {
     CreateTable("snapshot_data", false);
     client.ExecuteQuery(ydb::Query{"UPSERT INTO snapshot_data (key, value_str) VALUES ('key', 'home');"});
 
+    const auto env = engine::subprocess::GetCurrentEnvironmentVariablesPtr();
     ydb::impl::DriverSettings driver_settings;
-    driver_settings.endpoint = std::getenv("YDB_ENDPOINT");
+    driver_settings.endpoint = env->GetValue("YDB_ENDPOINT");
     driver_settings.database = std::string{GetDatabasePath()} + "/missing_snapshot_database";
     auto driver = std::make_shared<ydb::impl::Driver>("snapshot_target", std::move(driver_settings));
     ydb::impl::TableSettings table_settings;
