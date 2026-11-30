@@ -3,6 +3,7 @@
 #include <userver/clients/http/component.hpp>
 #include <userver/components/component.hpp>
 #include <userver/server/handlers/http_handler_base.hpp>
+#include <userver/testsuite/testpoint.hpp>
 #include <userver/utils/algo.hpp>
 #include <userver/yaml_config/merge_schemas.hpp>
 
@@ -17,6 +18,7 @@ public:
     {}
 
     std::string HandleRequestThrow(const server::http::HttpRequest&, server::request::RequestContext&) const override {
+        TESTPOINT("echo", {});
         auto response = http_client_.CreateRequest().get(echo_url_).perform();
         response->raise_for_status();
         UASSERT(utils::FindOptional(response->headers(), std::string_view{"additional-header"}) == "header-value");

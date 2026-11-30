@@ -3,6 +3,9 @@ components_manager:
         http-client-add-header:
             key: additional-header
             value: header-value
+        http-client-testpoint-header:
+            key: testpoint-client
+            value: http-client-testpoint
         handler-echo:
             echo-url: $echo-url
             path: /echo
@@ -19,6 +22,10 @@ components_manager:
                 http-client-add-header:
                     enabled: true
         http-client:
+        http-client-testpoint:
+            middlewares:
+                http-client-testpoint-header:
+                    enabled: true
         http-client-core:
             fs-task-processor: fs-task-processor
 
@@ -31,6 +38,7 @@ components_manager:
             path: /tests/{action}
             method: POST
             task_processor: main-task-processor
+            http-client: http-client-testpoint
 
         server:
             listener:

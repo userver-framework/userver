@@ -13,3 +13,7 @@ properties:
         type: string
         description: timeout to use while working with testpoint-url
         default: 1s
+    http-client:
+        type: string
+        description: name of @ref components::HttpClient that sends requests to testpoint-url
+        default: http-client

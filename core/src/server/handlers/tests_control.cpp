@@ -45,7 +45,8 @@ TestsControl::TestsControl(
     const auto testpoint_url = config["testpoint-url"].As<std::optional<std::string>>();
 
     if (testpoint_url) {
-        auto& http_client = component_context.FindComponent<components::HttpClient>().GetHttpClient();
+        const auto http_client_name = config["http-client"].As<std::string>(components::HttpClient::kName);
+        auto& http_client = component_context.FindComponent<components::HttpClient>(http_client_name).GetHttpClient();
         const auto testpoint_timeout = config["testpoint-timeout"].As<std::chrono::milliseconds>(std::chrono::seconds(1)
         );
         testpoint_client_ = std::make_unique<
