@@ -17,6 +17,10 @@
 
 USERVER_NAMESPACE_BEGIN
 
+namespace ugrpc::impl {
+class Executor;
+}  // namespace ugrpc::impl
+
 namespace ugrpc::impl::event_engine {
 
 class Epoll1Poller;
@@ -58,7 +62,7 @@ private:
 
 class Epoll1Poller final {
 public:
-    Epoll1Poller();
+    explicit Epoll1Poller(Executor& executor) noexcept;
     ~Epoll1Poller();
     Epoll1Poller(const Epoll1Poller&) = delete;
     Epoll1Poller& operator=(const Epoll1Poller&) = delete;
@@ -82,6 +86,7 @@ private:
         struct epoll_event events[kMaxEpollEvents];
     };
 
+    Executor& executor_;
     EpollSet g_epoll_set_;
     std::optional<HandlePool> handles_{std::in_place};
 };

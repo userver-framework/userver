@@ -299,9 +299,7 @@ PosixEngineListenerImpl::AsyncConnectionAcceptor::AsyncConnectionAcceptor(
       listener_(std::move(listener)),
       socket_(std::move(socket)),
       handle_(listener_->poller_.CreateHandle(socket_.sock.Fd())),
-      notify_on_accept_([this](y_absl::Status status) {
-          engine_->Post([this, status = std::move(status)]() mutable { NotifyOnAccept(std::move(status)); });
-      })
+      notify_on_accept_([this](y_absl::Status status) { NotifyOnAccept(std::move(status)); })
 {}
 
 PosixEngineListenerImpl::AsyncConnectionAcceptor::~AsyncConnectionAcceptor() {

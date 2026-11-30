@@ -9,11 +9,15 @@
 
 USERVER_NAMESPACE_BEGIN
 
+namespace ugrpc::impl {
+class Executor;
+}  // namespace ugrpc::impl
+
 namespace ugrpc::impl::event_engine {
 
 class LockfreeEvent final {
 public:
-    LockfreeEvent() = default;
+    explicit LockfreeEvent(Executor& executor) noexcept : executor_(&executor) {}
     LockfreeEvent(const LockfreeEvent&) = delete;
     LockfreeEvent& operator=(const LockfreeEvent&) = delete;
     ~LockfreeEvent();
@@ -34,6 +38,8 @@ private:
     static y_absl::Status* ShutdownStatusOf(std::intptr_t word) noexcept;
 
     std::atomic<std::intptr_t> state_{kShutdownBit};
+    // A pointer, not a reference: Epoll1EventHandle must stay standard-layout for offsetof in its pool.
+    Executor* executor_;
 };
 
 }  // namespace ugrpc::impl::event_engine

@@ -103,6 +103,30 @@ UTEST(GrpcEventEngineEndpoint, LargeVectoredWriteResumesAfterKernelBackpressure)
     EXPECT_EQ(received, expected);
 }
 
+UTEST(GrpcEventEngineEndpoint, WriteContinuesAsynchronouslyAfterInlineAttemptsAreExhausted) {
+    // More slices than Write sends inline: it stops after a bounded number of kMaxWriteIovec batches.
+    constexpr std::size_t kSlices = 32 * kMaxWriteIovec;
+    Completion completion;
+    EndpointFixture f;
+    std::string expected;
+    for (std::size_t i = 0; i < kSlices; ++i) {
+        const std::string part(1, static_cast<char>('a' + i % 26));
+        // Append would merge such short slices.
+        completion.buffer.AppendIndexed(grpc_event_engine::experimental::Slice::FromCopiedString(y_absl::string_view{
+            part.data(),
+            part.size()
+        }));
+        expected += part;
+    }
+    ASSERT_FALSE(f.endpoint
+                     ->Write([&](auto status) { completion.Done(std::move(status)); }, &completion.buffer, nullptr));
+    EXPECT_EQ(completion.calls, 0);
+    std::string received(expected.size(), '\0');
+    EXPECT_EQ(f.peer.RecvAll(received.data(), received.size(), Deadline()), received.size());
+    EXPECT_TRUE(completion.Wait().ok());
+    EXPECT_EQ(received, expected);
+}
+
 UTEST(GrpcEventEngineEndpoint, ReadHintDoesNotDelayAvailableBytesAndRetainedSlicesStayValid) {
     Completion first;
     EndpointFixture f;

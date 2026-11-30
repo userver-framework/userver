@@ -75,8 +75,6 @@ private:
     void NotifyOnRead();
     void NotifyOnWrite();
     void ScheduleWrite();
-    template <void (PosixEndpointImpl::*Handler)(y_absl::Status)>
-    void Transfer(y_absl::Status status) noexcept;
     void MaybeMakeReadSlices();
     void AddToEstimate(std::size_t bytes);
     void FinishEstimate();

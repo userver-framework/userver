@@ -16,6 +16,8 @@
 #include <userver/logging/log.hpp>
 #include <userver/utils/assert.hpp>
 
+#include <ugrpc/impl/event_engine/executor.hpp>
+
 USERVER_NAMESPACE_BEGIN
 
 namespace ugrpc::impl::event_engine {
@@ -25,17 +27,22 @@ namespace {
 constexpr std::uint32_t kReadInterest = EPOLLIN | EPOLLET;
 constexpr std::uint32_t kReadWriteInterest = EPOLLIN | EPOLLOUT | EPOLLET;
 
-int EpollCreateAndCloexec() {
+int EpollCreateAndCloexec() noexcept {
     const int fd = ::epoll_create1(EPOLL_CLOEXEC);
     if (fd < 0) {
-        throw engine::io::IoSystemError(errno, "creating the EventEngine epoll set");
+        // Fatal, as in gRPC's Epoll1Poller: PosixEventEngine has no failure path once its Executor exists.
+        utils::AbortWithStacktrace(fmt::format("Epoll1Poller cannot create the epoll set: {}", std::strerror(errno)));
     }
     return fd;
 }
 
 }  // namespace
 
-Epoll1EventHandle::Epoll1EventHandle(Epoll1Poller& poller) noexcept : poller_(&poller) {}
+Epoll1EventHandle::Epoll1EventHandle(Epoll1Poller& poller) noexcept
+    : poller_(&poller),
+      read_closure_(poller.executor_),
+      write_closure_(poller.executor_)
+{}
 
 void Epoll1EventHandle::ReInit(int fd) noexcept {
     fd_ = fd;
@@ -65,7 +72,7 @@ void Epoll1EventHandle::NotifyOnWrite(PosixEngineClosure* on_write) noexcept {
     auto status = SetWriteInterest(WriteInterest::kEnabled);
     if (!status.ok()) {
         on_write->SetStatus(std::move(status));
-        on_write->Run();
+        poller_->executor_.Post(on_write);
         return;
     }
     write_closure_.NotifyOn(on_write);
@@ -125,8 +132,9 @@ void Epoll1EventHandle::ShutdownHandle(y_absl::Status why) noexcept {
     HandleShutdownInternal(std::move(why), FdDisposition::kClose);
 }
 
-Epoll1Poller::Epoll1Poller()
-    : g_epoll_set_{EpollCreateAndCloexec(), {}}
+Epoll1Poller::Epoll1Poller(Executor& executor) noexcept
+    : executor_(executor),
+      g_epoll_set_{EpollCreateAndCloexec(), {}}
 {}
 
 Epoll1Poller::~Epoll1Poller() { Shutdown(); }

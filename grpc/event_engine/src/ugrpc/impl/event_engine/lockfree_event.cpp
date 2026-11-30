@@ -6,6 +6,8 @@
 
 #include <userver/utils/assert.hpp>
 
+#include <ugrpc/impl/event_engine/executor.hpp>
+
 USERVER_NAMESPACE_BEGIN
 
 namespace ugrpc::impl::event_engine {
@@ -62,7 +64,7 @@ void LockfreeEvent::NotifyOn(PosixEngineClosure* closure) noexcept {
                     ))
                 {
                     closure->SetStatus(y_absl::OkStatus());
-                    closure->Run();
+                    executor_->Post(closure);
                     return;
                 }
                 break;
@@ -71,7 +73,7 @@ void LockfreeEvent::NotifyOn(PosixEngineClosure* closure) noexcept {
                     auto* const shutdown_error = ShutdownStatusOf(curr);
                     UINVARIANT(shutdown_error, "LockfreeEvent::NotifyOn after DestroyEvent");
                     closure->SetStatus(*shutdown_error);
-                    closure->Run();
+                    executor_->Post(closure);
                     return;
                 }
                 utils::AbortWithStacktrace(
@@ -105,7 +107,7 @@ bool LockfreeEvent::SetShutdown(y_absl::Status shutdown_error) noexcept {
                 {
                     auto* const closure = reinterpret_cast<PosixEngineClosure*>(curr);
                     closure->SetStatus(std::move(shutdown_error));
-                    closure->Run();
+                    executor_->Post(closure);
                     return true;
                 }
                 break;
@@ -143,7 +145,7 @@ void LockfreeEvent::SetReady() noexcept {
                 {
                     auto* const closure = reinterpret_cast<PosixEngineClosure*>(curr);
                     closure->SetStatus(y_absl::OkStatus());
-                    closure->Run();
+                    executor_->Post(closure);
                     return;
                 }
                 return;

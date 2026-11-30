@@ -24,6 +24,7 @@ public:
     // Construct from a coroutine so initialization failures can drain safely.
     // Throws std::runtime_error if the required gRPC experiments conflict with the environment.
     // An incompatible gRPC I/O poller fails UINVARIANT.
+    // A failed epoll_create1 aborts the process, as in gRPC's own poller.
     explicit PosixEventEngineOwner(engine::TaskProcessor& task_processor);
 
     // Destroy from a coroutine unless shutdown has already completed.

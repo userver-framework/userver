@@ -38,6 +38,10 @@ public:
     /// Concurrent. Destroys closure and its captures on the target TaskProcessor.
     void Run(AnyInvocable closure) noexcept;
 
+    /// Concurrent. The caller owns closure, which may delete itself while running.
+    void Post(Closure* closure) noexcept;
+
+    /// Takes ownership of the callable and invokes it asynchronously outside the gRPC callback scope.
     void Post(AnyInvocable closure) noexcept;
 
     /// Invokes and destroys a callback in the current coroutine under the gRPC callback scope.

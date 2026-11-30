@@ -33,6 +33,7 @@ public:
 
     void Run(Closure* closure) override;
     void Run(AnyInvocable closure) override;
+    void Post(Closure* closure) noexcept;
     void Post(AnyInvocable closure) noexcept;
     TaskHandle RunAfter(Duration when, Closure* closure) override;
     TaskHandle RunAfter(Duration when, AnyInvocable closure) override;

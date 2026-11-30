@@ -4,7 +4,11 @@
 #include <barrier>
 #include <thread>
 
-#include <gtest/gtest.h>
+#include <userver/engine/single_consumer_event.hpp>
+#include <userver/engine/task/current_task.hpp>
+#include <userver/utest/utest.hpp>
+
+#include <ugrpc/impl/event_engine/executor.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -12,51 +16,84 @@ namespace ugrpc::impl::event_engine {
 namespace {
 
 struct EventFixture {
+    Executor executor{engine::current_task::GetTaskProcessor()};
     std::atomic<int> calls{0};
     y_absl::Status last_status;
+    engine::SingleConsumerEvent called;
     PosixEngineClosure closure{[this](y_absl::Status status) {
         last_status = std::move(status);
         ++calls;
+        called.Send();
     }};
-    LockfreeEvent event;
+    LockfreeEvent event{executor};
 
     EventFixture() { event.InitEvent(); }
     ~EventFixture() {
         event.SetShutdown(y_absl::CancelledError("test cleanup"));
         event.DestroyEvent();
+        executor.Quiesce();
+    }
+
+    void WaitForCalls(int expected) {
+        while (calls < expected) {
+            ASSERT_TRUE(called.WaitForEventFor(utest::kMaxTestWaitTime));
+        }
     }
 };
 
-TEST(GrpcEventEngineReadiness, ReadyBeforeAndAfterRegistration) {
+UTEST(GrpcEventEngineReadiness, ReadyBeforeAndAfterRegistration) {
     EventFixture f;
     f.event.SetReady();
     f.event.NotifyOn(&f.closure);
-    EXPECT_EQ(f.calls, 1);
+    f.WaitForCalls(1);
     EXPECT_TRUE(f.last_status.ok());
     f.event.NotifyOn(&f.closure);
     EXPECT_EQ(f.calls, 1);
     f.event.SetReady();
-    EXPECT_EQ(f.calls, 2);
+    f.WaitForCalls(2);
     EXPECT_TRUE(f.last_status.ok());
 }
 
-TEST(GrpcEventEngineReadiness, ShutdownCompletesPendingAndFutureWaitersWithTheFirstError) {
+UTEST(GrpcEventEngineReadiness, ClosureRunsOnTheExecutorAfterTheSchedulingCallReturns) {
+    EventFixture f;
+    f.event.SetReady();
+    f.event.NotifyOn(&f.closure);
+    EXPECT_EQ(f.calls, 0) << "NotifyOn after SetReady";
+    f.WaitForCalls(1);
+
+    f.event.NotifyOn(&f.closure);
+    f.event.SetReady();
+    EXPECT_EQ(f.calls, 1) << "SetReady with a pending closure";
+    f.WaitForCalls(2);
+
+    f.event.NotifyOn(&f.closure);
+    f.event.SetShutdown(y_absl::CancelledError("shutdown"));
+    EXPECT_EQ(f.calls, 2) << "SetShutdown with a pending closure";
+    f.WaitForCalls(3);
+
+    f.event.NotifyOn(&f.closure);
+    EXPECT_EQ(f.calls, 3) << "NotifyOn after SetShutdown";
+    f.WaitForCalls(4);
+}
+
+UTEST(GrpcEventEngineReadiness, ShutdownCompletesPendingAndFutureWaitersWithTheFirstError) {
     EventFixture f;
     f.event.NotifyOn(&f.closure);
     const auto error = y_absl::UnavailableError("closed by owner");
     EXPECT_TRUE(f.event.SetShutdown(error));
     EXPECT_TRUE(f.event.IsShutdown());
-    EXPECT_EQ(f.calls, 1);
+    f.WaitForCalls(1);
     EXPECT_EQ(f.last_status, error);
     EXPECT_FALSE(f.event.SetShutdown(y_absl::CancelledError("second shutdown")));
     f.event.SetReady();
-    EXPECT_EQ(f.calls, 1);
     f.event.NotifyOn(&f.closure);
-    EXPECT_EQ(f.calls, 2);
+    f.WaitForCalls(2);
     EXPECT_EQ(f.last_status, error);
+    f.executor.Quiesce();
+    EXPECT_EQ(f.calls, 2);
 }
 
-TEST(GrpcEventEngineReadiness, RegistrationReadinessAndShutdownRaceCompleteExactlyOnce) {
+UTEST(GrpcEventEngineReadiness, RegistrationReadinessAndShutdownRaceCompleteExactlyOnce) {
     for (int iteration = 0; iteration < 256; ++iteration) {
         EventFixture f;
         std::barrier start{3};
@@ -72,6 +109,7 @@ TEST(GrpcEventEngineReadiness, RegistrationReadinessAndShutdownRaceCompleteExact
         EXPECT_TRUE(f.event.SetShutdown(y_absl::CancelledError("race shutdown")));
         notify.join();
         ready.join();
+        f.executor.Quiesce();
         EXPECT_EQ(f.calls, 1) << iteration;
         EXPECT_TRUE(f.last_status.ok() || y_absl::IsCancelled(f.last_status));
         EXPECT_TRUE(f.event.IsShutdown());

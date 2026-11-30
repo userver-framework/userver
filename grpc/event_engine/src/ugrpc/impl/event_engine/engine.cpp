@@ -99,15 +99,16 @@ struct PosixEventEngine::Impl {
 
     explicit Impl(engine::TaskProcessor& processor)
         : executor(processor),
-          timer_manager(processor.EventThreadPool(), executor)
+          timer_manager(processor.EventThreadPool(), executor),
+          poller(executor)
     {
         watcher.emplace(processor.EventThreadPool().NextThread(), poller);
     }
 
     std::atomic<Phase> phase{Phase::kRunning};
-    Epoll1Poller poller;
     Executor executor;
     TimerManager timer_manager;
+    Epoll1Poller poller;
     std::optional<Epoll1Watcher> watcher;
 };
 
@@ -143,6 +144,7 @@ void PosixEventEngine::Shutdown() noexcept {
 
 void PosixEventEngine::Run(Closure* closure) { impl_->executor.Run(closure); }
 void PosixEventEngine::Run(AnyInvocable closure) { impl_->executor.Run(std::move(closure)); }
+void PosixEventEngine::Post(Closure* closure) noexcept { impl_->executor.Post(closure); }
 void PosixEventEngine::Post(AnyInvocable closure) noexcept { impl_->executor.Post(std::move(closure)); }
 PosixEventEngine::TaskHandle PosixEventEngine::RunAfter(Duration when, Closure* closure) {
     UASSERT(closure);

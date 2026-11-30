@@ -111,14 +111,6 @@ std::optional<std::size_t> TcpSend(
 
 }  // namespace
 
-template <void (PosixEndpointImpl::*Handler)(y_absl::Status)>
-void PosixEndpointImpl::Transfer(y_absl::Status status) noexcept {
-    static_assert(Handler != nullptr);
-    constexpr bool kAddReference = false;
-    engine_->Post([self = boost::intrusive_ptr<PosixEndpointImpl>{this, kAddReference},
-                   status = std::move(status)]() mutable { (self.get()->*Handler)(std::move(status)); });
-}
-
 PosixEndpointImpl::PosixEndpointImpl(
     NonblockingSocket socket,
     Epoll1Poller& poller,
@@ -133,8 +125,14 @@ PosixEndpointImpl::PosixEndpointImpl(
       max_read_buffer_size_(options.tcp_max_read_buffer_size),
       peer_address_(AddressOrEmpty(sock_.PeerAddress())),
       local_address_(AddressOrEmpty(sock_.LocalAddress())),
-      on_read_([this](y_absl::Status status) { Transfer<&PosixEndpointImpl::HandleRead>(std::move(status)); }),
-      on_write_([this](y_absl::Status status) { Transfer<&PosixEndpointImpl::HandleWrite>(std::move(status)); }),
+      on_read_([this](y_absl::Status status) {
+          HandleRead(std::move(status));
+          intrusive_ptr_release(this);
+      }),
+      on_write_([this](y_absl::Status status) {
+          HandleWrite(std::move(status));
+          intrusive_ptr_release(this);
+      }),
       handle_(poller.CreateHandle(sock_.Fd()))
 {}
 
@@ -177,7 +175,7 @@ void PosixEndpointImpl::NotifyOnWrite() {
 void PosixEndpointImpl::ScheduleWrite() {
     intrusive_ptr_add_ref(this);
     on_write_.SetStatus(y_absl::OkStatus());
-    on_write_.Run();
+    engine_->Post(&on_write_);
 }
 
 void PosixEndpointImpl::MaybeMakeReadSlices() {

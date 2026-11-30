@@ -36,27 +36,13 @@ void Executor::Run(Closure* closure) noexcept {
     Run([closure] { closure->Run(); });
 }
 
-void Executor::Spawn(AnyInvocable closure, void (*invoke)(AnyInvocable)) noexcept {
-    UASSERT(closure);
-    UINVARIANT(
-        state_.load(std::memory_order_acquire) != State::kQuiesced,
-        "Finish external Run and Post calls before Executor::Quiesce; do not post after it returns"
-    );
-    Detach(engine::CriticalAsyncNoTracing(
-        task_processor_,
-        [not_started = utils::FastScopeGuard{[]() noexcept {
-             utils::AbortWithStacktrace("A committed EventEngine task was destroyed before execution");
-         }},
-         closure = std::move(closure),
-         invoke]() mutable noexcept {
-            not_started.Release();
-            invoke(std::exchange(closure, {}));
-        }
-    ));
-}
-
 void Executor::Run(AnyInvocable closure) noexcept {
     Spawn(std::move(closure), [](AnyInvocable callback) { RunCallback(std::move(callback)); });
+}
+
+void Executor::Post(Closure* closure) noexcept {
+    UASSERT(closure);
+    Post([closure] { closure->Run(); });
 }
 
 void Executor::Post(AnyInvocable closure) noexcept {
@@ -101,6 +87,25 @@ void Executor::Quiesce() noexcept {
     );
     tasks_.WaitAndDisposeSlow();
     state_.store(State::kQuiesced, std::memory_order_release);
+}
+
+void Executor::Spawn(AnyInvocable closure, void (*invoke)(AnyInvocable)) noexcept {
+    UASSERT(closure);
+    UINVARIANT(
+        state_.load(std::memory_order_acquire) != State::kQuiesced,
+        "Finish external Run and Post calls before Executor::Quiesce; do not post after it returns"
+    );
+    Detach(engine::CriticalAsyncNoTracing(
+        task_processor_,
+        [not_started = utils::FastScopeGuard{[]() noexcept {
+             utils::AbortWithStacktrace("A committed EventEngine task was destroyed before execution");
+         }},
+         closure = std::move(closure),
+         invoke]() mutable noexcept {
+            not_started.Release();
+            invoke(std::exchange(closure, {}));
+        }
+    ));
 }
 
 }  // namespace ugrpc::impl
