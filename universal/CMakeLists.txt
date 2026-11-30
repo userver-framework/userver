@@ -292,6 +292,7 @@ target_include_directories(
            $<INSTALL_INTERFACE:include/userver/third_party>
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/ ${CMAKE_CURRENT_BINARY_DIR}
 )
+# The vendored RapidJSON revision and local patches are listed in third_party/Readme.md.
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE ${USERVER_THIRD_PARTY_DIRS}/rapidjson/include)
 
 _userver_directory_install(
