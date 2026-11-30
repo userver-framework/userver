@@ -1,9 +1,12 @@
+#include <stdexcept>
 #include <string>
 
 #include <userver/utest/utest.hpp>
 
 #include <userver/cache/expirable_lru_cache.hpp>
 #include <userver/dump/operations_mock.hpp>
+#include <userver/engine/async.hpp>
+#include <userver/engine/single_use_event.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/utils/mock_now.hpp>
 
@@ -101,6 +104,108 @@ UTEST(ExpirableLruCache, Hit) {
     WriteAndReadFromDump(cache);
 
     EXPECT_EQ(1, cache.Get(key, UpdateNever()));
+}
+
+UTEST(ExpirableLruCache, ConcurrentGetsRefreshExpiredValueOnce) {
+    auto cache = CreateSimpleCache();
+    cache.SetMaxLifetime(std::chrono::seconds{1});
+    utils::datetime::MockNowSet(std::chrono::system_clock::now());
+    cache.Put("key", 0);
+    utils::datetime::MockSleep(std::chrono::seconds{2});
+    engine::SingleUseEvent loading;
+    engine::SingleUseEvent finish;
+    auto owner = engine::AsyncNoTracing([&] {
+        return cache.Get("key", [&](const auto&) {
+            loading.Send();
+            finish.Wait();
+            return 1;
+        });
+    });
+    loading.Wait();
+
+    engine::SingleUseEvent started;
+    auto waiter = engine::AsyncNoTracing([&] {
+        started.Send();
+        return cache.Get("key", UpdateNever());
+    });
+    started.Wait();
+    EXPECT_FALSE(waiter.IsFinished());
+
+    EXPECT_EQ(2, cache.GetStatistics().total.stale.Load().value);
+    // Evicting or invalidating the old entry must not release the updating key.
+    EXPECT_EQ(2, cache.Get("other", [](const auto&) { return 2; }));
+    cache.Put("key", 3);
+    EXPECT_EQ(3, cache.GetOptionalNoUpdate("key"));
+    cache.Invalidate();
+
+    finish.Send();
+    EXPECT_EQ(1, owner.Get());
+    EXPECT_EQ(1, waiter.Get());
+}
+
+UTEST(ExpirableLruCache, WaiterLoadsAfterSkipCache) {
+    auto cache = CreateSimpleCache();
+    engine::SingleUseEvent loading;
+    engine::SingleUseEvent finish;
+    auto owner = engine::AsyncNoTracing([&] {
+        return cache.Get(
+            "key",
+            [&](const auto&) {
+                loading.Send();
+                finish.Wait();
+                return 1;
+            },
+            SimpleCache::ReadMode::kSkipCache
+        );
+    });
+    loading.Wait();
+    engine::SingleUseEvent started;
+    auto waiter = engine::AsyncNoTracing([&] {
+        started.Send();
+        return cache.Get("key", [](const auto&) { return 2; });
+    });
+    started.Wait();
+    EXPECT_FALSE(waiter.IsFinished());
+    finish.Send();
+    EXPECT_EQ(1, owner.Get());
+    EXPECT_EQ(2, waiter.Get());
+}
+
+UTEST(ExpirableLruCache, FailedLoaderReleasesKey) {
+    auto cache = CreateSimpleCache();
+    UEXPECT_THROW(
+        cache.Get("key", [](const auto&) -> int { throw std::runtime_error("load failed"); }),
+        std::runtime_error
+    );
+    EXPECT_EQ(2, cache.Get("key", [](const auto&) { return 2; }));
+}
+
+UTEST(ExpirableLruCache, ConditionalInvalidationWaitsForRefresh) {
+    auto cache = CreateSimpleCache();
+    engine::SingleUseEvent refreshing;
+    engine::SingleUseEvent finish;
+    cache.Put("key", 1);
+    cache.UpdateInBackground("key", [&](const auto&) {
+        refreshing.Send();
+        finish.Wait();
+        return 2;
+    });
+    refreshing.Wait();
+    EXPECT_EQ(1, cache.Get("key", UpdateNever()));
+
+    engine::SingleUseEvent started;
+    auto invalidate = engine::AsyncNoTracing([&] {
+        started.Send();
+        cache.InvalidateByKeyIf("key", [&](int value) {
+            EXPECT_EQ(value, cache.GetOptionalNoUpdate("key"));
+            return value == 2;
+        });
+    });
+    started.Wait();
+    EXPECT_FALSE(invalidate.IsFinished());
+    finish.Send();
+    invalidate.Get();
+    EXPECT_FALSE(cache.GetOptionalNoUpdate("key"));
 }
 
 UTEST(ExpirableLruCache, HitOptional) {

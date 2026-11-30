@@ -4,15 +4,18 @@
 /// @brief @copybrief cache::NWayLRU
 
 #include <functional>
+#include <mutex>
 #include <optional>
-#include <vector>
+#include <utility>
 
 #include <boost/container_hash/hash.hpp>
 
 #include <userver/cache/lru_map.hpp>
+#include <userver/concurrent/mutex_set.hpp>
 #include <userver/dump/dumper.hpp>
 #include <userver/dump/operations.hpp>
-#include <userver/engine/mutex.hpp>
+#include <userver/utils/cached_hash.hpp>
+#include <userver/utils/fixed_array.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -114,42 +117,45 @@ public:
     void SetDumper(std::shared_ptr<dump::Dumper> dumper);
 
 private:
-    struct Way {
-        Way(Way&& other) noexcept : cache(std::move(other.cache)) {}
+    template <typename, typename, typename, typename>
+    friend class ExpirableLruCache;
 
-        // max_size is not used, will be reset by Resize() in NWayLRU::NWayLRU
-        Way(const Hash& hash, const Equal& equal)
-            : cache(1, hash, equal)
+    using ItemMutex = concurrent::ItemMutex<T, Equal>;
+
+    struct Way {
+        Way(size_t way_size, const Hash& hash, const Equal& equal)
+            : mutex_data(0, utils::CachedHashKeyEqual<Equal>{equal}),
+              cache(way_size, hash, equal)
         {}
 
-        mutable engine::Mutex mutex;
+        // The same mutex protects the LRU and the set of keys being updated.
+        mutable typename ItemMutex::MutexDatum mutex_data;
         LruMap<T, U, Hash, Equal> cache;
     };
 
-    Way& GetWay(const T& key);
+    Way& GetWay(const T& key) { return GetWayByHash(hash_fn_(key)); }
+
+    Way& GetWayByHash(size_t hash);
+
+    ItemMutex GetMutexForKey(const T& key) {
+        const size_t hash = hash_fn_(key);
+        return ItemMutex(GetWayByHash(hash).mutex_data, {.hash = hash, .key = key});
+    }
 
     void NotifyDumper();
 
-    std::vector<Way> caches_;
+    utils::FixedArray<Way> caches_;
     [[no_unique_address]] Hash hash_fn_;
     std::shared_ptr<dump::Dumper> dumper_{nullptr};
 };
 
 template <typename T, typename U, typename Hash, typename Eq>
 NWayLRU<T, U, Hash, Eq>::NWayLRU(size_t ways, size_t way_size, const Hash& hash, const Eq& equal)
-    : caches_(),
+    : caches_(ways, way_size, hash, equal),
       hash_fn_(hash)
 {
-    caches_.reserve(ways);
-    for (size_t i = 0; i < ways; ++i) {
-        caches_.emplace_back(hash, equal);
-    }
     if (ways == 0) {
         throw std::logic_error("Ways must be positive");
-    }
-
-    for (auto& way : caches_) {
-        way.cache.SetMaxSize(way_size);
     }
 }
 
@@ -157,7 +163,7 @@ template <typename T, typename U, typename Hash, typename Eq>
 void NWayLRU<T, U, Hash, Eq>::Put(const T& key, U value) {
     auto& way = GetWay(key);
     {
-        const std::unique_lock lock{way.mutex};
+        const std::unique_lock lock{way.mutex_data.mutex};
         way.cache.Put(key, std::move(value));
     }
     NotifyDumper();
@@ -167,7 +173,7 @@ template <typename T, typename U, typename Hash, typename Eq>
 template <typename Validator>
 std::optional<U> NWayLRU<T, U, Hash, Eq>::Get(const T& key, Validator validator) {
     auto& way = GetWay(key);
-    const std::unique_lock lock{way.mutex};
+    const std::unique_lock lock{way.mutex_data.mutex};
     auto* value = way.cache.Get(key);
 
     if (value) {
@@ -184,7 +190,7 @@ template <typename T, typename U, typename Hash, typename Eq>
 void NWayLRU<T, U, Hash, Eq>::InvalidateByKey(const T& key) {
     auto& way = GetWay(key);
     {
-        const std::unique_lock lock{way.mutex};
+        const std::unique_lock lock{way.mutex_data.mutex};
         way.cache.Erase(key);
     }
     NotifyDumper();
@@ -193,14 +199,14 @@ void NWayLRU<T, U, Hash, Eq>::InvalidateByKey(const T& key) {
 template <typename T, typename U, typename Hash, typename Eq>
 U NWayLRU<T, U, Hash, Eq>::GetOr(const T& key, const U& default_value) {
     auto& way = GetWay(key);
-    const std::unique_lock lock{way.mutex};
+    const std::unique_lock lock{way.mutex_data.mutex};
     return way.cache.GetOr(key, default_value);
 }
 
 template <typename T, typename U, typename Hash, typename Eq>
 void NWayLRU<T, U, Hash, Eq>::Invalidate() {
     for (auto& way : caches_) {
-        const std::unique_lock lock{way.mutex};
+        const std::unique_lock lock{way.mutex_data.mutex};
         way.cache.Clear();
     }
     NotifyDumper();
@@ -210,7 +216,7 @@ template <typename T, typename U, typename Hash, typename Eq>
 template <typename Function>
 void NWayLRU<T, U, Hash, Eq>::VisitAll(Function func) const {
     for (const auto& way : caches_) {
-        const std::unique_lock lock{way.mutex};
+        const std::unique_lock lock{way.mutex_data.mutex};
         way.cache.VisitAll(func);
     }
 }
@@ -219,7 +225,7 @@ template <typename T, typename U, typename Hash, typename Eq>
 size_t NWayLRU<T, U, Hash, Eq>::GetSize() const {
     size_t size{0};
     for (const auto& way : caches_) {
-        const std::unique_lock lock{way.mutex};
+        const std::unique_lock lock{way.mutex_data.mutex};
         size += way.cache.GetSize();
     }
     return size;
@@ -228,18 +234,17 @@ size_t NWayLRU<T, U, Hash, Eq>::GetSize() const {
 template <typename T, typename U, typename Hash, typename Eq>
 void NWayLRU<T, U, Hash, Eq>::UpdateWaySize(size_t way_size) {
     for (auto& way : caches_) {
-        const std::unique_lock lock{way.mutex};
+        const std::unique_lock lock{way.mutex_data.mutex};
         way.cache.SetMaxSize(way_size);
     }
 }
 
 template <typename T, typename U, typename Hash, typename Eq>
-typename NWayLRU<T, U, Hash, Eq>::Way& NWayLRU<T, U, Hash, Eq>::GetWay(const T& key) {
+typename NWayLRU<T, U, Hash, Eq>::Way& NWayLRU<T, U, Hash, Eq>::GetWayByHash(size_t seed) {
     /// It is needed to twist hash because there is hash map in LruMap. Otherwise
     /// nodes will fall into one bucket. According to
     /// https://www.boost.org/doc/libs/1_83_0/libs/container_hash/doc/html/hash.html#notes_hash_combine
     /// hash_combine can be treated as hash itself
-    auto seed = hash_fn_(key);
     boost::hash_combine(seed, 0);
     auto n = seed % caches_.size();
     return caches_[n];
@@ -250,7 +255,7 @@ void NWayLRU<T, U, Hash, Equal>::Write(dump::Writer& writer) const {
     writer.Write(caches_.size());
 
     for (const Way& way : caches_) {
-        const std::unique_lock lock{way.mutex};
+        const std::unique_lock lock{way.mutex_data.mutex};
 
         writer.Write(way.cache.GetSize());
 

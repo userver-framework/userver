@@ -10,7 +10,6 @@
 #include <userver/cache/lru_cache_config.hpp>
 #include <userver/cache/lru_cache_statistics.hpp>
 #include <userver/cache/nway_lru_cache.hpp>
-#include <userver/concurrent/mutex_set.hpp>
 #include <userver/dump/common.hpp>
 #include <userver/dump/dumper.hpp>
 #include <userver/engine/async.hpp>
@@ -239,7 +238,6 @@ private:
     std::atomic<std::chrono::milliseconds> max_lifetime_{std::chrono::milliseconds(0)};
     std::atomic<BackgroundUpdateMode> background_update_mode_{BackgroundUpdateMode::kDisabled};
     impl::ExpirableLruCacheStatistics stats_;
-    concurrent::MutexSet<Key, Hash, Equal> mutex_set_;
     utils::impl::WaitTokenStorage wait_token_storage_;
 };
 
@@ -249,8 +247,7 @@ ExpirableLruCache<
     Value,
     Hash,
     Equal>::ExpirableLruCache(size_t ways, size_t way_size, const Hash& hash, const Equal& equal)
-    : lru_(ways, way_size, hash, equal),
-      mutex_set_{ways, way_size, hash, equal}
+    : lru_(ways, way_size, hash, equal)
 {}
 
 template <typename Key, typename Value, typename Hash, typename Equal>
@@ -290,7 +287,7 @@ Value ExpirableLruCache<
         return std::move(*opt_old_value);
     }
 
-    auto mutex = mutex_set_.GetMutexForKey(key);
+    auto mutex = lru_.GetMutexForKey(key);
     const std::lock_guard lock(mutex);
     // Test one more time - concurrent ExpirableLruCache::Get()
     // might have put the value
@@ -433,7 +430,7 @@ template <typename Predicate>
 void ExpirableLruCache<Key, Value, Hash, Equal>::InvalidateByKeyIf(const Key& key, Predicate pred) {
     auto now = utils::datetime::SteadyNow();
 
-    auto mutex = mutex_set_.GetMutexForKey(key);
+    auto mutex = lru_.GetMutexForKey(key);
     const std::lock_guard lock(mutex);
     const auto cur_value = lru_.Get(key);
 
@@ -449,7 +446,7 @@ void ExpirableLruCache<Key, Value, Hash, Equal>::UpdateInBackground(const Key& k
     // cache will wait for all detached tasks in ~ExpirableLruCache()
     engine::DetachUnscopedUnsafe(engine::AsyncNoTracing(
         [token = wait_token_storage_.GetToken(), this, key, update_func = std::move(update_func)] {
-            auto mutex = mutex_set_.GetMutexForKey(key);
+            auto mutex = lru_.GetMutexForKey(key);
             const std::unique_lock lock(mutex, std::try_to_lock);
             if (!lock) {
                 // someone is updating the key right now
