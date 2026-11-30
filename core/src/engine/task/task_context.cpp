@@ -153,7 +153,7 @@ utils::impl::WrappedCallBase& TaskContext::GetPayload() noexcept {
 
 bool TaskContext::IsCurrent() const noexcept { return this == current_task::GetCurrentTaskContextUnchecked(); }
 
-bool TaskContext::IsCritical() const {
+bool TaskContext::IsCritical() const noexcept {
     // running tasks must not be susceptible to overload
     // e.g. we might need to run coroutine to cancel it
     return WasStartedAsCritical() || coro_;
@@ -214,6 +214,7 @@ void TaskContext::DoStep(boost::intrusive_ptr<TaskContext>&& self) {
             throw;
         }
 
+        task_processor_.PrepareTaskForFirstRun(*this);
         ArmCancellationTimer();
     }
 
@@ -235,57 +236,60 @@ void TaskContext::DoStep(boost::intrusive_ptr<TaskContext>&& self) {
     }
 
     switch (yield_reason_) {
-        case YieldReason::kTaskComplete: {
-            std::move(coro_).ReturnToPool();
-            UASSERT(pending_final_state_ != Task::State::kInvalid);
-            const auto new_state = pending_final_state_;
-            if (cancellation_reason_.load(std::memory_order_relaxed) != TaskCancellationReason::kNone) {
-                GetTaskProcessor().GetTaskCounter().AccountTaskCancel();
-            }
-            SetState(new_state);
-            deadline_timer_.Finalize();
-            finish_awaiters_->SetSignalAndNotifyAll();
-        } break;
-
-        case YieldReason::kTaskWaiting:
-            SetState(Task::State::kSuspended);
-            {
-                SleepState::Flags new_flags = SleepFlags::kSleeping;
-                if (!IsCancellable()) {
-                    new_flags |= SleepFlags::kNonCancellable;
-                }
-
-                // Synchronization point for relaxed SetState()
-                auto prev_sleep_state = sleep_state_.FetchOrFlags<std::memory_order_seq_cst>(new_flags);
-
-                UASSERT(!(prev_sleep_state.flags & SleepFlags::kSleeping));
-                if (new_flags & SleepFlags::kNonCancellable) {
-                    prev_sleep_state.flags.Clear({SleepFlags::kWakeupByCancelRequest, SleepFlags::kNonCancellable});
-                }
-
-                if (prev_sleep_state.flags) {
-                    Schedule(std::move(self));
-                } else if (!(new_flags & SleepFlags::kNonCancellable) &&
-                           cancellation_reason_.load() != TaskCancellationReason::kNone) [[unlikely]]
-                {
-                    // cancellation_reason_ is the source of truth. The edge-triggered cancellation in sleep_state_
-                    // may have been erased by Sleep() while advancing the epoch.
-                    //
-                    // If RequestCancel() already did its seq_cst sleep_state_ wakeup before FetchOrFlags() above,
-                    // then this seq_cst load observes its prior cancellation_reason_ write.
-                    // Otherwise RequestCancel() runs wakeup after FetchOrFlags(), observes kSleeping,
-                    // and schedules the task itself.
-                    Wakeup(std::move(self), WakeupSource::kCancelRequest, prev_sleep_state.epoch);
-                }
-            }
+        case YieldReason::kTaskComplete:
+            FinishTask();
             break;
-
+        case YieldReason::kTaskWaiting:
+            FinishSuspending(std::move(self));
+            break;
         case YieldReason::kNone:
             UINVARIANT(false, "invalid yield reason");
     }
 }
 
-void TaskContext::RequestCancel(TaskCancellationReason reason) {
+void TaskContext::FinishTask() {
+    std::move(coro_).ReturnToPool();
+    UASSERT(pending_final_state_ != Task::State::kInvalid);
+    if (cancellation_reason_.load(std::memory_order_relaxed) != TaskCancellationReason::kNone) {
+        task_processor_.GetTaskCounter().AccountTaskCancel();
+    }
+    SetState(pending_final_state_);
+    deadline_timer_.Finalize();
+    finish_awaiters_->SetSignalAndNotifyAll();
+}
+
+void TaskContext::FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) {
+    SetState(Task::State::kSuspended);
+    SleepState::Flags new_flags = SleepFlags::kSleeping;
+    if (!IsCancellable()) {
+        new_flags |= SleepFlags::kNonCancellable;
+    }
+
+    // Synchronization point for relaxed SetState()
+    auto prev_sleep_state = sleep_state_.FetchOrFlags<std::memory_order_seq_cst>(new_flags);
+
+    UASSERT(!(prev_sleep_state.flags & SleepFlags::kSleeping));
+    if (new_flags & SleepFlags::kNonCancellable) {
+        prev_sleep_state.flags.Clear({SleepFlags::kWakeupByCancelRequest, SleepFlags::kNonCancellable});
+    }
+
+    if (prev_sleep_state.flags) {
+        task_processor_.Schedule(std::move(self));
+    } else if (!(new_flags & SleepFlags::kNonCancellable) &&
+               cancellation_reason_.load() != TaskCancellationReason::kNone) [[unlikely]]
+    {
+        // cancellation_reason_ is the source of truth. The edge-triggered cancellation in sleep_state_
+        // may have been erased by Sleep() while advancing the epoch.
+        //
+        // If RequestCancel() already did its seq_cst sleep_state_ wakeup before FetchOrFlags() above,
+        // then this seq_cst load observes its prior cancellation_reason_ write.
+        // Otherwise RequestCancel() runs wakeup after FetchOrFlags(), observes kSleeping,
+        // and schedules the task itself.
+        Wakeup(std::move(self), WakeupSource::kCancelRequest, prev_sleep_state.epoch);
+    }
+}
+
+void TaskContext::RequestCancel(TaskCancellationReason reason) noexcept {
     auto expected = TaskCancellationReason::kNone;
     if (cancellation_reason_.compare_exchange_strong(expected, reason)) {
         LOG_TRACE()
@@ -475,7 +479,7 @@ void TaskContext::Wakeup(boost::intrusive_ptr<TaskContext>&& self, WakeupSource 
     }
 
     if (ShouldSchedule(prev_sleep_state->flags, source)) {
-        Schedule(std::move(self));
+        self->task_processor_.Schedule(std::move(self));
     }
 }
 
@@ -494,7 +498,7 @@ void TaskContext::Wakeup(boost::intrusive_ptr<TaskContext>&& self, WakeupSource 
     const auto
         prev_sleep_state = self->sleep_state_.FetchOrFlags<std::memory_order_seq_cst>(static_cast<SleepFlags>(source));
     if (ShouldSchedule(prev_sleep_state.flags, source)) {
-        Schedule(std::move(self));
+        self->task_processor_.Schedule(std::move(self));
     }
 }
 
@@ -660,29 +664,7 @@ TaskContext::WakeupSource TaskContext::GetPrimaryWakeupSource(SleepState::Flags 
     UINVARIANT(false, fmt::format("Cannot find valid wakeup source for {}", sleep_flags.GetValue()));
 }
 
-bool TaskContext::WasStartedAsCritical() const { return is_critical_; }
-
-void TaskContext::SetState(Task::State new_state) noexcept {
-    // 'release', because if someone detects kCompleted or kCancelled by running
-    // in a loop, they should acquire the task's results.
-    state_.store(new_state, std::memory_order_release);
-}
-
-void TaskContext::Schedule(boost::intrusive_ptr<TaskContext>&& self) noexcept {
-    UASSERT(self);
-    UASSERT(self->state_ != Task::State::kQueued);
-    self->SetState(Task::State::kQueued);
-    auto& task_processor = self->task_processor_;
-    try {
-        task_processor.Schedule(std::move(self));
-    } catch (...) {
-        // We cannot just refuse to run the task because of the lifetime guarantees for tasks and their data.
-        utils::AbortWithStacktrace(
-            "Unexpected exception from Schedule: " + boost::current_exception_diagnostic_information()
-        );
-    }
-    // NOTE: may be executed at this point
-}
+bool TaskContext::WasStartedAsCritical() const noexcept { return is_critical_; }
 
 void TaskContext::ResetPayload() noexcept {
     if (!payload_) {

@@ -2,7 +2,10 @@
 
 #include <sys/types.h>
 #include <csignal>
+#include <cstdint>
+#include <exception>
 #include <latch>
+#include <utility>
 
 #if __has_include(<util/system/progname.h>)
 #define ARCADIA
@@ -11,6 +14,7 @@
 #endif
 
 #include <fmt/format.h>
+#include <boost/exception/diagnostic_information.hpp>
 
 #include <userver/compiler/impl/tsan.hpp>
 #include <userver/logging/log.hpp>
@@ -30,6 +34,7 @@
 USERVER_NAMESPACE_BEGIN
 
 namespace engine {
+
 namespace {
 
 template <class Value>
@@ -41,7 +46,7 @@ struct OverloadActionAndValue final {
 template <class OverloadBitAndValue>
 constexpr OverloadActionAndValue<OverloadBitAndValue> GetOverloadActionAndValue(
     const std::atomic<OverloadBitAndValue>& x
-) {
+) noexcept {
     const auto value = x.load();
     if (value < OverloadBitAndValue{0}) {
         return {.action = TaskProcessorSettingsOverloadAction::kIgnore, .value = -value};
@@ -50,7 +55,18 @@ constexpr OverloadActionAndValue<OverloadBitAndValue> GetOverloadActionAndValue(
     }
 }
 
-void SetTaskQueueWaitTimepoint(impl::TaskContext& context) {
+bool ShouldSampleQueueLength() noexcept {
+    // With this choice of factor, the probability of skipping over 200 tasks before checking is negligible.
+    constexpr int kFactor = 16;
+    try {
+        return utils::RandRange(kFactor) == 0;
+    } catch (const std::exception&) {
+        // If the thread-local RNG fails to initialize, check the queue size directly.
+        return true;
+    }
+}
+
+void SetTaskQueueWaitTimepoint(impl::TaskContext& context) noexcept {
     static constexpr std::size_t kTaskTimestampInterval = 4;
     thread_local std::size_t task_count = 0;
     if (task_count++ == kTaskTimestampInterval) {
@@ -196,31 +212,37 @@ void TaskProcessor::InitiateShutdown() {
     detached_contexts_->RequestCancellation(TaskCancellationReason::kShutdown);
 }
 
-void TaskProcessor::Schedule(boost::intrusive_ptr<impl::TaskContext>&& context) {
+void TaskProcessor::Schedule(boost::intrusive_ptr<impl::TaskContext>&& context) noexcept {
     UASSERT(context);
     UASSERT(&context->GetTaskProcessor() == this);
+    context->MarkQueued();
+    PrepareToSchedule(*context);
+    PushToQueue(std::move(context));
+}
+
+void TaskProcessor::PrepareToSchedule(impl::TaskContext& context) noexcept {
     const auto [action, max_queue_length] = GetOverloadActionAndValue(action_bit_and_max_task_queue_wait_length_);
-    if (max_queue_length && !context->IsCritical()) {
+    if (max_queue_length && !context.IsCritical()) {
         UASSERT(max_queue_length > 0);
         if (const auto overload_size = GetOverloadByLength(max_queue_length)) {
-            LOG_LIMITED_WARNING()
-                << "failed to enqueue task: task_queue_size_approximate=" << overload_size << " >= "
-                << "length_limit=" << max_queue_length << " task_processor=" << Name()
-                << ". Make sure that there's enough system resources to process so "
-                   "many tasks, adjust the "
-                   "`default-service.default-task-processor.wait_queue_overload."
-                   "length_limit` parameter in USERVER_TASK_PROCESSOR_QOS dynamic "
-                   "config to increase the limit.";
-            HandleOverload(*context, action);
+            HandleQueueLengthOverload(context, action, overload_size, max_queue_length);
         }
     }
     if (is_shutting_down_) {
-        context->RequestCancel(TaskCancellationReason::kShutdown);
+        context.RequestCancel(TaskCancellationReason::kShutdown);
     }
+}
 
-    SetTaskQueueWaitTimepoint(*context);
-
-    std::visit([&context](auto&& arg) { return arg.Push(std::move(context)); }, task_queue_);
+void TaskProcessor::PushToQueue(boost::intrusive_ptr<impl::TaskContext>&& context) noexcept {
+    try {
+        SetTaskQueueWaitTimepoint(*context);
+        std::visit([&context](auto&& arg) { return arg.Push(std::move(context)); }, task_queue_);
+    } catch (...) {
+        // We cannot just refuse to run the task because of the lifetime guarantees for tasks and their data.
+        utils::AbortWithStacktrace(
+            "Unexpected exception from PushToQueue: " + boost::current_exception_diagnostic_information()
+        );
+    }
 }
 
 void TaskProcessor::Adopt(impl::TaskContext& context) { detached_contexts_->Add(context); }
@@ -228,6 +250,10 @@ void TaskProcessor::Adopt(impl::TaskContext& context) { detached_contexts_->Add(
 ev::ThreadPool& TaskProcessor::EventThreadPool() { return pools_->EventThreadPool(); }
 
 impl::CountedCoroutinePtr TaskProcessor::GetCoroutine() { return {pools_->GetCoroPool().GetCoroutine(), *this}; }
+
+void TaskProcessor::PrepareTaskForFirstRun(impl::TaskContext& task) noexcept {
+    std::visit([&task](auto& queue) { queue.PrepareTaskForFirstRun(task); }, task_queue_);
+}
 
 std::size_t TaskProcessor::GetTaskQueueSize() const noexcept {
     return std::visit([](auto&& arg) { return arg.GetSizeApproximate(); }, task_queue_);
@@ -434,11 +460,9 @@ void TaskProcessor::CheckWaitTime(impl::TaskContext& context) {
         } else {
             GetTaskCounter().AccountTaskNoOverloadSensor();
         }
-    } else {
-        // no info, let's pretend this task has the same queue wait time as the
-        // previous one
     }
 
+    // Unsampled dequeues reuse the last overload decision.
     // Don't cancel critical tasks, but use their timestamp to cancel other tasks
     if (overloaded_cache_->overloaded_by_wait_time.load()) {
         HandleOverload(context, action);
@@ -453,7 +477,24 @@ void TaskProcessor::SetTaskQueueWaitTimeOverloaded(bool new_value) noexcept {
     }
 }
 
-void TaskProcessor::HandleOverload(impl::TaskContext& context, TaskProcessorSettingsOverloadAction action) {
+void TaskProcessor::HandleQueueLengthOverload(
+    impl::TaskContext& context,
+    TaskProcessorSettingsOverloadAction action,
+    std::size_t overload_size,
+    std::size_t max_queue_length
+) noexcept {
+    LOG_LIMITED_WARNING()
+        << "failed to enqueue task: task_queue_size_approximate=" << overload_size << " >= "
+        << "length_limit=" << max_queue_length << " task_processor=" << Name()
+        << ". Make sure that there's enough system resources to process so "
+           "many tasks, adjust the "
+           "`default-service.default-task-processor.wait_queue_overload."
+           "length_limit` parameter in USERVER_TASK_PROCESSOR_QOS dynamic "
+           "config to increase the limit.";
+    HandleOverload(context, action);
+}
+
+void TaskProcessor::HandleOverload(impl::TaskContext& context, TaskProcessorSettingsOverloadAction action) noexcept {
     GetTaskCounter().AccountTaskOverload();
 
     if (action == TaskProcessorSettingsOverloadAction::kCancel) {
@@ -479,9 +520,6 @@ void TaskProcessor::HandleOverload(impl::TaskContext& context, TaskProcessorSett
 
 TaskProcessor::OverloadByLength TaskProcessor::GetOverloadByLength(const std::size_t max_queue_length) noexcept {
     const auto old_overload_by_length = overloaded_cache_->overload_by_length.load();
-    // With this choice of factor, the probability of skipping over 200 tasks
-    // before checking is negligible.
-    constexpr int kFactor = 16;
     // In Overloaded state, checks are performed every time to stop cancelling
     // tasks as soon as possible.
     //
@@ -489,7 +527,7 @@ TaskProcessor::OverloadByLength TaskProcessor::GetOverloadByLength(const std::si
     // that even once the task queue size drops far enough below the limit, we
     // won't accept a new task with a high probability. This is because
     // the current implementation never updates the queue size cache after Pop.
-    if (old_overload_by_length == 0 && utils::RandRange(kFactor) != 0) {
+    if (old_overload_by_length == 0 && !ShouldSampleQueueLength()) {
         return old_overload_by_length;
     }
 

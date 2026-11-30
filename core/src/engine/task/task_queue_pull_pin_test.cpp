@@ -30,10 +30,10 @@ TEST(TaskQueuePullPin, TheSameThreadAfterYield) {
             }
         };
 
-        constexpr std::size_t kAsyncTasksTourtureCount = kWorkerThreads * 1000;
+        constexpr std::size_t kAsyncTasksTortureCount = kWorkerThreads * 1000;
         std::vector<engine::TaskWithResult<void>> tasks;
-        tasks.reserve(kAsyncTasksTourtureCount);
-        for (std::size_t i = 0; i < kAsyncTasksTourtureCount; ++i) {
+        tasks.reserve(kAsyncTasksTortureCount);
+        for (std::size_t i = 0; i < kAsyncTasksTortureCount; ++i) {
             tasks.emplace_back(engine::AsyncNoTracing(payload));
         }
 
@@ -60,10 +60,10 @@ TEST(TaskQueuePullPin, TheSameThreadAfterLockUnlock) {
             EXPECT_EQ(id_initial, test::GetThreadIdSafe());
         };
 
-        constexpr std::size_t kAsyncTasksTourtureCount = kWorkerThreads * 10;
+        constexpr std::size_t kAsyncTasksTortureCount = kWorkerThreads * 10;
         std::vector<engine::TaskWithResult<void>> tasks;
-        tasks.reserve(kAsyncTasksTourtureCount);
-        for (std::size_t i = 0; i < kAsyncTasksTourtureCount; ++i) {
+        tasks.reserve(kAsyncTasksTortureCount);
+        for (std::size_t i = 0; i < kAsyncTasksTortureCount; ++i) {
             tasks.emplace_back(engine::AsyncNoTracing(payload));
         }
 

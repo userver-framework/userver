@@ -27,6 +27,7 @@
 #include <userver/engine/task/inherited_variable_options.hpp>
 #include <userver/engine/task/task.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
+#include <userver/utils/assert.hpp>
 #include <userver/utils/flags.hpp>
 #include <userver/utils/impl/intrusive_link_mode.hpp>
 #include <userver/utils/impl/intrusive_ref_counter_one.hpp>
@@ -114,7 +115,7 @@ public:
 
     // whether task respects task processor queue size limits
     // exceeding these limits causes task to become cancelled
-    bool IsCritical() const;
+    bool IsCritical() const noexcept;
 
     // whether task is allowed to be awaited from multiple coroutines
     // simultaneously
@@ -130,10 +131,16 @@ public:
     [[nodiscard]] FutureStatus WaitUntil(Deadline) const noexcept;
 
     TaskProcessor& GetTaskProcessor() noexcept { return task_processor_; }
+
     void DoStep(boost::intrusive_ptr<TaskContext>&& self);
 
+    void MarkQueued() noexcept {
+        UASSERT(state_ != Task::State::kQueued);
+        SetState(Task::State::kQueued);
+    }
+
     // normally non-blocking, causes wakeup
-    void RequestCancel(TaskCancellationReason);
+    void RequestCancel(TaskCancellationReason) noexcept;
 
     TaskCancellationReason CancellationReason() const noexcept { return cancellation_reason_; }
 
@@ -182,11 +189,11 @@ public:
     // C++ ABI support, not to be used by anyone
     EhGlobals* GetEhGlobals() { return &eh_globals_; }
 
-    TaskId GetTaskId() const { return reinterpret_cast<TaskId>(this); }
+    TaskId GetTaskId() const noexcept { return reinterpret_cast<TaskId>(this); }
 
     std::chrono::steady_clock::time_point GetQueueWaitTimepoint() const { return task_queue_wait_timepoint_; }
 
-    void SetQueueWaitTimepoint(std::chrono::steady_clock::time_point tp) { task_queue_wait_timepoint_ = tp; }
+    void SetQueueWaitTimepoint(std::chrono::steady_clock::time_point tp) noexcept { task_queue_wait_timepoint_ = tp; }
 
     void SetCancelDeadline(Deadline deadline);
     Deadline GetCancelDeadline() const noexcept { return cancel_deadline_; }
@@ -206,7 +213,7 @@ public:
 
     CountedCoroutinePtr& GetCoroutinePtr() noexcept;
 
-    bool WasStartedAsCritical() const;
+    bool WasStartedAsCritical() const noexcept;
 
     utils::StringLiteral GetActorType() const override;
 
@@ -224,15 +231,22 @@ private:
     void ArmDeadlineTimer(Deadline deadline, Epoch sleep_epoch);
     void ArmCancellationTimer();
 
+    void FinishTask();
+
+    void FinishSuspending(boost::intrusive_ptr<TaskContext>&& self);
+
     static WakeupSource GetPrimaryWakeupSource(SleepState::Flags sleep_flags);
 
-    void SetState(Task::State) noexcept;
+    void SetState(Task::State new_state) noexcept {
+        // 'release', because if someone detects kCompleted or kCancelled by running
+        // in a loop, they should acquire the task's results.
+        state_.store(new_state, std::memory_order_release);
+    }
 
     // Sets the wakeup `source` flag in sleep_state_ if it still refers to `epoch`.
     // Returns the previous SleepState, or std::nullopt if the epoch has already changed.
     std::optional<SleepState> SetSleepStateWakeupSourceForEpoch(WakeupSource source, Epoch epoch) noexcept;
 
-    static void Schedule(boost::intrusive_ptr<TaskContext>&& self) noexcept;
     static bool ShouldSchedule(SleepState::Flags flags, WakeupSource source) noexcept;
 
     const uint64_t magic_{kMagic};

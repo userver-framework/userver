@@ -29,6 +29,10 @@ TaskQueuePullPin::TaskQueuePullPin(const TaskProcessorConfig& config)
     : thread_pined_queue_{config.worker_threads, global_queue_}
 {}
 
+void TaskQueuePullPin::PrepareTaskForFirstRun(impl::TaskContext& context) noexcept {
+    context.SetThreadPinning(pull_pin_queue_thread_index);
+}
+
 void TaskQueuePullPin::Push(boost::intrusive_ptr<impl::TaskContext>&& context) {
     UASSERT(context);
     DoPush(context.get());
@@ -103,10 +107,6 @@ impl::TaskContext* TaskQueuePullPin::DoPopBlocking() {
 
     local.StartNewContextRetrieval();
     wait_wake_.WaitByIndex(thread_index, [&]() { return local.TryExtract(global_queue_, context); });
-
-    if (context && context->GetThreadPinning() == impl::TaskContext::kUnsetThreadIndex) {
-        context->SetThreadPinning(thread_index);
-    }
 
     return context;
 }

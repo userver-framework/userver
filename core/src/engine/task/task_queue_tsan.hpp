@@ -20,6 +20,8 @@ class TaskQueueTSan final {
 public:
     explicit TaskQueueTSan(const TaskProcessorConfig& config);
 
+    void PrepareTaskForFirstRun(impl::TaskContext& context) noexcept;
+
     void Push(boost::intrusive_ptr<impl::TaskContext>&& context);
 
     // Returns nullptr as a stop signal

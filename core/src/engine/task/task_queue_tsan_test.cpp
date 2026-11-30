@@ -1,10 +1,12 @@
 #include <unordered_set>
+#include <vector>
 
 #include <engine/task/task_processor.hpp>
 #include <userver/engine/async.hpp>
+#include <userver/engine/get_all.hpp>
 #include <userver/engine/run_standalone.hpp>
 #include <userver/engine/sleep.hpp>
-#include <userver/engine/task/task_base.hpp>
+#include <userver/engine/task/task_with_result.hpp>
 #include <userver/utest/utest.hpp>
 
 #include <engine/task/thread_id_test.hpp>
@@ -29,12 +31,14 @@ TEST(TaskQueueTSan, TheSameThreadAfterYield) {
             }
         };
 
-        constexpr std::size_t kAsyncTasksTourtureCount = kWorkerThreads * 1000;
-        std::vector<engine::Task> tasks;
-        tasks.reserve(kAsyncTasksTourtureCount);
-        for (std::size_t i = 0; i < kAsyncTasksTourtureCount; ++i) {
-            tasks.emplace_back(engine::AsyncNoTracing(payload));
+        constexpr std::size_t kAsyncTasksTortureCount = kWorkerThreads * 1000;
+        std::vector<engine::TaskWithResult<void>> tasks;
+        tasks.reserve(kAsyncTasksTortureCount);
+        for (std::size_t i = 0; i < kAsyncTasksTortureCount; ++i) {
+            tasks.emplace_back(engine::CriticalAsyncNoTracing(payload));
         }
+
+        engine::GetAll(tasks);
     });
 }
 

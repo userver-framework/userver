@@ -24,7 +24,7 @@ public:
     CountedCoroutinePtr& operator=(const CountedCoroutinePtr&) = delete;
     CountedCoroutinePtr& operator=(CountedCoroutinePtr&&) noexcept = default;
 
-    explicit operator bool() const { return static_cast<bool>(coro_); }
+    explicit operator bool() const noexcept { return static_cast<bool>(coro_); }
 
     CoroPool::Coroutine& operator*();
 

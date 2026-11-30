@@ -25,6 +25,10 @@ TaskQueueTSan::TaskQueueTSan(const TaskProcessorConfig& config)
       )}
 {}
 
+void TaskQueueTSan::PrepareTaskForFirstRun(impl::TaskContext& context) noexcept {
+    context.SetThreadPinning(tsan_queue_thread_index);
+}
+
 void TaskQueueTSan::Push(boost::intrusive_ptr<impl::TaskContext>&& context) {
     UASSERT(context);
     DoPush(context.get());
@@ -69,7 +73,6 @@ void TaskQueueTSan::DoPush(impl::TaskContext* context) {
     auto thread_index = context->GetThreadPinning();
     if (thread_index == impl::TaskContext::kUnsetThreadIndex) {
         thread_index = GetBestThreadForNewTask();
-        context->SetThreadPinning(thread_index);
     }
     DoPushIntoThread(context, thread_index);
 }

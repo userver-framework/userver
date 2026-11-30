@@ -18,6 +18,8 @@ class Queue final {
 public:
     explicit Queue(const TaskProcessorConfig& config);
 
+    void PrepareTaskForFirstRun(impl::TaskContext&) noexcept {}
+
     void Push(boost::intrusive_ptr<impl::TaskContext>&& context);
 
     boost::intrusive_ptr<impl::TaskContext> PopBlocking();

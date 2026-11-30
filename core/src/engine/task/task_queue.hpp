@@ -18,6 +18,8 @@ class TaskQueue final {
 public:
     explicit TaskQueue(const TaskProcessorConfig& config);
 
+    void PrepareTaskForFirstRun(impl::TaskContext&) noexcept {}
+
     void Push(boost::intrusive_ptr<impl::TaskContext>&& context);
 
     // Returns nullptr as a stop signal
