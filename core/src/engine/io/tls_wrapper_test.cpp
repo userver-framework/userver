@@ -947,6 +947,80 @@ UTEST(TlsWrapper, HostnameMismatchIsRejected) {
     UEXPECT_THROW(server_task.Get(), io::TlsException);
 }
 
+UTEST(TlsWrapper, ForeignCertAuthorityIsRejectedWithoutServerName) {
+    const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+
+    TcpListener tcp_listener;
+    auto [server, client] = tcp_listener.MakeSocketPair(test_deadline);
+
+    auto server_task = engine::AsyncNoTracing(
+        [test_deadline](auto&& server) {
+            crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+                crypto::LoadCertificatesChainFromString(cert),
+                crypto::PrivateKey::LoadFromString(key)
+            );
+            static_cast<
+                void>(io::TlsWrapper::StartTlsServer(std::forward<decltype(server)>(server), ssl_ctx, test_deadline));
+        },
+        std::move(server)
+    );
+
+    const auto client_cert = crypto::Certificate::LoadFromString(cert);
+    const auto client_key = crypto::PrivateKey::LoadFromString(key);
+    const auto foreign_authority = crypto::Certificate::LoadFromString(other_cert);
+    // An empty server name skips the hostname check, but the pinned authority still has to be used:
+    // the server certificate is not issued by it, so the handshake must fail.
+    UEXPECT_THROW(
+        static_cast<void>(io::TlsWrapper::StartTlsClient(
+            std::move(client),
+            {},
+            client_cert,
+            client_key,
+            test_deadline,
+            {foreign_authority}
+        )),
+        io::TlsException
+    );
+    UEXPECT_THROW(server_task.Get(), io::TlsException);
+}
+
+UTEST(TlsWrapper, PinnedCertAuthorityIsAcceptedWithoutServerName) {
+    const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+
+    TcpListener tcp_listener;
+    auto [server, client] = tcp_listener.MakeSocketPair(test_deadline);
+
+    auto server_task = engine::AsyncNoTracing(
+        [test_deadline](auto&& server) {
+            crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+                crypto::LoadCertificatesChainFromString(cert),
+                crypto::PrivateKey::LoadFromString(key)
+            );
+            auto tls_server =
+                io::TlsWrapper::StartTlsServer(std::forward<decltype(server)>(server), ssl_ctx, test_deadline);
+            char c = 0;
+            EXPECT_EQ(1, tls_server.RecvSome(&c, 1, test_deadline));
+            EXPECT_EQ('1', c);
+        },
+        std::move(server)
+    );
+
+    const auto client_cert = crypto::Certificate::LoadFromString(cert);
+    const auto client_key = crypto::PrivateKey::LoadFromString(key);
+    // The server certificate is issued by the pinned authority, and its DNS name tlswrapper_test is
+    // not checked because no server name was given.
+    auto tls_client = io::TlsWrapper::StartTlsClient(
+        std::move(client),
+        {},
+        client_cert,
+        client_key,
+        test_deadline,
+        {client_cert}
+    );
+    EXPECT_EQ(1, tls_client.SendAll("1", 1, test_deadline));
+    server_task.Get();
+}
+
 UTEST(TlsWrapper, InvalidSocket) {
     const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
 

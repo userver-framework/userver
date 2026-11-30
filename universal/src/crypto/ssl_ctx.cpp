@@ -150,6 +150,8 @@ void SslCtx::EnableVerifyClientCertificate() {
     SSL_CTX_set_verify(impl_->Get(), SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
 }
 
+void SslCtx::EnableVerifyServerCertificate() { SSL_CTX_set_verify(impl_->Get(), SSL_VERIFY_PEER, nullptr); }
+
 void SslCtx::SetServerName(std::string_view server_name) {
     if (server_name.empty()) {
         return;
@@ -171,7 +173,7 @@ void SslCtx::SetServerName(std::string_view server_name) {
         }
     }
 
-    SSL_CTX_set_verify(impl_->Get(), SSL_VERIFY_PEER, nullptr);
+    EnableVerifyServerCertificate();
 }
 
 void SslCtx::SetCertificate(const crypto::Certificate& cert) {
@@ -237,6 +239,9 @@ SslCtx SslCtx::CreateClientTlsContext(
 
     if (!extra_cert_authorities.empty()) {
         ssl_ctx.AddCertAuthorities(extra_cert_authorities);
+        // The caller pinned a trust anchor, so the server certificate is checked against it even when
+        // there is no server name to check the hostname with.
+        ssl_ctx.EnableVerifyServerCertificate();
     }
 
     ssl_ctx.SetCertificate(cert);
