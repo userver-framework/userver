@@ -150,7 +150,7 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
     Migrate calls to the deprecated `server::http::SetThrottleReason` wrapper to
     @ref server::http::HttpResponse::SetThrottleReason. <!-- 852313cf -->
 * Changed HTTP server CORS configuration to reject wildcard origins when credentials are enabled.
-  Many thanks to [Kartik Kenchi](https://github.com/netliomax25-code) for the CORS fix!
+  Many thanks to [netliomax25-code](https://github.com/netliomax25-code) for the CORS fix!
   * Migration: List each trusted origin in `allowed-origins` when `allow-credentials` is `true`, or disable
     credentials to retain a wildcard origin. <!-- f029a75e -->
 
@@ -250,7 +250,7 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
 * Added `transform`, `and_then` and `or_else` to @ref utils::OptionalRef for chaining operations on optional
   references. <!-- 95b19d7d -->
 * Fixed @ref crypto::CmsVerifier accepting signatures from certificates other than the pinned signer certificate. Many
-  thanks to [Kartik Kenchi](https://github.com/netliomax25-code) for the PR! <!-- e9570120 -->
+  thanks to [netliomax25-code](https://github.com/netliomax25-code) for the PR! <!-- e9570120 -->
 
 **Databases and messaging**
 
@@ -296,12 +296,12 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
 * Added @ref ydb::TableClient::GetSnapshot to keep a sequence of database operations on the same connection when
   routing changes. <!-- f2a5adf0 -->
 * Fixed the `bit`/`bit varying` binary parser in @ref storages::postgres to reject negative and overflowing bit-length
-  prefixes and avoid signed overflow. Many thanks to [Kartik Kenchi](https://github.com/netliomax25-code) for the
+  prefixes and avoid signed overflow. Many thanks to [netliomax25-code](https://github.com/netliomax25-code) for the
   PR! <!-- de9273cf -->
 * Fixed a null-pointer dereference in @ref storages::redis by type-checking pub/sub reply elements before typed access
-  in `Sentinel` subscribe handlers. Many thanks to [Kartik Kenchi](https://github.com/netliomax25-code) for the PR! <!-- 497f7b15 -->
+  in `Sentinel` subscribe handlers. Many thanks to [netliomax25-code](https://github.com/netliomax25-code) for the PR! <!-- 497f7b15 -->
 * Fixed int64 overflow detection when reading PostgreSQL `numeric` values into `decimal64::Decimal`, throwing
-  `NumericOverflow` instead of wrapping. Many thanks to [Kartik Kenchi](https://github.com/netliomax25-code) for
+  `NumericOverflow` instead of wrapping. Many thanks to [netliomax25-code](https://github.com/netliomax25-code) for
   the PR! <!-- 3e80bc71 -->
 
 **Formats and code generation**
@@ -312,10 +312,10 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
   encoding with `CommandControl::ContentEncoding`. <!-- 02791197 -->
 * Added @ref formats::yaml::MakeObject and @ref formats::yaml::MakeArray for building YAML values inline. <!-- b578f827 -->
 * Fixed @ref compression::zstd::Decompress to read all concatenated frames and enforce the output size limit across
-  frames. Many thanks to [Kartik Kenchi](https://github.com/netliomax25-code) for the PR! <!-- e72cfdf6 -->
+  frames. Many thanks to [netliomax25-code](https://github.com/netliomax25-code) for the PR! <!-- e72cfdf6 -->
 * Updated @ref formats::json::Value::IsUInt64 to reject negative integral-valued doubles such as `-1.0`.
   Reading them with `As<std::uint64_t>()` now throws @ref formats::json::TypeMismatchException. Thanks to
-  [Kartik Kenchi](https://github.com/netliomax25-code) for [reporting the issue and proposing a fix](https://github.com/userver-framework/userver/pull/1380). <!-- ff78d233 -->
+  [netliomax25-code](https://github.com/netliomax25-code) for [reporting the issue and proposing a fix](https://github.com/userver-framework/userver/pull/1380). <!-- ff78d233 -->
 
 **HTTP and gRPC**
 
@@ -354,11 +354,11 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
   a server or handler can run middleware ahead of the default pipeline. <!-- 4575cfe0 -->
 * Fixed concurrent access to the HTTP congestion-control activation timestamp. <!-- 444c4a30 -->
 * Fixed overflow when @ref ugrpc::ToDuration or @ref ugrpc::ToTimePoint converts very large negative protobuf
-  durations or timestamps. Many thanks to [Kartik Kenchi](https://github.com/netliomax25-code) for the PR! <!-- c9ddf563 -->
+  durations or timestamps. Many thanks to [netliomax25-code](https://github.com/netliomax25-code) for the PR! <!-- c9ddf563 -->
 * Fixed Digest authentication to check the `uri` directive against the request target. Many thanks to
-  [Kartik Kenchi](https://github.com/netliomax25-code) for the PR! <!-- fe838a08 -->
+  [netliomax25-code](https://github.com/netliomax25-code) for the PR! <!-- fe838a08 -->
 * Fixed @ref ugrpc::IsValid accepting out-of-range days in `google::type::Date`. Many thanks to
-  [Kartik Kenchi](https://github.com/netliomax25-code) for the PR! <!-- ac488e28 -->
+  [netliomax25-code](https://github.com/netliomax25-code) for the PR! <!-- ac488e28 -->
 
 **Metrics, logging and tracing**
 
@@ -384,11 +384,14 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
 
 * Changed Chaotic to generate a single C++ translation unit for each dynamic config variable. <!-- a4a7f7f5 -->
 * Changed `userver_testsuite_add` to share a Python virtual environment among test suites with the same requirements.
-  A project with 13 services had previously created 17 copies consuming 1.8 GB per build directory. Many thanks to
+  In a 13-service project with identical requirements across 17 suites, the number of virtual environments fell
+  from 17 to 1 and their disk usage per build directory fell from 1.8 GB to 75 MB. Many thanks to
   [Sergei Fedorov](https://github.com/zmij) for the PR! <!-- d500732e -->
 * Removed redundant includes from public headers. Preprocessed output for 516 translation units fell by 38.7 MB
   (2.45%), and a cold release build of the test service took 872 s instead of 888 s. <!-- 285119a4 -->
-* Improved performance of @ref pytest_userver.fixture_markers.get_infos by avoiding repeated signature inspection. <!-- c9113799 -->
+* Improved performance of @ref pytest_userver.fixture_markers.get_infos by avoiding repeated signature inspection.
+  In a downstream workload of 608 test cases, median test-runner CPU time fell from 60.79 s to 49.68 s
+  (18.3%). <!-- c9113799 -->
 * Removed the direct Boost.Random dependency and reduced preprocessing time for `USERVER_DEFINE_STRUCT_SUBSET` macros
   by 15–104× in the measured cases. <!-- cc1d5139 -->
 
@@ -403,7 +406,9 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
     supported. <!-- 8ff918b4 -->
 * Improved concurrent updates of @ref rcu::Variable by coalescing contended heavy memory barriers on an event thread
   and suspending waiting coroutines instead of blocking task processor threads. <!-- 350bb183 -->
-* Reduced the overhead of creating optional timers with @ref tracing::ScopeTime by reusing the current span. <!-- 73500bb1 -->
+* Reduced the overhead of creating optional timers with @ref tracing::ScopeTime by reusing the current span.
+  In a four-worker HTTP/1 benchmark of `/hello`, this saved a median of 257 userspace instructions per request
+  (0.88%) across 16 paired runs. <!-- 73500bb1 -->
 * Reduced the cost of recording @ref tracing::ScopeTime laps. Spans with up to six laps now store them without
   allocating memory for the lap entries. <!-- 58bf0aff -->
 * Reduced memory retained by @ref concurrent::BackgroundTaskStorage after bursts of detached tasks. <!-- 34dab0d9 -->
@@ -411,8 +416,9 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
 * Optimized @ref engine::Yield() to suspend through an immediately notified awaitable with an unreachable deadline;
   tasks that only yield no longer start a ContextTimer or schedule its EV-loop finalizer. <!-- b8b5eabc -->
 * Made @ref engine::TaskBase::BlockingWait non-allocating and `noexcept`. <!-- 22477beb -->
-* Sped up @ref utils::text::utf8::GetCodePointsCount. The UTF-8 counter used 17% less CPU on a benchmark of 1,000
-  short ASCII request values. <!-- d4efc416 -->
+* Sped up @ref utils::text::utf8::GetCodePointsCount. The counter used 17.1% less CPU time on 1,000 short ASCII
+  strings sampled from request logs. A separate HTTP benchmark parsed request bodies and checked 192 string lengths
+  per request. CPU time for that work fell by 33.7% and client latency fell by 6.0%. <!-- d4efc416 -->
 * Improved @ref utils::encoding::EncodeTskv performance by avoiding redundant zero-initialization of output buffers. <!-- b642faca -->
 * Inlined the iteration check in @ref utils::CpuRelax::Relax so CPU-intensive loops avoid a function call between
   yields. <!-- 7f5e2e53 -->
@@ -430,7 +436,7 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
 * Improved Redis client command construction performance: multi-key commands (MGET, HMSET, DEL with multiple keys)
   with rvalue vectors of four or more elements are approximately twice as fast, lvalue-based commands are 20-70%
   faster due to an accurate `reserve`, and ZADD is 6-17% faster. <!-- 26a94261 -->
-* Reduced round trips in @ref ydb::TableClient::RetryTx by starting a transaction with the first query. Callbacks that
+* Saved one RPC in @ref ydb::TableClient::RetryTx by opening the transaction with the first query. Callbacks that
   execute no queries no longer open a transaction. <!-- 6a997c01 -->
 
 **Formats and code generation**
@@ -443,8 +449,8 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
   and `std::variant` values while preserving custom serializers. <!-- 8c4c39ef -->
 * Sped up parsing of `std::variant` and Chaotic `oneOf` without a discriminator by skipping alternatives that
   @ref formats::parse::MayParseAs rules out. <!-- d6ad36ab -->
-* Improved performance of @ref formats::json::Value iterators: the cached element's Value and its document owner are
-  now reused instead of incrementing/decrementing the internal reference counter on every iterator increment. <!-- bb056c4f -->
+* Reused the cached element and its document owner in @ref formats::json::Value iterators. This skips one reference
+  count decrement on advance and one increment on the next dereference when the cache is populated. <!-- bb056c4f -->
 * Avoided repeated key lookups when converting wide BSON or YAML objects to JSON by appending members directly to
   @ref formats::json::ValueBuilder. The same optimization made the `Parse` and `Convert` overloads from
   @ref formats::json::Value to @ref formats::bson::Value run in linear time. <!-- e02ca683 --> <!-- 6146d5c7 -->
@@ -456,9 +462,10 @@ Changelog news also go to the [userver framework news channel](https://t.me/user
 
 **HTTP and gRPC**
 
-* Optimized gRPC unary client calls: typed unary RPCs now serialize the protobuf request once into a `ByteBuffer`
-  after the cancellation check and reuse it across retries, and typed and generic unary calls now share a single
-  `GenericStub`; valid empty messages are also correctly distinguished from trailers-only responses. <!-- f5922ac2 -->
+* Reduced protobuf request serialization in typed unary gRPC from once per attempt to once per call. After the
+  cancellation check, the client serializes the request into a `ByteBuffer` that it reuses across retries. Typed and
+  generic unary calls now share a single `GenericStub`, and the client distinguishes valid empty messages from
+  trailers-only responses. <!-- f5922ac2 -->
 * Reduced the cost of gRPC server response logging. The server computes protobuf sizes and error details only for
   entries it writes. For unary RPCs, it sends the response before formatting it for the log. <!-- e9b12d0f --> <!-- b75f0aa3 -->
 * Improved @ref grpc_protovalidate::ValidateMessage performance by caching validation rules and skipping message
