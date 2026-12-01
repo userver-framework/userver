@@ -2,9 +2,7 @@
 
 #include <string>
 #include <string_view>
-
-#include <boost/iostreams/device/back_inserter.hpp>
-#include <boost/iostreams/stream.hpp>
+#include <vector>
 
 #include <userver/formats/json/serialize.hpp>
 
@@ -63,16 +61,15 @@ void JsonParser::operator()(const FieldBuffer& buffer) {
     value = formats::json::FromString(ExtractJsonPayload(buffer));
 }
 
-void JsonValueToBuffer(const formats::json::Value& value, std::vector<char>& buffer) {
-    auto sink = boost::iostreams::back_inserter(buffer);
-    boost::iostreams::stream os{sink};
-    formats::json::Serialize(value, os);
+void JsonValueToBuffer(const formats::json::Value& value, std::vector<char>& destination) {
+    const USERVER_NAMESPACE::formats::json::impl::StringBuffer buffer(value);
+    const auto json = buffer.GetStringView();
+    destination.insert(destination.end(), json.begin(), json.end());
 }
 
-void JsonValueToBuffer(const formats::json::Value& value, std::string& buffer) {
-    auto sink = boost::iostreams::back_inserter(buffer);
-    boost::iostreams::stream os{sink};
-    formats::json::Serialize(value, os);
+void JsonValueToBuffer(const formats::json::Value& value, std::string& destination) {
+    const USERVER_NAMESPACE::formats::json::impl::StringBuffer buffer(value);
+    destination.append(buffer.GetStringView());
 }
 
 }  // namespace detail

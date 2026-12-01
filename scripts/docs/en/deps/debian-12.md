@@ -8,7 +8,6 @@ libboost-context1.81-dev
 libboost-coroutine1.81-dev
 libboost1.81-dev
 libboost-filesystem1.81-dev
-libboost-iostreams1.81-dev
 libboost-locale1.81-dev
 libboost-program-options1.81-dev
 libboost-stacktrace1.81-dev

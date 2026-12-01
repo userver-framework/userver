@@ -1,7 +1,7 @@
 if(USERVER_FEATURE_UBOOST_CORO)
-    find_package(Boost REQUIRED CONFIG COMPONENTS locale iostreams)
+    find_package(Boost REQUIRED CONFIG COMPONENTS locale)
 else()
-    find_package(Boost REQUIRED CONFIG COMPONENTS locale iostreams context)
+    find_package(Boost REQUIRED CONFIG COMPONENTS locale context)
 endif()
 
 find_package(ZLIB REQUIRED)
