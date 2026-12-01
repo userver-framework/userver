@@ -383,6 +383,23 @@ TEST(ExtractHostnameView, Basic) {
     EXPECT_EQ("[::1]", http::ExtractHostnameView("http://[::1]"));
 }
 
+TEST(ExtractHostnameView, EndsAtQueryOrFragment) {
+    EXPECT_EQ("service.com", http::ExtractHostnameView("http://service.com?q=1"));
+    EXPECT_EQ("service.com", http::ExtractHostnameView("http://service.com#abc"));
+    EXPECT_EQ("service.com", http::ExtractHostnameView("service.com?q=/a"));
+
+    // `@` in the query or fragment is not a userinfo separator
+    EXPECT_EQ("service.com", http::ExtractHostnameView("http://service.com?q=a@other.com"));
+    EXPECT_EQ("service.com", http::ExtractHostnameView("http://service.com:80?q=a@other.com"));
+    EXPECT_EQ("service.com", http::ExtractHostnameView("http://service.com#a@other.com"));
+    EXPECT_EQ("service.com", http::ExtractHostnameView("http://user@service.com?q=a@other.com"));
+}
+
+TEST(ExtractHostnameView, SchemeOnlyAtStart) {
+    // `://` in the query of a URL without a scheme is not a scheme separator
+    EXPECT_EQ("service.com", http::ExtractHostnameView("service.com?u=http://other.com"));
+}
+
 TEST(ExtractSchemeView, Basic) {
     EXPECT_EQ("http", http::ExtractSchemeView("http://service.com"));
     EXPECT_EQ("", http::ExtractSchemeView("service.com"));

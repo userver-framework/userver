@@ -17,6 +17,8 @@ namespace {
 constexpr std::string_view kSchemaSeparator = "://";
 constexpr char kQuerySeparator = '?';
 constexpr char kFragmentSeparator = '#';
+// The authority (host part) ends at the first of these characters, RFC 3986
+constexpr std::string_view kAuthorityTerminators = "/?#";
 
 // RFC 3986 unreserved characters plus some additional characters that are safe
 // in path segments for S3 and similar APIs
@@ -352,14 +354,16 @@ std::string ExtractPathOnly(std::string_view url) {
 }
 
 std::string_view ExtractHostnameView(std::string_view url) {
-    // Drop "schema://"
+    // Drop "schema://": it is a scheme only before the first `/`, `?` or `#`,
+    // otherwise it belongs to a path, a query or a fragment
     const auto pos = url.find(kSchemaSeparator);
-    auto tmp = (pos == std::string::npos) ? url : url.substr(pos + kSchemaSeparator.size());
+    const bool has_scheme = pos != std::string::npos && pos < url.find_first_of(kAuthorityTerminators);
+    auto tmp = has_scheme ? url.substr(pos + kSchemaSeparator.size()) : url;
 
-    // Drop /.*
-    const auto slash_pos = tmp.find('/');
-    if (slash_pos != std::string::npos) {
-        tmp = tmp.substr(0, slash_pos);
+    // Drop path, query and fragment: the authority ends at the first of them
+    const auto authority_end = tmp.find_first_of(kAuthorityTerminators);
+    if (authority_end != std::string::npos) {
+        tmp = tmp.substr(0, authority_end);
     }
 
     const auto userinfo_pos = tmp.rfind('@');
