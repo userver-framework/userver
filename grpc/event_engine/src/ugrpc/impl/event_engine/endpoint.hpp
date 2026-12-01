@@ -5,9 +5,7 @@
 #include <y_absl/status/status.h>
 #include <y_absl/status/statusor.h>
 
-#include <algorithm>
 #include <atomic>
-#include <climits>
 #include <cstddef>
 #include <memory>
 #include <utility>
@@ -29,8 +27,6 @@
 USERVER_NAMESPACE_BEGIN
 
 namespace ugrpc::impl::event_engine {
-
-inline constexpr std::size_t kMaxWriteIovec = std::min<std::size_t>(260, IOV_MAX);
 
 class Epoll1EventHandle;
 class Epoll1Poller;
@@ -103,6 +99,7 @@ private:
     Callback write_cb_;
     bool is_first_read_{true};
     int inq_{1};
+    bool inq_capable_{false};
     std::size_t min_progress_size_{1};
     PosixEngineClosure on_read_;
     PosixEngineClosure on_write_;

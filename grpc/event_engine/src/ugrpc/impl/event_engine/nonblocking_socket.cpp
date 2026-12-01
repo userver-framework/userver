@@ -5,9 +5,9 @@
 #include <y_absl/strings/str_cat.h>
 #include <y_absl/strings/string_view.h>
 
-#include <algorithm>
 #include <cerrno>
 #include <climits>
+#include <cstddef>
 #include <cstring>
 #include <optional>
 #include <utility>
@@ -15,10 +15,12 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include <userver/engine/io/exception.hpp>
 #include <userver/utils/assert.hpp>
+#include <userver/utils/strerror.hpp>
 
 #include <ugrpc/impl/event_engine/tcp_options.hpp>
 
@@ -28,8 +30,15 @@ namespace ugrpc::impl::event_engine {
 
 namespace {
 
+// Linux uses the TCP_INQ option number for the TCP_CM_INQ control message as well.
+#ifdef TCP_INQ
+constexpr int kTcpInq = TCP_INQ;
+#else
+constexpr int kTcpInq = 36;  // Older libc headers omit the option.
+#endif
+
 y_absl::Status ErrnoStatus(y_absl::string_view operation) noexcept {
-    return y_absl::FailedPreconditionError(y_absl::StrCat(operation, ": ", std::strerror(errno)));
+    return y_absl::FailedPreconditionError(y_absl::StrCat(operation, ": ", utils::strerror(errno)));
 }
 
 y_absl::StatusOr<NonblockingSocket::ResolvedAddress> AddressOf(
@@ -52,13 +61,6 @@ int CheckedFd(int fd) {
     return fd;
 }
 
-std::span<const iovec> TrimBuffers(std::span<const iovec> buffers) {
-    while (!buffers.empty() && buffers.front().iov_len == 0) {
-        buffers = buffers.subspan(1);
-    }
-    return buffers.first(std::min(buffers.size(), static_cast<std::size_t>(IOV_MAX)));
-}
-
 template <typename Syscall>
 std::optional<std::size_t> NoblockIo(Syscall&& syscall, const char* operation) {
     for (;;) {
@@ -78,6 +80,20 @@ std::optional<std::size_t> NoblockIo(Syscall&& syscall, const char* operation) {
 }
 
 }  // namespace
+
+std::optional<int> MsgHdr::GetTcpInq() const noexcept {
+    // CMSG_NXTHDR takes a non-const msghdr on Linux.
+    auto msg = msg_;
+    UASSERT(!(msg.msg_flags & MSG_CTRUNC));
+    for (auto* cmsg = CMSG_FIRSTHDR(&msg); cmsg != nullptr; cmsg = CMSG_NXTHDR(&msg, cmsg)) {
+        if (cmsg->cmsg_level == SOL_TCP && cmsg->cmsg_type == kTcpInq && cmsg->cmsg_len == CMSG_LEN(sizeof(int))) {
+            int tcp_inq{};
+            std::memcpy(&tcp_inq, CMSG_DATA(cmsg), sizeof(tcp_inq));
+            return tcp_inq;
+        }
+    }
+    return std::nullopt;
+}
 
 NonblockingSocket::NonblockingSocket(int fd) noexcept : fd_(fd) {
     UASSERT(fd >= 0);
@@ -150,6 +166,11 @@ y_absl::Status NonblockingSocket::SetSocketRcvBuf(int buffer_size_bytes) const n
     return y_absl::OkStatus();
 }
 
+bool NonblockingSocket::SetSocketTcpInq() const noexcept {
+    const int one = 1;
+    return ::setsockopt(fd_, SOL_TCP, kTcpInq, &one, sizeof(one)) == 0;
+}
+
 void NonblockingSocket::TrySetSocketTcpUserTimeout(const PosixTcpOptions& options) const noexcept {
 #ifdef TCP_USER_TIMEOUT
     if (const auto timeout_ms = ServerTcpUserTimeoutMs(options)) {
@@ -199,26 +220,18 @@ std::optional<AcceptedSocket> NonblockingSocket::Accept4() const noexcept {
     }
 }
 
-std::optional<std::size_t> NonblockingSocket::Recv(std::span<const iovec> buffers) const {
+std::optional<std::size_t> NonblockingSocket::RecvMsg(MsgHdr& message) const {
     const int fd = CheckedFd(fd_);
-    buffers = TrimBuffers(buffers);
-    if (buffers.empty()) {
-        return 0;
-    }
-    return NoblockIo([&] { return ::readv(fd, buffers.data(), static_cast<int>(buffers.size())); }, "Reading a socket");
+    msghdr& msg = message.GetNative();
+    return NoblockIo([&] { return ::recvmsg(fd, &msg, 0); }, "Reading a socket");
 }
 
-std::optional<std::size_t> NonblockingSocket::Send(std::span<const iovec> buffers) const {
+std::optional<std::size_t> NonblockingSocket::SendMsg(const MsgHdr& message) const {
     const int fd = CheckedFd(fd_);
-    buffers = TrimBuffers(buffers);
-    if (buffers.empty()) {
-        return 0;
-    }
+    const msghdr& msg = message.GetNative();
+    UASSERT(0 < msg.msg_iovlen && msg.msg_iovlen <= IOV_MAX);
     try {
-        return NoblockIo(
-            [&] { return ::writev(fd, buffers.data(), static_cast<int>(buffers.size())); },
-            "Writing a socket"
-        );
+        return NoblockIo([&] { return ::sendmsg(fd, &msg, MSG_NOSIGNAL); }, "Writing a socket");
     } catch (const engine::io::IoSystemError& error) {
         if (error.Code().value() == ENOBUFS) {
             return std::nullopt;

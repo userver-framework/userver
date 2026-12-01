@@ -3,8 +3,10 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <cerrno>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -17,6 +19,8 @@
 
 #include <userver/engine/async.hpp>
 #include <userver/engine/multi_consumer_event.hpp>
+#include <userver/engine/sleep.hpp>
+#include <userver/fs/blocking/temp_directory.hpp>
 #include <userver/utest/utest.hpp>
 #include <userver/utils/assert.hpp>
 
@@ -84,6 +88,10 @@ UTEST(GrpcEventEngineEndpoint, LargeVectoredWriteResumesAfterKernelBackpressure)
     constexpr int kBufferSize = 4096;
     ASSERT_EQ(::setsockopt(f.Posix().GetWrappedFd(), SOL_SOCKET, SO_SNDBUF, &kBufferSize, sizeof(kBufferSize)), 0);
     std::string expected;
+    // Keep a leading run of empty slices longer than the sendmsg iovec limit.
+    for (std::size_t i = 0; i <= IOV_MAX; ++i) {
+        completion.buffer.AppendIndexed({});
+    }
     for (int i = 0; i < 600; ++i) {
         completion.buffer.Append(grpc_event_engine::experimental::Slice::FromCopiedString(""));
         const std::string part(1024, static_cast<char>('a' + i % 26));
@@ -104,8 +112,8 @@ UTEST(GrpcEventEngineEndpoint, LargeVectoredWriteResumesAfterKernelBackpressure)
 }
 
 UTEST(GrpcEventEngineEndpoint, WriteContinuesAsynchronouslyAfterInlineAttemptsAreExhausted) {
-    // More slices than Write sends inline: it stops after a bounded number of kMaxWriteIovec batches.
-    constexpr std::size_t kSlices = 32 * kMaxWriteIovec;
+    // Even full IOV_MAX batches take more attempts than Write performs inline.
+    constexpr std::size_t kSlices = 32 * IOV_MAX;
     Completion completion;
     EndpointFixture f;
     std::string expected;
@@ -152,6 +160,44 @@ UTEST(GrpcEventEngineEndpoint, PeerCloseCompletesPendingReadWithAnError) {
     f.peer.Close();
     EXPECT_EQ(completion.Wait().code(), y_absl::StatusCode::kUnavailable);
     EXPECT_EQ(completion.calls, 1);
+}
+
+UTEST(GrpcEventEngineEndpoint, ConnectionResetBehindBufferedBytesFailsTheNextRead) {
+    Completion data;
+    Completion end;
+    EndpointFixture f;
+    f.Send("last");
+    const linger reset_on_close{1, 0};
+    ASSERT_EQ(::setsockopt(f.peer.Fd(), SOL_SOCKET, SO_LINGER, &reset_on_close, sizeof(reset_on_close)), 0);
+    f.peer.Close();
+    // The reset must be in the socket before the first read: no later event would announce it.
+    pollfd reset{f.Posix().GetWrappedFd(), POLLRDHUP, 0};
+    const auto deadline = Deadline();
+    int ready;
+    while ((ready = ::poll(&reset, 1, 0)) == 0 || (ready < 0 && errno == EINTR)) {
+        ASSERT_FALSE(deadline.IsReached());
+        engine::Yield();
+    }
+    ASSERT_EQ(ready, 1);
+    ASSERT_NE(reset.revents & (POLLRDHUP | POLLERR | POLLHUP), 0);
+    ASSERT_TRUE(f.Read(data).ok());
+    ASSERT_EQ(Bytes(data.buffer), "last");
+    EXPECT_EQ(f.Read(end).code(), y_absl::StatusCode::kUnavailable);
+}
+
+UTEST(GrpcEventEngineEndpoint, UnixSocketEndpointReadsWithoutTcpInq) {
+    const auto directory = fs::blocking::TempDirectory::Create("/tmp", "userver-ee-test-");
+    Completion pending;
+    EndpointFixture f{
+        grpc_event_engine::experimental::ChannelArgsEndpointConfig{},
+        engine::io::Sockaddr::MakeUnixSocketAddress(directory.GetPath() + "/endpoint.sock")
+    };
+    f.Send("first");
+    EXPECT_EQ(f.ReadBytes(5), "first");
+    ASSERT_FALSE(f.endpoint->Read([&](auto status) { pending.Done(std::move(status)); }, &pending.buffer, nullptr));
+    f.Send("second");
+    EXPECT_TRUE(pending.Wait().ok());
+    EXPECT_EQ(Bytes(pending.buffer), "second");
 }
 
 UTEST(GrpcEventEngineEndpoint, DestructionCancelsIdleRead) { CheckDestructionCancelsIo(false); }

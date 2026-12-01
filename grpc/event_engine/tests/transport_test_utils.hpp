@@ -131,12 +131,13 @@ struct EndpointFixture {
         incoming.get_future()
     };
     ListenerFixture listening;
-    engine::io::Socket peer{engine::io::AddrDomain::kInet, engine::io::SocketType::kStream};
+    engine::io::Socket peer;
     std::unique_ptr<grpc_event_engine::experimental::EventEngine::Endpoint> endpoint;
 
     explicit EndpointFixture(
         const grpc_event_engine::experimental::EndpointConfig& config =
-            grpc_event_engine::experimental::ChannelArgsEndpointConfig{}
+            grpc_event_engine::experimental::ChannelArgsEndpointConfig{},
+        const engine::io::Sockaddr& listen_address = engine::io::Sockaddr::MakeIPv4LoopbackAddress()
     )
         : listening(
               [this](int, auto ep, bool, auto, auto*) {
@@ -144,9 +145,10 @@ struct EndpointFixture {
                   incoming.set_value(std::move(ep));
               },
               config
-          )
+          ),
+          peer(listen_address.Domain(), engine::io::SocketType::kStream)
     {
-        const auto address = listening.Bind();
+        const auto address = listening.Bind(listen_address);
         UINVARIANT(listening.listener->Start().ok(), "Listener start failed");
         peer.Connect(address, Deadline());
         UINVARIANT(accepted.wait_for(utest::kMaxTestWaitTime) == engine::FutureStatus::kReady, "Accept timed out");

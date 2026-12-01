@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <climits>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -36,6 +37,7 @@
 #include <ugrpc/impl/event_engine/engine.hpp>
 #include <ugrpc/impl/event_engine/ev_epoll1_linux.hpp>
 #include <ugrpc/impl/event_engine/executor.hpp>
+#include <ugrpc/impl/event_engine/nonblocking_socket.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -46,6 +48,7 @@ constexpr std::size_t kSmallAlloc = 8 * 1024;
 constexpr std::size_t kBigAlloc = 64 * 1024;
 constexpr std::size_t kLargeSliceThreshold = kSmallAlloc + kSmallAlloc / 2;
 constexpr std::size_t kMaxReadIovec = 64;
+constexpr std::size_t kMaxWriteIovec = std::min<std::size_t>(260, IOV_MAX);
 constexpr std::size_t kMaxInlineIoAttempts = 16;
 constexpr std::size_t kIoAttemptsBeforeYield = 16;
 constexpr double kReadEstimateGrowthThreshold = 0.8;
@@ -86,6 +89,26 @@ grpc_event_engine::experimental::EventEngine::ResolvedAddress AddressOrEmpty(
     return *address;
 }
 
+std::size_t ShiftToFront(std::span<iovec> iov, std::size_t n) noexcept {
+    std::size_t remaining = n;
+    std::size_t j = 0;
+    for (std::size_t i = 0; i < iov.size(); ++i) {
+        if (remaining >= iov[i].iov_len) {
+            remaining -= iov[i].iov_len;
+            continue;
+        }
+        if (remaining > 0) {
+            iov[j] = {static_cast<char*>(iov[i].iov_base) + remaining, iov[i].iov_len - remaining};
+            remaining = 0;
+        } else {
+            iov[j] = iov[i];
+        }
+        ++j;
+    }
+    UASSERT(remaining == 0);
+    return j;
+}
+
 std::optional<std::size_t> TcpSend(
     const NonblockingSocket& sock,
     grpc_event_engine::experimental::SliceBuffer& outgoing_buffer,
@@ -93,8 +116,8 @@ std::optional<std::size_t> TcpSend(
 ) {
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
     std::array<iovec, kMaxWriteIovec> iov;
-    std::size_t iov_size = 0;
-    for (std::size_t outgoing_slice_idx = 0; outgoing_slice_idx < outgoing_buffer.Count() && iov_size < iov.size();
+    std::size_t iov_len = 0;
+    for (std::size_t outgoing_slice_idx = 0; outgoing_slice_idx < outgoing_buffer.Count() && iov_len < iov.size();
          ++outgoing_slice_idx)
     {
         const auto& slice = outgoing_buffer[outgoing_slice_idx];
@@ -102,11 +125,12 @@ std::optional<std::size_t> TcpSend(
         UASSERT(offset <= slice.size());
         if (offset != slice.size()) {
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-            iov[iov_size++] = {const_cast<std::uint8_t*>(slice.data()) + offset, slice.size() - offset};
+            iov[iov_len++] = {const_cast<std::uint8_t*>(slice.data()) + offset, slice.size() - offset};
         }
     }
-    UASSERT(iov_size != 0);
-    return sock.Send(std::span<const iovec>{iov.data(), iov_size});
+    UASSERT(iov_len != 0);
+    const MsgHdr msg{std::span<const iovec>{iov.data(), iov_len}};
+    return sock.SendMsg(msg);
 }
 
 }  // namespace
@@ -125,6 +149,7 @@ PosixEndpointImpl::PosixEndpointImpl(
       max_read_buffer_size_(options.tcp_max_read_buffer_size),
       peer_address_(AddressOrEmpty(sock_.PeerAddress())),
       local_address_(AddressOrEmpty(sock_.LocalAddress())),
+      inq_capable_(sock_.SetSocketTcpInq()),
       on_read_([this](y_absl::Status status) {
           HandleRead(std::move(status));
           intrusive_ptr_release(this);
@@ -232,10 +257,12 @@ auto PosixEndpointImpl::MakeCompletion(IoState& io, Callback callback, y_absl::S
 }
 
 bool PosixEndpointImpl::TcpDoRead(y_absl::Status& status) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-member-init)
     std::array<iovec, kMaxReadIovec> iov;
     std::size_t total_read_bytes = 0;
     std::size_t iov_len = std::min<std::size_t>(kMaxReadIovec, incoming_buffer_->Count());
     std::size_t slice_idx = iov_len;
+    MsgHdr::TcpInqBuffer tcp_inq_buffer;
     for (std::size_t i = 0; i < iov_len; ++i) {
         auto& slice = grpc_event_engine::experimental::internal::SliceCast<
             grpc_event_engine::experimental::MutableSlice>(incoming_buffer_->MutableSliceAt(i));
@@ -248,9 +275,14 @@ bool PosixEndpointImpl::TcpDoRead(y_absl::Status& status) {
     do {
         inq_ = 1;
 
+        MsgHdr msg{std::span<const iovec>{iov.data(), iov_len}};
+        if (inq_capable_) {
+            msg.SetTcpInqBuffer(tcp_inq_buffer);
+        }
+
         std::optional<std::size_t> res;
         try {
-            res = sock_.Recv(std::span<const iovec>{iov.data(), iov_len});
+            res = sock_.RecvMsg(msg);
         } catch (const engine::io::IoSystemError& error) {
             if (total_read_bytes >= 1) {
                 break;
@@ -280,27 +312,16 @@ bool PosixEndpointImpl::TcpDoRead(y_absl::Status& status) {
         AddToEstimate(read_bytes);
         UASSERT(read_bytes <= incoming_buffer_->Length() - total_read_bytes);
 
+        if (inq_capable_) {
+            inq_ = msg.GetTcpInq().value_or(1);
+        }
+
         total_read_bytes += read_bytes;
-        if (total_read_bytes == incoming_buffer_->Length()) {
+        if (inq_ == 0 || total_read_bytes == incoming_buffer_->Length()) {
             break;
         }
 
-        std::size_t remaining = read_bytes;
-        std::size_t j = 0;
-        for (std::size_t i = 0; i < iov_len; ++i) {
-            if (remaining >= iov[i].iov_len) {
-                remaining -= iov[i].iov_len;
-                continue;
-            }
-            if (remaining > 0) {
-                iov[j] = {static_cast<char*>(iov[i].iov_base) + remaining, iov[i].iov_len - remaining};
-                remaining = 0;
-            } else {
-                iov[j] = iov[i];
-            }
-            ++j;
-        }
-        iov_len = j;
+        iov_len = ShiftToFront(std::span<iovec>{iov.data(), iov_len}, read_bytes);
         while (iov_len < kMaxReadIovec && slice_idx < incoming_buffer_->Count()) {
             auto& slice = grpc_event_engine::experimental::internal::SliceCast<
                 grpc_event_engine::experimental::MutableSlice>(incoming_buffer_->MutableSliceAt(slice_idx));
@@ -309,6 +330,14 @@ bool PosixEndpointImpl::TcpDoRead(y_absl::Status& status) {
             ++slice_idx;
         }
     } while (true);
+
+    if (inq_ == 0) {
+        FinishEstimate();
+        // The epoll poller is edge-triggered. Since this read did not consume the edge (i.e., did not get EAGAIN), the
+        // next read on this endpoint must assume there is something to read. Otherwise, assuming there is nothing to
+        // read and waiting for an epoll edge event could cause the next read to wait indefinitely.
+        inq_ = 1;
+    }
 
     UASSERT(total_read_bytes > 0);
     status = y_absl::OkStatus();
