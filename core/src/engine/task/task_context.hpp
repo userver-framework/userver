@@ -139,8 +139,8 @@ public:
         SetState(Task::State::kQueued);
     }
 
-    // normally non-blocking, causes wakeup
-    void RequestCancel(TaskCancellationReason) noexcept;
+    // Normally non-blocking. Returns true and causes wakeup if this call sets the cancellation reason.
+    bool RequestCancel(TaskCancellationReason) noexcept;
 
     TaskCancellationReason CancellationReason() const noexcept { return cancellation_reason_; }
 

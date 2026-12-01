@@ -289,14 +289,16 @@ void TaskContext::FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) {
     }
 }
 
-void TaskContext::RequestCancel(TaskCancellationReason reason) noexcept {
+bool TaskContext::RequestCancel(TaskCancellationReason reason) noexcept {
     auto expected = TaskCancellationReason::kNone;
     if (cancellation_reason_.compare_exchange_strong(expected, reason)) {
         LOG_TRACE()
             << "task with task_id=" << ReadableTaskId(current_task::GetCurrentTaskContextUnchecked())
             << " cancelled task with task_id=" << ReadableTaskId(this) << logging::LogExtra::Stacktrace();
         Wakeup(boost::intrusive_ptr<TaskContext>{this}, WakeupSource::kCancelRequest, NoEpoch{});
+        return true;
     }
+    return false;
 }
 
 bool TaskContext::IsCancellable() const noexcept { return is_cancellable_; }

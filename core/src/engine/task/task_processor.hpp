@@ -127,11 +127,13 @@ private:
 
     void ProcessTasks() noexcept;
 
-    void PrepareToSchedule(impl::TaskContext& context) noexcept;
-
     void PushToQueue(boost::intrusive_ptr<impl::TaskContext>&& context) noexcept;
 
+    void CheckShutdown(impl::TaskContext& context) const noexcept;
+
     void CheckWaitTime(impl::TaskContext& context);
+
+    void CheckQueueLength(impl::TaskContext& context) noexcept;
 
     void SetTaskQueueWaitTimeOverloaded(bool new_value) noexcept;
 

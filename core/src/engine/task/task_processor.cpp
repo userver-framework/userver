@@ -55,11 +55,10 @@ constexpr OverloadActionAndValue<OverloadBitAndValue> GetOverloadActionAndValue(
     }
 }
 
-bool ShouldSampleQueueLength() noexcept {
-    // With this choice of factor, the probability of skipping over 200 tasks before checking is negligible.
-    constexpr int kFactor = 16;
+bool ShouldSampleQueueLength(std::size_t worker_threads) noexcept {
+    constexpr std::size_t kSamplingIntervalPerWorker = 2;
     try {
-        return utils::RandRange(kFactor) == 0;
+        return utils::RandRange(kSamplingIntervalPerWorker * worker_threads) == 0;
     } catch (const std::exception&) {
         // If the thread-local RNG fails to initialize, check the queue size directly.
         return true;
@@ -216,21 +215,7 @@ void TaskProcessor::Schedule(boost::intrusive_ptr<impl::TaskContext>&& context) 
     UASSERT(context);
     UASSERT(&context->GetTaskProcessor() == this);
     context->MarkQueued();
-    PrepareToSchedule(*context);
     PushToQueue(std::move(context));
-}
-
-void TaskProcessor::PrepareToSchedule(impl::TaskContext& context) noexcept {
-    const auto [action, max_queue_length] = GetOverloadActionAndValue(action_bit_and_max_task_queue_wait_length_);
-    if (max_queue_length && !context.IsCritical()) {
-        UASSERT(max_queue_length > 0);
-        if (const auto overload_size = GetOverloadByLength(max_queue_length)) {
-            HandleQueueLengthOverload(context, action, overload_size, max_queue_length);
-        }
-    }
-    if (is_shutting_down_) {
-        context.RequestCancel(TaskCancellationReason::kShutdown);
-    }
 }
 
 void TaskProcessor::PushToQueue(boost::intrusive_ptr<impl::TaskContext>&& context) noexcept {
@@ -427,7 +412,10 @@ void TaskProcessor::ProcessTasks() noexcept {
             break;
         }
 
+        CheckShutdown(*context);
+        // Measure the wait time before checking the queue length, which may take a lock.
         CheckWaitTime(*context);
+        CheckQueueLength(*context);
 
         try {
             const impl::TaskCounter::RunningToken token{GetTaskCounter()};
@@ -437,6 +425,12 @@ void TaskProcessor::ProcessTasks() noexcept {
         }
 
         pools_->GetCoroPool().AccountStackUsage();
+    }
+}
+
+void TaskProcessor::CheckShutdown(impl::TaskContext& context) const noexcept {
+    if (is_shutting_down_) {
+        context.RequestCancel(TaskCancellationReason::kShutdown);
     }
 }
 
@@ -469,6 +463,16 @@ void TaskProcessor::CheckWaitTime(impl::TaskContext& context) {
     }
 }
 
+void TaskProcessor::CheckQueueLength(impl::TaskContext& context) noexcept {
+    const auto [action, max_queue_length] = GetOverloadActionAndValue(action_bit_and_max_task_queue_wait_length_);
+    if (max_queue_length && !context.IsCritical()) {
+        UASSERT(max_queue_length > 0);
+        if (const auto overload_size = GetOverloadByLength(max_queue_length)) {
+            HandleQueueLengthOverload(context, action, overload_size, max_queue_length);
+        }
+    }
+}
+
 void TaskProcessor::SetTaskQueueWaitTimeOverloaded(bool new_value) noexcept {
     auto& atomic = overloaded_cache_->overloaded_by_wait_time;
     // The check helps to reduce contention.
@@ -484,7 +488,7 @@ void TaskProcessor::HandleQueueLengthOverload(
     std::size_t max_queue_length
 ) noexcept {
     LOG_LIMITED_WARNING()
-        << "failed to enqueue task: task_queue_size_approximate=" << overload_size << " >= "
+        << "Task queue overloaded: task_queue_size_approximate=" << overload_size << " "
         << "length_limit=" << max_queue_length << " task_processor=" << Name()
         << ". Make sure that there's enough system resources to process so "
            "many tasks, adjust the "
@@ -498,7 +502,13 @@ void TaskProcessor::HandleOverload(impl::TaskContext& context, TaskProcessorSett
     GetTaskCounter().AccountTaskOverload();
 
     if (action == TaskProcessorSettingsOverloadAction::kCancel) {
-        if (!context.IsCritical()) {
+        if (context.IsCritical()) {
+            LOG_TRACE()
+                << "Task with task_id=" << logging::HexShort(context.GetTaskId())
+                << " was waiting in queue for too long, but it is marked "
+                   "as critical, not cancelling.";
+        } else if (context.RequestCancel(TaskCancellationReason::kOverload)) {
+            GetTaskCounter().AccountTaskCancelOverload();
             LOG_LIMITED_WARNING()
                 << "Task with task_id=" << logging::HexShort(context.GetTaskId())
                 << " was waiting in queue for too long, cancelling. Make sure that "
@@ -506,34 +516,19 @@ void TaskProcessor::HandleOverload(impl::TaskContext& context, TaskProcessorSett
                    "Adjust the `default-service.default-task-processor."
                    "wait_queue_overload.sensor_time_limit_us` parameter in "
                    "USERVER_TASK_PROCESSOR_QOS dynamic config to increase the limit.";
-
-            context.RequestCancel(TaskCancellationReason::kOverload);
-            GetTaskCounter().AccountTaskCancelOverload();
-        } else {
-            LOG_TRACE()
-                << "Task with task_id=" << logging::HexShort(context.GetTaskId())
-                << " was waiting in queue for too long, but it is marked "
-                   "as critical, not cancelling.";
         }
     }
 }
 
 TaskProcessor::OverloadByLength TaskProcessor::GetOverloadByLength(const std::size_t max_queue_length) noexcept {
     const auto old_overload_by_length = overloaded_cache_->overload_by_length.load();
-    // In Overloaded state, checks are performed every time to stop cancelling
-    // tasks as soon as possible.
-    //
-    // If we applied any kind of factor for Overloaded state, then it's possible
-    // that even once the task queue size drops far enough below the limit, we
-    // won't accept a new task with a high probability. This is because
-    // the current implementation never updates the queue size cache after Pop.
-    if (old_overload_by_length == 0 && !ShouldSampleQueueLength()) {
+    // While overloaded, recheck every eligible task so cancellations stop as soon as the queue drains.
+    if (old_overload_by_length == 0 && !ShouldSampleQueueLength(config_.worker_threads)) {
         return old_overload_by_length;
     }
 
-    // ComputeOverloadByLength requires computing task queue length, which is
-    // too expensive to do on every Push. So we cache the Overloaded state and
-    // only recompute it once in a while.
+    // ComputeOverloadByLength requires computing task queue length, which is too expensive to do for every task.
+    // So we cache the Overloaded state and only recompute it once in a while.
     return ComputeOverloadByLength(old_overload_by_length, max_queue_length);
 }
 
