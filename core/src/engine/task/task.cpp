@@ -46,7 +46,6 @@ AwaitableToken Task::GetAwaitableToken() noexcept USERVER_IMPL_LIFETIME_BOUND {
 
 void DetachUnscopedUnsafe(Task&& task) {
     if (task.IsValid()) {
-        UASSERT(task.GetContext().UseCount() > 0);
         // If Adopt throws, the Task is kept in a consistent state
         task.GetContext().GetTaskProcessor().Adopt(task.GetContext());
         task.TaskBase::operator=(Task{});

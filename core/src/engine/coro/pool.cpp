@@ -1,12 +1,15 @@
 #include <engine/coro/pool.hpp>
 
 #include <algorithm>  // for std::max/std::min
+#include <cerrno>
+#include <exception>
 #include <iterator>
 #include <optional>
 
 #include <userver/logging/log.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/debugging.hpp>
+#include <userver/utils/strerror.hpp>
 
 #include <utils/sys_info.hpp>
 
@@ -82,22 +85,26 @@ typename Pool::CoroutinePtr Pool::GetCoroutine() {
     return CoroutinePtr(std::move(*coroutine), *this);
 }
 
-void Pool::PutCoroutine(CoroutinePtr&& coroutine_ptr) {
-    if (config_.local_cache_size == 0) {
-        const bool ok =
+bool Pool::TryPutCoroutine(Coroutine& coroutine) noexcept {
+    try {
+        if (config_.local_cache_size == 0) {
             // We only ever return coroutines into our 'working set'.
-            used_coroutines_.enqueue(GetUsedPoolToken<moodycamel::ProducerToken>(), std::move(coroutine_ptr.Get()));
-        if (ok) {
+            const auto* token = TryGetUsedProducerToken();
+            if (!token || !used_coroutines_.enqueue(*token, std::move(coroutine))) {
+                return false;
+            }
             ++idle_coroutines_num_;
+            return true;
         }
-        return;
-    }
 
-    if (local_coro_buffer.size() >= config_.local_cache_size) {
-        DepopulateLocalCache();
+        if (local_coro_buffer.size() >= config_.local_cache_size) {
+            DepopulateLocalCache();
+        }
+        local_coro_buffer.push_back(std::move(coroutine));
+        return true;
+    } catch (const std::exception&) {
+        return false;
     }
-
-    local_coro_buffer.push_back(std::move(coroutine_ptr.Get()));
 }
 
 PoolStats Pool::GetStats() const {
@@ -121,11 +128,14 @@ void Pool::ClearLocalCache() {
         return_to_pool_from_local_cache_num =
             std::min(config_.max_size - current_idle_coroutines_num, local_coro_buffer.size());
 
-        const bool ok = used_coroutines_.enqueue_bulk(
-            GetUsedPoolToken<moodycamel::ProducerToken>(),
-            std::make_move_iterator(local_coro_buffer.begin()),
-            return_to_pool_from_local_cache_num
-        );
+        const auto* token = TryGetUsedProducerToken();
+        const bool ok =
+            token &&
+            used_coroutines_.enqueue_bulk(
+                *token,
+                std::make_move_iterator(local_coro_buffer.begin()),
+                return_to_pool_from_local_cache_num
+            );
         if (ok) {
             idle_coroutines_num_.fetch_add(return_to_pool_from_local_cache_num);
         } else {
@@ -151,7 +161,7 @@ Pool::Coroutine Pool::CreateCoroutine(bool quiet) {
 
         return coroutine;
     } catch (const std::bad_alloc&) {
-        if (errno == ENOMEM) {
+        if (const int saved_errno = errno; saved_errno == ENOMEM) {
             // It should be ok to allocate here (which LOG_ERROR might do),
             // because ENOMEM is most likely coming from mmap
             // hitting vm.max_map_count limit, not from the actual memory limit.
@@ -161,6 +171,8 @@ Pool::Coroutine Pool::CreateCoroutine(bool quiet) {
                 << "Failed to allocate a coroutine (ENOMEM), current "
                    "coroutines count: "
                 << total_coroutines_num_.load() << "; are you hitting the vm.max_map_count limit?";
+        } else {
+            LOG_ERROR() << "Failed to allocate a coroutine: " << utils::strerror(saved_errno);
         }
 
         throw;
@@ -174,11 +186,9 @@ bool Pool::TryPopulateLocalCache() {
         return false;
     }
 
-    const std::size_t dequeued_num = used_coroutines_.try_dequeue_bulk(
-        GetUsedPoolToken<moodycamel::ConsumerToken>(),
-        std::back_inserter(local_coro_buffer),
-        local_coroutine_move_size_
-    );
+    static thread_local moodycamel::ConsumerToken token(used_coroutines_);
+    const std::size_t dequeued_num =
+        used_coroutines_.try_dequeue_bulk(token, std::back_inserter(local_coro_buffer), local_coroutine_move_size_);
     if (dequeued_num == 0) {
         return false;
     }
@@ -195,11 +205,14 @@ void Pool::DepopulateLocalCache() {
         return_to_pool_from_local_cache_num =
             std::min(config_.max_size - current_idle_coroutines_num, local_coroutine_move_size_);
 
-        const bool ok = used_coroutines_.enqueue_bulk(
-            GetUsedPoolToken<moodycamel::ProducerToken>(),
-            std::make_move_iterator(local_coro_buffer.end() - return_to_pool_from_local_cache_num),
-            return_to_pool_from_local_cache_num
-        );
+        const auto* token = TryGetUsedProducerToken();
+        const bool ok =
+            token &&
+            used_coroutines_.enqueue_bulk(
+                *token,
+                std::make_move_iterator(local_coro_buffer.end() - return_to_pool_from_local_cache_num),
+                return_to_pool_from_local_cache_num
+            );
         if (ok) {
             idle_coroutines_num_.fetch_add(return_to_pool_from_local_cache_num);
         } else {
@@ -232,10 +245,14 @@ void Pool::RegisterThread() {
 
 void Pool::AccountStackUsage() { stack_usage_monitor_.AccountStackUsage(); }
 
-template <typename Token>
-Token& Pool::GetUsedPoolToken() {
-    thread_local Token token(used_coroutines_);
-    return token;
+moodycamel::ProducerToken* Pool::TryGetUsedProducerToken() {
+    static thread_local std::optional<moodycamel::ProducerToken> token;
+    if (!token || !token->valid()) {
+        if (!token.emplace(used_coroutines_).valid()) {
+            return nullptr;
+        }
+    }
+    return &*token;
 }
 
 //////////////////////////////////////////////////////////////
@@ -254,9 +271,11 @@ Pool::Coroutine& Pool::CoroutinePtr::Get() noexcept {
     return coro_;
 }
 
-void Pool::CoroutinePtr::ReturnToPool() && {
+void Pool::CoroutinePtr::ReturnToPool() && noexcept {
     UASSERT(coro_);
-    pool_->PutCoroutine(std::move(*this));
+    if (!pool_->TryPutCoroutine(coro_)) {
+        const CoroutinePtr discarded{std::move(*this)};
+    }
 }
 
 }  // namespace engine::coro

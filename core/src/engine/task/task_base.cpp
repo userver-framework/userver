@@ -8,7 +8,6 @@
 #include <engine/task/task_processor_pools.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/impl/awaiter.hpp>
-#include <userver/engine/impl/epoch.hpp>
 #include <userver/engine/impl/task_context_holder.hpp>
 #include <userver/engine/task/cancel.hpp>
 #include <userver/utils/assert.hpp>
@@ -53,11 +52,7 @@ static_assert(!std::is_polymorphic_v<TaskBase>, "Slicing is used by derived type
 TaskBase::TaskBase(impl::TaskContextHolder&& context)
     : pimpl_(Impl{std::move(context).Extract()})
 {
-    impl::TaskContext::Wakeup(
-        boost::intrusive_ptr<impl::TaskContext>{pimpl_->context},
-        impl::TaskContext::WakeupSource::kBootstrap,
-        impl::Epoch{0}
-    );
+    pimpl_->context->Start();
 }
 
 bool TaskBase::IsValid() const { return !!pimpl_->context; }

@@ -27,7 +27,6 @@ public:
     ~Pool();
 
     CoroutinePtr GetCoroutine();
-    void PutCoroutine(CoroutinePtr&& coroutine_ptr);
     PoolStats GetStats() const;
     std::size_t GetStackSize() const;
     void PrepareLocalCache();
@@ -40,13 +39,15 @@ private:
     static PoolConfig FixupConfig(PoolConfig&& config);
 
     Coroutine CreateCoroutine(bool quiet = false);
+
+    bool TryPutCoroutine(Coroutine& coroutine) noexcept;
+
     void OnCoroutineDestruction() noexcept;
 
     bool TryPopulateLocalCache();
     void DepopulateLocalCache();
 
-    template <typename Token>
-    Token& GetUsedPoolToken();
+    moodycamel::ProducerToken* TryGetUsedProducerToken();
 
     const PoolConfig config_;
     const Executor executor_;
@@ -91,7 +92,7 @@ public:
 
     Coroutine& Get() noexcept;
 
-    void ReturnToPool() &&;
+    void ReturnToPool() && noexcept;
 
 private:
     Coroutine coro_;

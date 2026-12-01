@@ -417,11 +417,9 @@ void TaskProcessor::ProcessTasks() noexcept {
         CheckWaitTime(*context);
         CheckQueueLength(*context);
 
-        try {
+        {
             const impl::TaskCounter::RunningToken token{GetTaskCounter()};
             context->DoStep(std::move(context));
-        } catch (const std::exception& ex) {
-            LOG_ERROR() << "uncaught exception from DoStep: " << ex;
         }
 
         pools_->GetCoroPool().AccountStackUsage();

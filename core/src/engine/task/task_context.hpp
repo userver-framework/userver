@@ -132,7 +132,10 @@ public:
 
     TaskProcessor& GetTaskProcessor() noexcept { return task_processor_; }
 
-    void DoStep(boost::intrusive_ptr<TaskContext>&& self);
+    // Enqueue a newly created task for its first step.
+    void Start() noexcept;
+
+    void DoStep(boost::intrusive_ptr<TaskContext>&& self) noexcept;
 
     void MarkQueued() noexcept {
         UASSERT(state_ != Task::State::kQueued);
@@ -182,6 +185,7 @@ public:
     static void Wakeup(boost::intrusive_ptr<TaskContext>&& self, WakeupSource, Epoch epoch) noexcept;
     static void Wakeup(boost::intrusive_ptr<TaskContext>&& self, WakeupSource, NoEpoch) noexcept;
 
+    // Must be called from this task.
     AwaiterPtr AsAwaiterPtr() noexcept;
 
     static void CoroFunc(TaskPipe& task_pipe);
@@ -229,11 +233,12 @@ private:
     static constexpr uint64_t kMagic = 0x6b73615453755459ULL;  // "YTuSTask"
 
     void ArmDeadlineTimer(Deadline deadline, Epoch sleep_epoch);
-    void ArmCancellationTimer();
 
-    void FinishTask();
+    void ArmCancellationTimer() noexcept;
 
-    void FinishSuspending(boost::intrusive_ptr<TaskContext>&& self);
+    void FinishTask() noexcept;
+
+    void FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noexcept;
 
     static WakeupSource GetPrimaryWakeupSource(SleepState::Flags sleep_flags);
 
@@ -246,6 +251,9 @@ private:
     // Sets the wakeup `source` flag in sleep_state_ if it still refers to `epoch`.
     // Returns the previous SleepState, or std::nullopt if the epoch has already changed.
     std::optional<SleepState> SetSleepStateWakeupSourceForEpoch(WakeupSource source, Epoch epoch) noexcept;
+
+    // Record the wakeup for this epoch and elect the worker that must enqueue the task.
+    bool ClaimWakeup(WakeupSource source, Epoch epoch) noexcept;
 
     static bool ShouldSchedule(SleepState::Flags flags, WakeupSource source) noexcept;
 

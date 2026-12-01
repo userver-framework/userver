@@ -14,14 +14,12 @@ TaskContext& Awaiter::CastToTaskContext() noexcept {
 }
 
 void Awaiter::NotifyAndDisposeTaskContext(Awaiter* self, std::uintptr_t context) noexcept {
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
-    boost::intrusive_ptr<TaskContext> task_context(&static_cast<TaskContext&>(*self), /*add_ref=*/false);
+    boost::intrusive_ptr<TaskContext> task_context(&self->CastToTaskContext(), /*add_ref=*/false);
     TaskContext::Wakeup(std::move(task_context), TaskContext::WakeupSource::kNotify, static_cast<Epoch>(context));
 }
 
 void Awaiter::DisposeWithoutNotificationTaskContext(Awaiter* self) noexcept {
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
-    intrusive_ptr_release(&static_cast<TaskContext&>(*self));
+    intrusive_ptr_release(&self->CastToTaskContext());
 }
 
 void PolymorphicAwaiter::ImplMovePolymorphicAwaiterVirtualTableToCpp() {}

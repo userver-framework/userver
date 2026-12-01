@@ -34,8 +34,6 @@ public:
         }
     }
 
-    std::size_t UseCount() const noexcept { return intrusive_ref_count_.load(std::memory_order_relaxed); }
-
 protected:
     IntrusiveRefCounterOne() = default;
     ~IntrusiveRefCounterOne() = default;

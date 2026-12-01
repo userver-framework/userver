@@ -19,7 +19,6 @@ USERVER_NAMESPACE_BEGIN
 
 namespace {
 
-constexpr std::size_t kYieldCount = 8;
 constexpr std::size_t kSingleWorkerCount = 1;
 constexpr std::array kBackgroundStates{false, true};
 
@@ -54,19 +53,6 @@ private:
 enum class Step { kChildStarted, kParentResumed, kChildResumed };
 
 }  // namespace
-
-UTEST(EngineYield, DoesNotStartDeadlineTimer) {
-    auto task = engine::AsyncNoTracing([] {
-        const auto& context = engine::current_task::GetCurrentTaskContext();
-        ASSERT_FALSE(context.GetCancelDeadline().IsReachable());
-        const auto references_before_yield = context.UseCount();
-        for (std::size_t index = 0; index < kYieldCount; ++index) {
-            engine::Yield();
-            EXPECT_EQ(context.UseCount(), references_before_yield);
-        }
-    });
-    task.Get();
-}
 
 UTEST_MT(EngineYield, LetsReadyTasksRun, kSingleWorkerCount) {
     std::vector<Step> steps;

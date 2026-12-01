@@ -1,41 +1,38 @@
 #include <benchmark/benchmark.h>
 
 #include <atomic>
-#include <thread>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
 
 #include <userver/engine/async.hpp>
-#include <userver/engine/impl/task_context_holder.hpp>
+#include <userver/engine/impl/awaiter.hpp>
 #include <userver/engine/run_standalone.hpp>
+#include <userver/utils/assert.hpp>
 
 #include <engine/impl/wait_list.hpp>
-#include <engine/task/task_context.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
-using engine::impl::TaskContext;
+using engine::impl::AwaiterPtr;
 using engine::impl::WaitList;
 
 namespace {
 
-constexpr std::size_t kTasksCount = 1024 * 64;
+constexpr std::size_t kAwaiterCount = 1024 * 64;
 constexpr std::size_t kIterationsCount = 1024 * 16;
 
-boost::intrusive_ptr<TaskContext> MakeContext() {
-    return engine::impl::MakeTask(
-               {nullptr, engine::Task::Importance::kNormal, engine::Task::WaitMode::kSingleAwaiter, {}},
-               [] {}
-    ).Extract();
-}
+constexpr std::uintptr_t kUnusedContext = 0;
 
-auto MakeContexts() {
-    std::vector<boost::intrusive_ptr<TaskContext>> contexts;
-    contexts.reserve(kTasksCount);
-    for (std::size_t i = 0; i < kTasksCount; ++i) {
-        contexts.push_back(MakeContext());
+class BenchmarkAwaiter final : public engine::impl::PolymorphicAwaiter {
+public:
+    void NotifyAndDispose(std::uintptr_t) noexcept override {
+        UINVARIANT(false, "WaitList benchmark only appends and removes awaiters");
     }
 
-    return contexts;
-}
+    // The benchmark owns the awaiter across successive append/remove pairs.
+    void DisposeWithoutNotification() noexcept override {}
+};
 
 }  // namespace
 
@@ -44,16 +41,16 @@ static void WaitListInsertion(benchmark::State& state) {
         std::size_t i = 0;
         WaitList wl;
 
-        auto contexts = MakeContexts();
+        std::vector<BenchmarkAwaiter> awaiters(kAwaiterCount);
         {
             WaitList::Lock guard{wl};
             for ([[maybe_unused]] auto _ : state) {
-                wl.Append(guard, contexts[i]->AsAwaiterPtr(), contexts[i]->GetAwaiterContext());
+                wl.Append(guard, AwaiterPtr{&awaiters[i]}, kUnusedContext);
 
-                if (++i == kTasksCount) {
+                if (++i == kAwaiterCount) {
                     state.PauseTiming();
-                    while (i--) {
-                        wl.Remove(guard, *contexts[i], contexts[i]->GetAwaiterContext());
+                    while (i != 0) {
+                        wl.Remove(guard, awaiters[--i], kUnusedContext);
                     }
                     state.ResumeTiming();
                 }
@@ -61,8 +58,8 @@ static void WaitListInsertion(benchmark::State& state) {
         }
 
         WaitList::Lock guard{wl};
-        while (i--) {
-            wl.Remove(guard, *contexts[i], contexts[i]->GetAwaiterContext());
+        while (i != 0) {
+            wl.Remove(guard, awaiters[--i], kUnusedContext);
         }
     });
 }
@@ -72,31 +69,31 @@ static void WaitListRemoval(benchmark::State& state) {
     engine::RunStandalone([&] {
         WaitList wl;
 
-        auto contexts = MakeContexts();
+        std::vector<BenchmarkAwaiter> awaiters(kAwaiterCount);
 
         WaitList::Lock guard{wl};
-        for (const auto& c : contexts) {
-            wl.Append(guard, c->AsAwaiterPtr(), c->GetAwaiterContext());
+        for (auto& awaiter : awaiters) {
+            wl.Append(guard, AwaiterPtr{&awaiter}, kUnusedContext);
         }
 
         std::size_t i = 0;
         for ([[maybe_unused]] auto _ : state) {
-            wl.Remove(guard, *contexts[i], contexts[i]->GetAwaiterContext());
+            wl.Remove(guard, awaiters[i], kUnusedContext);
 
-            if (++i == kTasksCount) {
+            if (++i == kAwaiterCount) {
                 state.PauseTiming();
                 i = 0;
                 {
-                    for (const auto& c : contexts) {
-                        wl.Append(guard, c->AsAwaiterPtr(), c->GetAwaiterContext());
+                    for (auto& awaiter : awaiters) {
+                        wl.Append(guard, AwaiterPtr{&awaiter}, kUnusedContext);
                     }
                 }
                 state.ResumeTiming();
             }
         }
 
-        while (i != kTasksCount) {
-            wl.Remove(guard, *contexts[i], contexts[i]->GetAwaiterContext());
+        while (i != kAwaiterCount) {
+            wl.Remove(guard, awaiters[i], kUnusedContext);
             ++i;
         }
     });
@@ -112,26 +109,26 @@ static void WaitListAddRemoveContention(benchmark::State& state) {
         tasks.reserve(state.range(0) - 1);
         for (int i = 0; i < state.range(0) - 1; i++) {
             tasks.push_back(engine::AsyncNoTracing([&]() {
-                const boost::intrusive_ptr<TaskContext> ctx = MakeContext();
+                BenchmarkAwaiter awaiter;
                 while (run) {
                     {
                         WaitList::Lock guard{wl};
-                        wl.Append(guard, ctx->AsAwaiterPtr(), ctx->GetAwaiterContext());
+                        wl.Append(guard, AwaiterPtr{&awaiter}, kUnusedContext);
                     }
                     WaitList::Lock guard{wl};
-                    wl.Remove(guard, *ctx, ctx->GetAwaiterContext());
+                    wl.Remove(guard, awaiter, kUnusedContext);
                 }
             }));
         }
 
-        const boost::intrusive_ptr<TaskContext> ctx = MakeContext();
+        BenchmarkAwaiter awaiter;
         for ([[maybe_unused]] auto _ : state) {
             {
                 WaitList::Lock guard{wl};
-                wl.Append(guard, ctx->AsAwaiterPtr(), ctx->GetAwaiterContext());
+                wl.Append(guard, AwaiterPtr{&awaiter}, kUnusedContext);
             }
             WaitList::Lock guard{wl};
-            wl.Remove(guard, *ctx, ctx->GetAwaiterContext());
+            wl.Remove(guard, awaiter, kUnusedContext);
         }
 
         run = false;
@@ -148,29 +145,29 @@ static void WaitListAddRemoveContentionUnbalanced(benchmark::State& state) {
         tasks.reserve(state.range(0) - 1);
         for (int i = 0; i < state.range(0) - 1; i++) {
             tasks.push_back(engine::AsyncNoTracing([&]() {
-                auto contexts = MakeContexts();
+                std::vector<BenchmarkAwaiter> awaiters(kAwaiterCount);
                 while (run) {
-                    for (auto& ctx : contexts) {
+                    for (auto& awaiter : awaiters) {
                         WaitList::Lock guard{wl};
-                        wl.Append(guard, ctx->AsAwaiterPtr(), ctx->GetAwaiterContext());
+                        wl.Append(guard, AwaiterPtr{&awaiter}, kUnusedContext);
                     }
-                    for (auto& ctx : contexts) {
+                    for (auto& awaiter : awaiters) {
                         WaitList::Lock guard{wl};
-                        wl.Remove(guard, *ctx, ctx->GetAwaiterContext());
+                        wl.Remove(guard, awaiter, kUnusedContext);
                     }
                 }
             }));
         }
 
-        auto contexts = MakeContexts();
+        std::vector<BenchmarkAwaiter> awaiters(kAwaiterCount);
         for ([[maybe_unused]] auto _ : state) {
-            for (auto& ctx : contexts) {
+            for (auto& awaiter : awaiters) {
                 WaitList::Lock guard{wl};
-                wl.Append(guard, ctx->AsAwaiterPtr(), ctx->GetAwaiterContext());
+                wl.Append(guard, AwaiterPtr{&awaiter}, kUnusedContext);
             }
-            for (auto& ctx : contexts) {
+            for (auto& awaiter : awaiters) {
                 WaitList::Lock guard{wl};
-                wl.Remove(guard, *ctx, ctx->GetAwaiterContext());
+                wl.Remove(guard, awaiter, kUnusedContext);
             }
         }
 
@@ -187,7 +184,7 @@ static void WaitListAddRemoveContentionUnbalanced(benchmark::State& state) {
 // previously owned the mutex, just re-locks it again without giving the other
 // threads an opportunity to work on the WaitList. On top of it, for a benchmark
 // iteration to complete, the rare ownership switch is required to have occurred
-// A LOT of times (once per TaskContext).
+// A LOT of times (once per awaiter).
 BENCHMARK(WaitListAddRemoveContentionUnbalanced)
     ->RangeMultiplier(2)
     ->Range(1, 1)

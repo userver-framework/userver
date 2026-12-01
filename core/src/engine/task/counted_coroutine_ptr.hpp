@@ -28,7 +28,7 @@ public:
 
     CoroPool::Coroutine& operator*();
 
-    void ReturnToPool() &&;
+    void ReturnToPool() && noexcept;
 
 private:
     std::optional<CoroPool::CoroutinePtr> coro_;

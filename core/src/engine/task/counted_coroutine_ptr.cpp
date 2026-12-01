@@ -18,7 +18,7 @@ CountedCoroutinePtr::CoroPool::Coroutine& CountedCoroutinePtr::operator*() {
     return coro_->Get();
 }
 
-void CountedCoroutinePtr::ReturnToPool() && {
+void CountedCoroutinePtr::ReturnToPool() && noexcept {
     if (coro_) {
         std::move(*coro_).ReturnToPool();
     }
