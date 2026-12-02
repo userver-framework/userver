@@ -17,25 +17,6 @@ USERVER_NAMESPACE_BEGIN
 
 namespace concurrent {
 
-class FunctionId;
-enum class UnsubscribingKind;
-
-template <typename... Args>
-class AsyncEventSource;
-
-namespace impl {
-
-class AsyncEventSourceBase {
-public:
-    virtual void RemoveListener(FunctionId, UnsubscribingKind) noexcept = 0;
-
-protected:
-    // disallow deletion via pointer to base
-    ~AsyncEventSourceBase();
-};
-
-}  // namespace impl
-
 /// Uniquely identifies a subscription (usually the callback method owner) for
 /// AsyncEventSource
 class FunctionId final {
@@ -62,42 +43,6 @@ private:
     const std::type_info* type_{nullptr};
 };
 
-enum class UnsubscribingKind { kManual, kAutomatic };
-
-/// @brief Manages the subscription to events from an AsyncEventSource
-///
-/// Removes the associated listener automatically on destruction.
-///
-/// Store the Scope as a member and call `Unsubscribe` manually
-/// in the object's destructor, before anything that the callback needs
-/// is destroyed.
-class [[nodiscard]] AsyncEventSubscriberScope final {
-public:
-    AsyncEventSubscriberScope() = default;
-
-    AsyncEventSubscriberScope(AsyncEventSubscriberScope&& scope) noexcept;
-    AsyncEventSubscriberScope& operator=(AsyncEventSubscriberScope&& other) noexcept;
-    ~AsyncEventSubscriberScope();
-
-    /// Unsubscribes manually. The subscription should be cancelled before
-    /// anything that the callback needs is destroyed.
-    void Unsubscribe() noexcept;
-
-    /// @cond
-    // For internal use only.
-    template <typename... Args>
-    AsyncEventSubscriberScope(utils::impl::InternalTag, AsyncEventSource<Args...>& channel, FunctionId id)
-        : AsyncEventSubscriberScope(static_cast<impl::AsyncEventSourceBase&>(channel), id)
-    {}
-    /// @endcond
-
-private:
-    AsyncEventSubscriberScope(impl::AsyncEventSourceBase& channel, FunctionId id);
-
-    impl::AsyncEventSourceBase* channel_{nullptr};
-    FunctionId id_;
-};
-
 /// @ingroup userver_concurrency
 ///
 /// @brief The read-only side of an event channel. Events are delivered to
@@ -105,7 +50,7 @@ private:
 /// a new event may appear for processing, same listener is never called
 /// concurrently.
 template <typename... Args>
-class AsyncEventSource : public impl::AsyncEventSourceBase {
+class AsyncEventSource {
 public:
     using Function = std::function<void(Args... args)>;
 
@@ -170,36 +115,40 @@ public:
     /// @param func the callback used for event notifications
     void AddListener(utils::ResourceScopeStorage& scopes, FunctionId id, std::string_view name, Function&& func) {
         scopes.Register([this, id, name = std::string{name}, func = std::move(func)]() mutable {
-            return DoAddListener(id, name, std::move(func));
+            DoAddListener(id, name, std::move(func));
+            return AsyncEventSubscriberScope(utils::impl::InternalTag{}, *this, id);
         });
     }
 
-#ifndef ARCADIA_ROOT
-    /// @overload
-    /// @deprecated Use the overload that takes @ref utils::ResourceScopeStorage.
-    /// Store the returned scope as a member and call `Unsubscribe` explicitly.
-    template <class Class>
-    AsyncEventSubscriberScope AddListener(Class* obj, std::string_view name, void (Class::*func)(Args...)) {
-        return AddListener(FunctionId(obj), name, [obj, func](Args... args) { (obj->*func)(args...); });
-    }
-
-    /// @brief A type-erased version of @ref concurrent::AsyncEventSource::AddListener.
-    /// @deprecated Use the overload that takes @ref utils::ResourceScopeStorage.
-    ///
-    /// @param id the unique identifier of the subscription
-    /// @param name the name of the subscriber, for diagnostic purposes
-    /// @param func the callback used for event notifications
-    AsyncEventSubscriberScope AddListener(FunctionId id, std::string_view name, Function&& func) {
-        return DoAddListener(id, name, std::move(func));
-    }
-
-#endif
-
-    /// Used by AsyncEventSubscriberScope to cancel an event subscription
-    void RemoveListener(FunctionId, UnsubscribingKind) noexcept override = 0;
-
 protected:
-    virtual AsyncEventSubscriberScope DoAddListener(FunctionId id, std::string_view name, Function&& func) = 0;
+    class [[nodiscard]] AsyncEventSubscriberScope final {
+    public:
+        AsyncEventSubscriberScope(utils::impl::InternalTag, AsyncEventSource& source, FunctionId id) noexcept
+            : source_(&source),
+              id_(id)
+        {}
+
+        AsyncEventSubscriberScope(const AsyncEventSubscriberScope&) = delete;
+        AsyncEventSubscriberScope(AsyncEventSubscriberScope&& other) noexcept
+            : source_(std::exchange(other.source_, nullptr)), id_(other.id_) {}
+        AsyncEventSubscriberScope& operator=(const AsyncEventSubscriberScope&) = delete;
+        AsyncEventSubscriberScope& operator=(AsyncEventSubscriberScope&&) = delete;
+        ~AsyncEventSubscriberScope() {
+            if (source_) {
+                source_->RemoveListener(id_);
+            }
+        }
+
+    private:
+        AsyncEventSource* source_;
+        FunctionId id_;
+    };
+
+    /// @brief Registers @a func as the listener for @a id.
+    virtual void DoAddListener(FunctionId id, std::string_view name, Function&& func) = 0;
+
+    /// @brief Removes the listener for @a id when its subscription scope is destroyed.
+    virtual void RemoveListener(FunctionId id) noexcept = 0;
 };
 
 }  // namespace concurrent

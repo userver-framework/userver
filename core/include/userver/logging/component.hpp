@@ -9,9 +9,7 @@
 
 #include <userver/components/component_fwd.hpp>
 #include <userver/components/raw_component_base.hpp>
-#include <userver/concurrent/async_event_source.hpp>
-#include <userver/os_signals/component.hpp>
-
+#include <userver/engine/task/task_processor_fwd.hpp>
 #include <userver/rcu/rcu_map.hpp>
 #include <userver/utils/fast_pimpl.hpp>
 #include <userver/utils/periodic_task.hpp>
@@ -165,9 +163,6 @@ private:
     utils::PeriodicTask flush_task_;
     logging::impl::TcpSocketSink* socket_sink_{nullptr};
     utils::statistics::MetricsStoragePtr metrics_storage_;
-
-    // Subscriptions must be the last fields.
-    os_signals::Subscriber signal_subscriber_;
 };
 
 template <>

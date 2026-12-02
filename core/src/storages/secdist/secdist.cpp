@@ -76,14 +76,6 @@ public:
 
     bool IsPeriodicUpdateEnabled() const;
 
-#ifndef ARCADIA_ROOT
-    concurrent::AsyncEventSubscriberScope DoUpdateAndListen(
-        concurrent::FunctionId id,
-        std::string_view name,
-        EventSource::Function&& func
-    );
-#endif
-
     void DoUpdateAndListen(
         utils::ResourceScopeStorage& scopes,
         concurrent::FunctionId id,
@@ -135,20 +127,6 @@ bool Secdist::Impl::IsPeriodicUpdateEnabled() const {
     return settings_.update_period != std::chrono::milliseconds::zero();
 }
 
-#ifndef ARCADIA_ROOT
-concurrent::AsyncEventSubscriberScope Secdist::Impl::DoUpdateAndListen(
-    concurrent::FunctionId id,
-    std::string_view name,
-    EventSource::Function&& func
-) {
-    auto func_copy = func;
-    return channel_.DoUpdateAndListen(id, name, std::move(func), [&] {
-        const auto snapshot = GetSnapshot();
-        func_copy(*snapshot);
-    });
-}
-#endif
-
 void Secdist::Impl::DoUpdateAndListen(
     utils::ResourceScopeStorage& scopes,
     concurrent::FunctionId id,
@@ -187,16 +165,6 @@ const SecdistConfig& Secdist::Get() const { return impl_->Get(); }
 rcu::ReadablePtr<SecdistConfig> Secdist::GetSnapshot() const { return impl_->GetSnapshot(); }
 
 bool Secdist::IsPeriodicUpdateEnabled() const noexcept { return impl_->IsPeriodicUpdateEnabled(); }
-
-#ifndef ARCADIA_ROOT
-concurrent::AsyncEventSubscriberScope Secdist::DoUpdateAndListen(
-    concurrent::FunctionId id,
-    std::string_view name,
-    EventSource::Function&& func
-) {
-    return impl_->DoUpdateAndListen(id, name, std::move(func));
-}
-#endif
 
 void Secdist::DoUpdateAndListen(
     utils::ResourceScopeStorage& scopes,

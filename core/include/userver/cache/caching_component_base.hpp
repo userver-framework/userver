@@ -172,19 +172,6 @@ public:
         void (Class::*func)(const std::shared_ptr<const T>&)
     );
 
-#ifndef ARCADIA_ROOT
-    /// @overload
-    /// @deprecated Use the overload that takes @ref utils::ResourceScopeStorage.
-    ///
-    /// Store the returned scope as a member and call `Unsubscribe` explicitly.
-    template <class Class>
-    concurrent::AsyncEventSubscriberScope UpdateAndListen(
-        Class* obj,
-        std::string name,
-        void (Class::*func)(const std::shared_ptr<const T>&)
-    );
-#endif
-
     concurrent::AsyncEventChannel<const std::shared_ptr<const T>&>& GetEventChannel();
 
     static yaml_config::Schema GetStaticConfigSchema();
@@ -292,18 +279,6 @@ void CachingComponentBase<T>::UpdateAndListen(
         (obj->*func)(ptr);
     });
 }
-
-#ifndef ARCADIA_ROOT
-template <typename T>
-template <typename Class>
-concurrent::AsyncEventSubscriberScope CachingComponentBase<
-    T>::UpdateAndListen(Class* obj, std::string name, void (Class::*func)(const std::shared_ptr<const T>&)) {
-    return event_channel_.DoUpdateAndListen(obj, std::move(name), func, [&] {
-        auto ptr = Get();  // TODO: extra ref
-        (obj->*func)(ptr);
-    });
-}
-#endif
 
 template <typename T>
 concurrent::AsyncEventChannel<const std::shared_ptr<const T>&>& CachingComponentBase<T>::GetEventChannel() {

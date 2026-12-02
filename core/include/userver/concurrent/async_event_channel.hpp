@@ -51,10 +51,7 @@ std::string MakeAsyncChannelName(std::string_view base, std::string_view name);
 
 inline constexpr bool kCheckSubscriptionUB = utils::impl::kEnableAssert;
 
-// During `AsyncEventSubscriberScope::Unsubscribe` or automatic teardown
-// (scope destructor / ResourceScopeStorage::BeforeDestruction), all variables
-// used by the callback must still be valid. A common cause of crashes here:
-// the subscription is removed after the captured data is destroyed.
+// Data used by the callback must remain valid until the subscription scope is destroyed.
 template <typename Func>
 void CheckDataUsedByCallbackHasNotBeenDestroyedBeforeUnsubscribing(
     std::function<void(const Func&)>& on_listener_removal,
@@ -95,12 +92,10 @@ public:
           data_(ListenersData{{}, {}})
     {}
 
-    /// @brief The constructor with `AsyncEventSubscriberScope` usage checking.
+    /// @brief Constructs a channel with a debug check for listener removal.
     ///
-    /// The constructor with a callback that is called on listener removal,
-    /// both on `Unsubscribe` and on automatic teardown. The callback takes a
-    /// reference to `Function` as input. This is useful for checking the lifetime
-    /// of data captured by the listener update function.
+    /// The callback receives the listener function when its subscription ends and can invoke it
+    /// to check the lifetime of the captured data.
     ///
     /// @note Works only in debug mode.
     ///
@@ -119,48 +114,7 @@ public:
           data_(ListenersData{{}, std::move(on_listener_removal)})
     {}
 
-#ifndef ARCADIA_ROOT
-    /// @brief For use in `UpdateAndListen` of specific event channels
-    ///
-    /// Atomically calls `updater`, which should invoke `func` with the previously
-    /// sent event, and subscribes to new events as if using AddListener.
-    ///
-    /// @param id the subscriber class instance, see also a simpler `DoUpdateAndListen` overload below
-    /// @param name the name of the subscriber
-    /// @param func the callback that is called on each update
-    /// @param updater the initial `() -> void` callback that should call `func` with the current value
-    ///
-    /// @see AsyncEventSource::AddListener
-    template <typename UpdaterFunc>
-    AsyncEventSubscriberScope DoUpdateAndListen(
-        FunctionId id,
-        std::string_view name,
-        Function&& func,
-        UpdaterFunc&& updater
-    ) {
-        const std::shared_lock lock(event_mutex_);
-        std::forward<UpdaterFunc>(updater)();
-        return DoAddListener(id, name, std::move(func));
-    }
-
-    /// @overload
-    template <typename Class, typename UpdaterFunc>
-    AsyncEventSubscriberScope DoUpdateAndListen(
-        Class* obj,
-        std::string_view name,
-        void (Class::*func)(Args...),
-        UpdaterFunc&& updater
-    ) {
-        return DoUpdateAndListen(
-            FunctionId(obj),
-            name,
-            [obj, func](Args... args) { (obj->*func)(args...); },
-            std::forward<UpdaterFunc>(updater)
-        );
-    }
-#endif
-
-    /// @brief Like @ref DoUpdateAndListen, but binds the subscription to @a scopes.
+    /// @brief Processes the current value and subscribes to subsequent events for the lifetime of @a scopes.
     ///
     /// Synchronously calls @a updater and records the channel's event generation. When the scope is entered,
     /// @a updater is called again if an event was sent during construction, then @a func is subscribed atomically
@@ -206,7 +160,9 @@ public:
                 if (event_generation_ != initial_generation) {
                     updater();
                 }
-                return DoAddListener(id, name, std::move(func));
+                DoAddListener(id, name, std::move(func));
+                using SubscriberScope = typename AsyncEventSource<Args...>::AsyncEventSubscriberScope;
+                return SubscriberScope(utils::impl::InternalTag{}, *this, id);
             }
         );
     }
@@ -234,34 +190,6 @@ public:
             std::forward<UpdaterFunc>(updater)
         );
     }
-
-#ifndef ARCADIA_ROOT
-
-    /// @deprecated Use @ref concurrent::AsyncEventChannel::DoUpdateAndListen instead.
-    template <typename UpdaterFunc>
-    void DoUpdateAndListenScoped(
-        utils::ResourceScopeStorage& scopes,
-        FunctionId id,
-        std::string_view name,
-        Function&& func,
-        UpdaterFunc&& updater
-    ) {
-        DoUpdateAndListen(scopes, id, name, std::move(func), std::forward<UpdaterFunc>(updater));
-    }
-
-    /// @deprecated Use @ref concurrent::AsyncEventChannel::DoUpdateAndListen instead.
-    template <typename Class, typename UpdaterFunc>
-    void DoUpdateAndListenScoped(
-        utils::ResourceScopeStorage& scopes,
-        Class* obj,
-        std::string_view name,
-        void (Class::*func)(Args...),
-        UpdaterFunc&& updater
-    ) {
-        DoUpdateAndListen(scopes, obj, name, func, std::forward<UpdaterFunc>(updater));
-    }
-
-#endif
 
     /// Send the next event and wait until all the listeners process it.
     ///
@@ -340,7 +268,7 @@ private:
         OnRemoveCallback on_listener_removal;
     };
 
-    void RemoveListener(FunctionId id, [[maybe_unused]] UnsubscribingKind kind) noexcept final {
+    void RemoveListener(FunctionId id) noexcept final {
         const engine::TaskCancellationBlocker blocker;
         const std::shared_lock lock(event_mutex_);
         std::shared_ptr<const Listener> listener;
@@ -380,7 +308,7 @@ private:
         }
     }
 
-    AsyncEventSubscriberScope DoAddListener(FunctionId id, std::string_view name, Function&& func) final {
+    void DoAddListener(FunctionId id, std::string_view name, Function&& func) final {
         UASSERT(id);
 
         auto data = data_.Lock();
@@ -393,7 +321,6 @@ private:
         if (!success) {
             impl::ReportAlreadySubscribed(Name(), name);
         }
-        return AsyncEventSubscriberScope(utils::impl::InternalTag{}, *this, id);
     }
 
     const std::string name_;

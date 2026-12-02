@@ -29,20 +29,6 @@ public:
 
     DiffChannel& GetDiffChannel();
 
-#ifndef ARCADIA_ROOT
-    concurrent::AsyncEventSubscriberScope DoUpdateAndListen(
-        concurrent::FunctionId id,
-        std::string_view name,
-        SnapshotChannel::Function&& func
-    );
-
-    concurrent::AsyncEventSubscriberScope DoUpdateAndListen(
-        concurrent::FunctionId id,
-        std::string_view name,
-        DiffChannel::Function&& func
-    );
-#endif
-
     void DoUpdateAndListen(
         utils::ResourceScopeStorage& scopes,
         concurrent::FunctionId id,

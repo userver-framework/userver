@@ -5,7 +5,6 @@
 
 #include <userver/concurrent/async_event_channel.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
-#include <userver/os_signals/subscriber.hpp>
 #include <userver/utils/impl/internal_tag.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -70,31 +69,6 @@ public:
     void AddListener(utils::ResourceScopeStorage& scopes, Class* obj, std::string_view name, void (Class::*func)(int)) {
         channel_.AddListener(scopes, obj, name, func);
     }
-
-#ifndef ARCADIA_ROOT
-    /// Listen for a specific signal `signum`. See the other overload for
-    /// subscription to both signals.
-    /// @deprecated Use the overload that takes @ref utils::ResourceScopeStorage.
-    template <class Class>
-    Subscriber AddListener(Class* obj, std::string_view name, int signum, void (Class::*func)()) {
-        auto execute = [obj, func, signum](int sig) {
-            if (sig == signum) {
-                (obj->*func)();
-            }
-        };
-
-        return channel_.AddListener(concurrent::FunctionId(obj), name, std::move(execute));
-    }
-
-    /// Listen for all the OS signals.
-    /// @deprecated Use the overload that takes @ref utils::ResourceScopeStorage.
-    template <class Class>
-    Subscriber AddListener(Class* obj, std::string_view name, void (Class::*func)(int /*signum*/)) {
-        auto execute = [obj, func](int sig) { (obj->*func)(sig); };
-        return channel_.AddListener(concurrent::FunctionId(obj), name, std::move(execute));
-    }
-
-#endif
 
     /// @cond
     // For internal use

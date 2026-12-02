@@ -1329,7 +1329,6 @@
   "core/include/userver/os_signals/component.hpp":"taxi/uservices/userver/core/include/userver/os_signals/component.hpp",
   "core/include/userver/os_signals/processor.hpp":"taxi/uservices/userver/core/include/userver/os_signals/processor.hpp",
   "core/include/userver/os_signals/processor_mock.hpp":"taxi/uservices/userver/core/include/userver/os_signals/processor_mock.hpp",
-  "core/include/userver/os_signals/subscriber.hpp":"taxi/uservices/userver/core/include/userver/os_signals/subscriber.hpp",
   "core/include/userver/rcu/fwd.hpp":"taxi/uservices/userver/core/include/userver/rcu/fwd.hpp",
   "core/include/userver/rcu/rcu.hpp":"taxi/uservices/userver/core/include/userver/rcu/rcu.hpp",
   "core/include/userver/rcu/rcu_map.hpp":"taxi/uservices/userver/core/include/userver/rcu/rcu_map.hpp",

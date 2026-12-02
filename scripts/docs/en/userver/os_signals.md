@@ -19,14 +19,11 @@ after executing [logrotate](https://github.com/logrotate/logrotate).
 
 ### Example
 
-1. Add in private field class
-  ```cpp
-  os_signals::Subscriber signal_subscribe_
-  ```
+In the component constructor, pass `context.Scopes()` to @ref os_signals::Processor::AddListener.
+The component's scopes register the listener after construction and unsubscribe it before destruction.
+For example, components::Logging registers its log rotation handler here:
 
-2. In the component's constructor, register a signal listener. For example,
-  components::Logging uses the following code:
-  @snippet core/src/logging/component.cpp  Signals sample - init
+@snippet core/src/logging/component.cpp  Signals sample - init
 
 
 ----------

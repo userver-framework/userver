@@ -163,30 +163,21 @@ For unit tests, dynamic_config::StorageMock is used instead.
 
 ### Recommendations on working with dynamic config
 
-1. Don't store and pass around `components::DynamicConfig&`. Most code should
-   immediately call `GetSource()` on it, then use or store
-   the dynamic_config::Source in a field.
+* Don't store and pass around `components::DynamicConfig&`. Most code should
+  immediately call `GetSource()` on it, then use or store
+  the dynamic_config::Source in a field.
 
-2. Don't use dynamic_config::Source::UpdateAndListen to take a piece of config
-   in `OnConfigUpdate` and store it into a "comfy" class field. It creates
-   a synchronization problem out of the blue, while it has already been solved
-   in the dynamic config API. Just store dynamic_config::Source in a field and
-   call dynamic_config::Source::GetSnapshot where you need to read the config.
+* Don't use dynamic_config::Source::UpdateAndListen to take a piece of config
+  in `OnConfigUpdate` and store it into a "comfy" class field. It creates
+  a synchronization problem out of the blue, while it has already been solved
+  in the dynamic config API. Just store dynamic_config::Source in a field and
+  call dynamic_config::Source::GetSnapshot where you need to read the config.
 
-3. When using dynamic_config::Source::UpdateAndListen, be careful
-   with the lifetime of the subscription handle
-   (concurrent::AsyncEventSubscriberScope):
-
-    * Put the subscription in the class, which method is specified
-      as the callback, as the last field, or at least below all the fields that
-      the callback needs to work. On class destruction, first the subscription
-      object will be destroyed, guaranteeing that `OnConfigUpdate` will not be
-      called afterward; then other fields of the class will be destroyed.
-
-    * If the class has a non-default destructor (or might have in the future),
-      call concurrent::AsyncEventSubscriberScope::Unsubscribe somewhere
-      in the beginning of the destructor to ensure that `OnConfigUpdate` will
-      not be called at the point when it is already unable to run safely.
+* Pass the subscriber's @ref utils::ResourceScopeStorage as the first argument to
+  @ref dynamic_config::Source::UpdateAndListen. In a component constructor, use
+  `context.Scopes()`. The callback receives the current snapshot synchronously,
+  and the scopes unsubscribe it before the component's destructor runs.
+  See @ref resource_scopes_parameter for subscribers with other lifetimes.
 
 
 @anchor dynamic_config_parsing

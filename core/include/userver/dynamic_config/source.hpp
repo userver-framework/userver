@@ -149,25 +149,6 @@ public:
         );
     }
 
-#ifndef ARCADIA_ROOT
-    /// @overload
-    /// @deprecated Use the overloads that take @ref utils::ResourceScopeStorage.
-    ///
-    /// Store the returned scope as a member and call `Unsubscribe` explicitly.
-    template <typename Class>
-    concurrent::AsyncEventSubscriberScope UpdateAndListen(
-        Class* obj,
-        std::string_view name,
-        void (Class::*func)(const dynamic_config::Snapshot& config)
-    ) {
-        return DoUpdateAndListen(
-            concurrent::FunctionId(obj),
-            name,
-            [obj, func](const dynamic_config::Snapshot& config) { (obj->*func)(config); }
-        );
-    }
-#endif
-
     /// @brief Subscribes to dynamic-config updates with information about the
     /// current and previous states.
     ///
@@ -211,23 +192,6 @@ public:
         });
     }
 
-#ifndef ARCADIA_ROOT
-    /// @overload
-    /// @deprecated Use the overloads that take @ref utils::ResourceScopeStorage.
-    ///
-    /// Store the returned scope as a member and call `Unsubscribe` explicitly.
-    template <typename Class>
-    concurrent::AsyncEventSubscriberScope UpdateAndListen(
-        Class* obj,
-        std::string_view name,
-        void (Class::*func)(const dynamic_config::Diff& diff)
-    ) {
-        return DoUpdateAndListen(concurrent::FunctionId(obj), name, [obj, func](const dynamic_config::Diff& diff) {
-            (obj->*func)(diff);
-        });
-    }
-#endif
-
     /// @brief Subscribes to updates of a subset of all configs.
     ///
     /// Subscribes to dynamic-config updates using a member function, named
@@ -270,45 +234,9 @@ public:
         DoUpdateAndListen(scopes, concurrent::FunctionId(obj), name, std::move(wrapper));
     }
 
-#ifndef ARCADIA_ROOT
-    /// @overload
-    /// @deprecated Use the overloads that take @ref utils::ResourceScopeStorage.
-    ///
-    /// Store the returned scope as a member and call `Unsubscribe` explicitly.
-    template <typename Class, typename... Keys>
-    concurrent::AsyncEventSubscriberScope UpdateAndListen(
-        Class* obj,
-        std::string_view name,
-        void (Class::*func)(const dynamic_config::Snapshot& config),
-        const Keys&... keys
-    ) {
-        auto wrapper = [obj, func, &keys...](const Diff& diff) {
-            if (!diff.HasConfigsChanged(keys...)) {
-                return;
-            }
-            (obj->*func)(diff.current);
-        };
-        return DoUpdateAndListen(concurrent::FunctionId(obj), name, std::move(wrapper));
-    }
-#endif
-
     SnapshotEventSource& GetEventChannel();
 
 private:
-#ifndef ARCADIA_ROOT
-    concurrent::AsyncEventSubscriberScope DoUpdateAndListen(
-        concurrent::FunctionId id,
-        std::string_view name,
-        SnapshotEventSource::Function&& func
-    );
-
-    concurrent::AsyncEventSubscriberScope DoUpdateAndListen(
-        concurrent::FunctionId id,
-        std::string_view name,
-        DiffEventSource::Function&& func
-    );
-#endif
-
     void DoUpdateAndListen(
         utils::ResourceScopeStorage& scopes,
         concurrent::FunctionId id,
