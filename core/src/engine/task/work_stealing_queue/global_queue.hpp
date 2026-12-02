@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <mutex>
 #include <span>
@@ -31,6 +32,7 @@ public:
 
         const std::lock_guard lock{mutex_};
         queue_.push_back(*task);
+        UpdateSizeLocked();
     }
 
     void Offload(std::span<impl::TaskContext* const> buffer) {
@@ -45,6 +47,7 @@ public:
 
         const std::lock_guard lock{mutex_};
         queue_.splice_after(LastPosition(queue_), batch);
+        UpdateSizeLocked();
     }
 
     boost::intrusive_ptr<impl::TaskContext> TryPop() noexcept {
@@ -55,6 +58,7 @@ public:
 
         impl::TaskContext& task = queue_.front();
         queue_.pop_front();
+        UpdateSizeLocked();
         return boost::intrusive_ptr<impl::TaskContext>{&task, /* add_ref= */ false};
     }
 
@@ -73,21 +77,22 @@ public:
             buffer[count++] = &queue_.front();
             queue_.pop_front();
         }
+        UpdateSizeLocked();
         return count;
     }
 
-    std::size_t GetSize() const noexcept {
-        const std::lock_guard lock{mutex_};
-        return queue_.size();
-    }
+    std::size_t GetSize() const noexcept { return size_.load(std::memory_order_relaxed); }
 
 private:
     static TaskContextList::const_iterator LastPosition(TaskContextList& list) noexcept {
         return list.previous(list.end());
     }
 
-    mutable std::mutex mutex_;
+    void UpdateSizeLocked() noexcept { size_.store(queue_.size(), std::memory_order_relaxed); }
+
+    std::mutex mutex_;
     TaskContextList queue_;
+    std::atomic<std::size_t> size_{0};
 };
 
 }  // namespace engine::fast
