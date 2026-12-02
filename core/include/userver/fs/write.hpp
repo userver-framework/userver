@@ -8,7 +8,6 @@
 #include <string_view>
 
 #include <userver/engine/task/task_processor_fwd.hpp>
-#include <userver/fs/blocking/impl/permissions.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -24,14 +23,6 @@ namespace fs {
 /// @throws std::runtime_error if there was an error while
 /// creating directories
 void CreateDirectories(engine::TaskProcessor& async_tp, std::string_view path, std::filesystem::perms perms);
-
-/// @overload
-/// Accepts `boost::filesystem::perms`.
-/// @deprecated use the std::filesystem overload
-template <blocking::impl::LegacyPermissions Permissions>
-void CreateDirectories(engine::TaskProcessor& async_tp, std::string_view path, Permissions perms) {
-    fs::CreateDirectories(async_tp, path, blocking::impl::ToStdPermissions(perms));
-}
 
 void CreateDirectories(engine::TaskProcessor& async_tp, std::string_view path);
 /// @}
@@ -80,25 +71,6 @@ void RewriteFileContentsAtomically(
     std::filesystem::perm_options options = std::filesystem::perm_options::replace
 );
 
-/// @overload
-/// Accepts `boost::filesystem::perms` with combined permission and operation flags.
-/// @deprecated use the std::filesystem overload
-template <blocking::impl::LegacyPermissions Permissions>
-void RewriteFileContentsAtomically(
-    engine::TaskProcessor& async_tp,
-    const std::string& path,
-    std::string_view contents,
-    Permissions perms
-) {
-    fs::RewriteFileContentsAtomically(
-        async_tp,
-        path,
-        contents,
-        blocking::impl::ToStdPermissions(perms),
-        blocking::impl::ToStdPermOptions(perms)
-    );
-}
-
 /// @brief Change file mode
 /// @pre The path must not be a symlink.
 /// @param async_tp TaskProcessor for synchronous waiting
@@ -112,14 +84,6 @@ void Chmod(
     std::filesystem::perms perms,
     std::filesystem::perm_options options = std::filesystem::perm_options::replace
 );
-
-/// @overload
-/// Accepts `boost::filesystem::perms` with combined permission and operation flags.
-/// @deprecated use the std::filesystem overload
-template <blocking::impl::LegacyPermissions Permissions>
-void Chmod(engine::TaskProcessor& async_tp, const std::string& path, Permissions perms) {
-    fs::Chmod(async_tp, path, blocking::impl::ToStdPermissions(perms), blocking::impl::ToStdPermOptions(perms));
-}
 
 /// @brief Remove existing file
 /// @param async_tp TaskProcessor for synchronous waiting

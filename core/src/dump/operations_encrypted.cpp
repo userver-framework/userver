@@ -1,6 +1,7 @@
 #include <userver/dump/operations_encrypted.hpp>
 
 #include <filesystem>
+#include <utility>
 
 #include <fmt/format.h>
 

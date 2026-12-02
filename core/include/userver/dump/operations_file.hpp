@@ -4,10 +4,8 @@
 /// @brief File-based dump Reader and Writer implementations
 
 #include <filesystem>
-#include <utility>
 
 #include <userver/fs/blocking/c_file.hpp>
-#include <userver/fs/blocking/impl/permissions.hpp>
 #include <userver/utils/cpu_relax.hpp>
 #include <userver/utils/fast_pimpl.hpp>
 
@@ -25,14 +23,6 @@ public:
     /// @param perms final permissions to set when finalizing the dump
     /// @throws `Error` on a filesystem error
     explicit FileWriter(std::string path, std::filesystem::perms perms, tracing::ScopeTime& scope);
-
-    /// @overload
-    /// Accepts `boost::filesystem::perms`; permission option flags are ignored.
-    /// @deprecated use the std::filesystem overload
-    template <fs::blocking::impl::LegacyPermissions Permissions>
-    explicit FileWriter(std::string path, Permissions perms, tracing::ScopeTime& scope)
-        : dump::FileWriter(std::move(path), fs::blocking::impl::ToStdPermissions(perms), scope)
-    {}
 
     void Finish() override;
 
@@ -69,14 +59,6 @@ class FileOperationsFactory final : public OperationsFactory {
 public:
     /// @brief Creates a factory that writes dumps with the specified permissions.
     explicit FileOperationsFactory(std::filesystem::perms perms);
-
-    /// @overload
-    /// Accepts `boost::filesystem::perms`; permission option flags are ignored.
-    /// @deprecated use the std::filesystem overload
-    template <fs::blocking::impl::LegacyPermissions Permissions>
-    explicit FileOperationsFactory(Permissions perms)
-        : dump::FileOperationsFactory(fs::blocking::impl::ToStdPermissions(perms))
-    {}
 
     std::unique_ptr<Reader> CreateReader(std::string full_path) override;
 

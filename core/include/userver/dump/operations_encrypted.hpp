@@ -4,11 +4,9 @@
 /// @brief Encrypted dump Reader and Writer implementations
 
 #include <filesystem>
-#include <utility>
 
 #include <userver/dump/factory.hpp>
 #include <userver/dump/operations.hpp>
-#include <userver/fs/blocking/impl/permissions.hpp>
 #include <userver/utils/fast_pimpl.hpp>
 #include <userver/utils/strong_typedef.hpp>
 
@@ -29,14 +27,6 @@ public:
         std::filesystem::perms perms,
         tracing::ScopeTime& scope
     );
-
-    /// @overload
-    /// Accepts `boost::filesystem::perms`; permission option flags are ignored.
-    /// @deprecated use the std::filesystem overload
-    template <fs::blocking::impl::LegacyPermissions Permissions>
-    EncryptedWriter(std::string filename, const SecretKey& secret_key, Permissions perms, tracing::ScopeTime& scope)
-        : dump::EncryptedWriter(std::move(filename), secret_key, fs::blocking::impl::ToStdPermissions(perms), scope)
-    {}
 
     ~EncryptedWriter() override;
 
@@ -73,14 +63,6 @@ public:
     /// @brief Creates a factory that encrypts dumps with the specified key and writes them with the specified
     /// permissions.
     EncryptedOperationsFactory(SecretKey&& secret_key, std::filesystem::perms perms);
-
-    /// @overload
-    /// Accepts `boost::filesystem::perms`; permission option flags are ignored.
-    /// @deprecated use the std::filesystem overload
-    template <fs::blocking::impl::LegacyPermissions Permissions>
-    EncryptedOperationsFactory(SecretKey&& secret_key, Permissions perms)
-        : dump::EncryptedOperationsFactory(std::move(secret_key), fs::blocking::impl::ToStdPermissions(perms))
-    {}
 
     std::unique_ptr<Reader> CreateReader(std::string full_path) override;
 

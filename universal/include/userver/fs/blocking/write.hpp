@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <string_view>
 
-#include <userver/fs/blocking/impl/permissions.hpp>
 #include <userver/utils/zstring_view.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -21,14 +20,6 @@ namespace fs::blocking {
 /// @param perms new directory permissions, default=0755
 /// @throws std::runtime_error if an error occurred while creating directories
 void CreateDirectories(std::string_view path, std::filesystem::perms perms);
-
-/// @overload
-/// Accepts `boost::filesystem::perms`.
-/// @deprecated use the std::filesystem overload
-template <impl::LegacyPermissions Permissions>
-void CreateDirectories(std::string_view path, Permissions perms) {
-    fs::blocking::CreateDirectories(path, impl::ToStdPermissions(perms));
-}
 
 /// @overload
 void CreateDirectories(std::string_view path);
@@ -87,19 +78,6 @@ void RewriteFileContentsAtomically(
     std::filesystem::perm_options options = std::filesystem::perm_options::replace
 );
 
-/// @overload
-/// Accepts `boost::filesystem::perms` with combined permission and operation flags.
-/// @deprecated use the std::filesystem overload
-template <impl::LegacyPermissions Permissions>
-void RewriteFileContentsAtomically(utils::zstring_view path, std::string_view contents, Permissions perms) {
-    fs::blocking::RewriteFileContentsAtomically(
-        path,
-        contents,
-        impl::ToStdPermissions(perms),
-        impl::ToStdPermOptions(perms)
-    );
-}
-
 /// @brief Change file mode synchronously
 /// @pre The path must not be a symlink.
 /// @param path file path to chmod
@@ -111,14 +89,6 @@ void Chmod(
     std::filesystem::perms perms,
     std::filesystem::perm_options options = std::filesystem::perm_options::replace
 );
-
-/// @overload
-/// Accepts `boost::filesystem::perms` with combined permission and operation flags.
-/// @deprecated use the std::filesystem overload
-template <impl::LegacyPermissions Permissions>
-void Chmod(utils::zstring_view path, Permissions perms) {
-    fs::blocking::Chmod(path, impl::ToStdPermissions(perms), impl::ToStdPermOptions(perms));
-}
 
 /// @brief Remove existing file synchronously
 /// @param path file path to chmod

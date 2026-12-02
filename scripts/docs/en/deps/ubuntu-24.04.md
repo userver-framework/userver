@@ -9,7 +9,6 @@ libabsl-dev
 libbenchmark-dev
 libboost-context1.83-dev
 libboost-coroutine1.83-dev
-libboost-filesystem1.83-dev
 libboost-locale1.83-dev
 libboost-program-options1.83-dev
 libboost-stacktrace1.83-dev

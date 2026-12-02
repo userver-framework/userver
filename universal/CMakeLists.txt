@@ -332,7 +332,7 @@ if(USERVER_BUILD_TESTS)
     target_link_libraries(
         ${PROJECT_NAME}-unittest
         PUBLIC ${PROJECT_NAME}
-        PRIVATE Boost::filesystem Boost::program_options ${PROJECT_NAME}-utest
+        PRIVATE Boost::program_options ${PROJECT_NAME}-utest
     )
     if(NOT USERVER_FEATURE_SIMD_BASE64)
         target_compile_definitions(${PROJECT_NAME}-unittest PRIVATE USERVER_NO_SIMD_BASE64)
