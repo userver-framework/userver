@@ -8,6 +8,7 @@
 #include <unordered_map>
 
 #include <userver/dynamic_config/source.hpp>
+#include <userver/engine/mutex.hpp>
 #include <userver/rcu/rcu.hpp>
 #include <userver/storages/secdist/fwd.hpp>
 #include <userver/utils/resource_scopes_fwd.hpp>
@@ -105,6 +106,9 @@ private:
     const storages::mongo::PoolConfig pool_config_;
     clients::dns::Resolver* dns_resolver_;
     rcu::Variable<PoolMap> pool_map_;
+    engine::Mutex pool_settings_mutex_;
+    PoolSettings current_pool_settings_;
+    bool dynamic_pool_settings_applied_{false};
 };
 
 }  // namespace storages::mongo

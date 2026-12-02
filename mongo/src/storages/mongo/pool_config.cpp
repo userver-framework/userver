@@ -1,8 +1,11 @@
 #include <userver/storages/mongo/pool_config.hpp>
 
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <string>
 
+#include <fmt/format.h>
 #include <mongoc/mongoc.h>
 
 #include <userver/components/component.hpp>
@@ -47,6 +50,8 @@ PoolSettings ParsePoolSettings(const ConfigType& config) {
 
     result.max_size = config["max_size"].template As<size_t>(result.max_size);
     result.connecting_limit = config["connecting_limit"].template As<size_t>(result.connecting_limit);
+    result
+        .max_connection_lifetime = config["max_connection_lifetime"].template As<std::optional<std::chrono::seconds>>();
 
     auto user_idle_limit = config["idle_limit"].template As<std::optional<size_t>>();
     result.idle_limit = user_idle_limit.value_or(std::min(result.idle_limit, result.max_size));
@@ -93,6 +98,17 @@ PoolConfig Parse(const yaml_config::YamlConfig& config, formats::parse::To<PoolC
 }
 
 void PoolSettings::Validate(const std::string& pool_id) const {
+    if (max_connection_lifetime &&
+        (max_connection_lifetime->count() <= 0 || max_connection_lifetime->count() > std::numeric_limits<int32_t>::max()
+        ))
+    {
+        throw InvalidConfigException(fmt::format(
+            "max_connection_lifetime must be between 1 and {} seconds in {} pool config",
+            std::numeric_limits<int32_t>::max(),
+            pool_id
+        ));
+    }
+
     if (!max_size) {
         throw InvalidConfigException("invalid max pool size in ") << pool_id << " pool config";
     }

@@ -1,5 +1,7 @@
 #include <userver/storages/mongo/multi_mongo.hpp>
 
+#include <mutex>
+
 #include <userver/storages/mongo/exception.hpp>
 #include <userver/storages/secdist/exceptions.hpp>
 #include <userver/storages/secdist/secdist.hpp>
@@ -44,17 +46,10 @@ void MultiMongo::PoolSet::AddPool(std::string dbalias) {
 
     if (!pool_ptr) {
         auto pool_config = target_->pool_config_;
-        const auto pool_settings = target_->config_source_.GetSnapshot(::dynamic_config::MONGO_CONNECTION_POOL_SETTINGS
-        );
-        const auto new_pool_settings = pool_settings->GetOptional(target_->name_);
-        if (new_pool_settings.has_value()) {
-            PoolSettings ps;
-            ps.max_size = new_pool_settings->max_size;
-            ps.idle_limit = new_pool_settings->idle_limit;
-            ps.initial_size = new_pool_settings->initial_size;
-            ps.connecting_limit = new_pool_settings->connecting_limit;
-            ps.Validate(target_->name_);
-            pool_config.pool_settings = ps;
+        pool_config.pool_settings_source = PoolConfig::PoolSettingsSource::kExternal;
+        {
+            const std::lock_guard lock(target_->pool_settings_mutex_);
+            pool_config.pool_settings = target_->current_pool_settings_;
         }
 
         pool_ptr = std::make_shared<storages::mongo::Pool>(
@@ -77,7 +72,21 @@ bool MultiMongo::PoolSet::RemovePool(const std::string& dbalias) {
     return false;
 }
 
-void MultiMongo::PoolSet::Activate() { target_->pool_map_.Assign(*pool_map_ptr_); }
+void MultiMongo::PoolSet::Activate() {
+    // A prepared pool is not visible to OnConfigUpdate until activation.
+    // Preserve congestion-control limits of already active pools.
+    const std::lock_guard lock(target_->pool_settings_mutex_);
+    {
+        const auto active_pools = target_->pool_map_.Read();
+        for (const auto& [alias, pool] : *pool_map_ptr_) {
+            const auto it = active_pools->find(alias);
+            if (it == active_pools->end() || it->second != pool) {
+                pool->SetPoolSettings(target_->current_pool_settings_);
+            }
+        }
+    }
+    target_->pool_map_.Assign(*pool_map_ptr_);
+}
 
 MultiMongo::MultiMongo(
     utils::ResourceScopeStorage& scopes,
@@ -91,7 +100,8 @@ MultiMongo::MultiMongo(
       secdist_(secdist),
       config_source_(config_source),
       pool_config_(std::move(pool_config)),
-      dns_resolver_(dns_resolver)
+      dns_resolver_(dns_resolver),
+      current_pool_settings_(pool_config_.pool_settings)
 {
     config_source_.UpdateAndListen(scopes, this, "multi_mongo", &MultiMongo::OnConfigUpdate);
     secdist.UpdateAndListen(scopes, this, "multi_mongo", &MultiMongo::OnSecdistUpdate);
@@ -137,20 +147,27 @@ void DumpMetric(utils::statistics::Writer& writer, const MultiMongo& multi_mongo
 }
 
 void MultiMongo::OnConfigUpdate(const dynamic_config::Snapshot& config) {
+    auto ps = pool_config_.pool_settings;
     const auto new_pool_settings = config[::dynamic_config::MONGO_CONNECTION_POOL_SETTINGS].GetOptional(name_);
     if (new_pool_settings.has_value()) {
-        PoolSettings ps;
         ps.max_size = new_pool_settings->max_size;
         ps.idle_limit = new_pool_settings->idle_limit;
         ps.initial_size = new_pool_settings->initial_size;
         ps.connecting_limit = new_pool_settings->connecting_limit;
-        ps.Validate(name_);
+        ps.max_connection_lifetime = new_pool_settings->max_connection_lifetime;
+    }
+    ps.Validate(name_);
 
-        const auto pool_map = pool_map_.Read();
-        for (const auto& [_, pool] : *pool_map) {
-            UASSERT(pool);
-            pool->SetPoolSettings(ps);
-        }
+    const std::lock_guard lock(pool_settings_mutex_);
+    if (!new_pool_settings && !dynamic_pool_settings_applied_) {
+        return;
+    }
+    dynamic_pool_settings_applied_ = new_pool_settings.has_value();
+    current_pool_settings_ = ps;
+    const auto pool_map = pool_map_.Read();
+    for (const auto& [_, pool] : *pool_map) {
+        UASSERT(pool);
+        pool->SetPoolSettings(ps);
     }
 }
 

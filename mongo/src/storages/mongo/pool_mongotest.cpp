@@ -1,20 +1,31 @@
 #include <userver/utest/utest.hpp>
 
+#include <array>
+#include <chrono>
 #include <cstddef>
+#include <new>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include <fmt/format.h>
+
+#include <storages/mongo/cdriver/pool_impl.hpp>
+#include <storages/mongo/cdriver/request_helpers.hpp>
+#include <storages/mongo/congestion_control/limiter.hpp>
 #include <storages/mongo/pool_impl.hpp>
 #include <storages/mongo/util_mongotest.hpp>
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/deadline.hpp>
+#include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/engine/task/task.hpp>
 #include <userver/formats/bson/document.hpp>
 #include <userver/formats/bson/inline.hpp>
+#include <userver/formats/json/inline.hpp>
 #include <userver/formats/json/serialize.hpp>
 #include <userver/storages/mongo/bulk.hpp>
 #include <userver/storages/mongo/collection.hpp>
@@ -24,8 +35,13 @@
 #include <userver/storages/mongo/options.hpp>
 #include <userver/storages/mongo/pool.hpp>
 #include <userver/storages/mongo/pool_config.hpp>
+#include <userver/testsuite/testpoint_control.hpp>
+#include <userver/utils/async.hpp>
+#include <userver/utils/fast_scope_guard.hpp>
+#include <userver/utils/mock_now.hpp>
 
 #include <dynamic_config/variables/MONGO_CONNECTION_POOL_SETTINGS.hpp>
+#include <dynamic_config/variables/MONGO_DEFAULT_MAX_TIME_MS.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -230,6 +246,418 @@ UTEST_F(Pool, DynamicPoolSettingsDoesNotAbort) {
 
     auto fallback_pool = MakePool("userver_mongotest_dyn_fallback", {});
     EXPECT_EQ(kDynamicMaxSize, GetPoolImpl(fallback_pool)->MaxSize());
+}
+
+namespace {
+
+using namespace std::chrono_literals;
+
+class SlowEndSessions final {
+public:
+    void Install(mongoc_client_t* client) {
+        auto* callbacks = mongoc_apm_callbacks_new();
+        mongoc_apm_set_command_started_cb(callbacks, [](const mongoc_apm_command_started_t* event) {
+            if (std::string_view{mongoc_apm_command_started_get_command_name(event)} == "endSessions") {
+                auto& self = *static_cast<SlowEndSessions*>(mongoc_apm_command_started_get_context(event));
+                self.started.Send();
+                (void)self.release.WaitForEvent();
+            }
+        });
+        ASSERT_TRUE(mongoc_client_set_apm_callbacks(client, callbacks, this));
+        mongoc_apm_callbacks_destroy(callbacks);
+    }
+
+    engine::SingleConsumerEvent started;
+    engine::SingleConsumerEvent release;
+};
+
+class PoolLifetime : public MongoPoolFixture {
+protected:
+    PoolLifetime() { utils::datetime::MockNowSet(std::chrono::system_clock::now()); }
+
+    static mongo::PoolConfig MakeConfig(std::optional<std::chrono::seconds> lifetime) {
+        auto config = MakeTestPoolConfig();
+        config.pool_settings.max_connection_lifetime = lifetime;
+        config.maintenance_period = 1h;
+        return config;
+    }
+
+    auto MakeSlowClosePool() {
+        auto config = MakeConfig(30s);
+        config.pool_settings.max_size = 1;
+        config.pool_settings.idle_limit = 1;
+        auto pool = MakePool({}, config);
+        // A real command creates an implicit session, closed by endSessions.
+        pool.GetCollection("slow_close").Count({});
+        return pool;
+    }
+
+    template <typename Action>
+    void CheckSlowClose(SlowEndSessions& slow_close, mongo::impl::cdriver::CDriverPoolImpl& impl, Action action) {
+        engine::SingleConsumerEvent finished;
+        auto task = utils::Async("test_slow_mongo_close", [&finished, action = std::move(action)]() mutable {
+            action();
+            finished.Send();
+        });
+        const utils::FastScopeGuard unblock([&slow_close]() noexcept { slow_close.release.Send(); });
+        ASSERT_TRUE(slow_close.started.WaitForEventFor(utest::kMaxTestWaitTime));
+        ASSERT_TRUE(finished.WaitForEventFor(utest::kMaxTestWaitTime));
+        // Capacity is available even while the old connection is still closing.
+        UEXPECT_NO_THROW(impl.Acquire().reset());
+        task.Get();
+    }
+
+    bool StartBlockedClose(mongo::Pool& pool, SlowEndSessions& close) {
+        pool.GetCollection("slow_close").Count({});
+        auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+        auto client = impl.Acquire();
+        close.Install(client.get());
+        utils::datetime::MockSleep(31s);
+        client.reset();
+        return close.started.WaitForEventFor(utest::kMaxTestWaitTime);
+    }
+
+    void SetDynamicLifetime(std::optional<int> seconds) {
+        const auto lifetime = seconds ? fmt::format(R"(, "max_connection_lifetime": {})", *seconds) : std::string{};
+        const auto settings = formats::json::FromString(fmt::format(
+            R"({{"__default__": {{"max_size": 16, "idle_limit": 4, "initial_size": 1, "connecting_limit": 8{}}}}})",
+            lifetime
+        ));
+        SetDynamicConfig({{::dynamic_config::MONGO_CONNECTION_POOL_SETTINGS, settings}});
+    }
+};
+
+}  // namespace
+
+UTEST_F(PoolLifetime, AcquireDoesNotWaitForEndSessions) {
+    SlowEndSessions slow_close;
+    auto pool = MakeSlowClosePool();
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    auto client = impl.Acquire();
+    slow_close.Install(client.get());
+    client.reset();
+    utils::datetime::MockSleep(31s);
+
+    CheckSlowClose(slow_close, impl, [&impl] { impl.Acquire().reset(); });
+}
+
+UTEST_F(PoolLifetime, ReturnDoesNotWaitForEndSessions) {
+    SlowEndSessions slow_close;
+    auto pool = MakeSlowClosePool();
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    auto client = impl.Acquire();
+    slow_close.Install(client.get());
+    utils::datetime::MockSleep(31s);
+
+    CheckSlowClose(slow_close, impl, [client = std::move(client)]() mutable { client.reset(); });
+}
+
+UTEST_F(PoolLifetime, ClosingConnectionsLimitReplacementGenerations) {
+    SlowEndSessions first_close;
+    SlowEndSessions second_close;
+    auto config = MakeConfig(30s);
+    config.pool_settings.max_size = 1;
+    config.pool_settings.idle_limit = 1;
+    config.queue_timeout = 1s;
+    auto pool = MakePool({}, config);
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    const utils::FastScopeGuard unblock([&]() noexcept {
+        first_close.release.Send();
+        second_close.release.Send();
+    });
+
+    ASSERT_TRUE(StartBlockedClose(pool, first_close));
+    ASSERT_TRUE(StartBlockedClose(pool, second_close));
+
+    auto& queue_timings = impl.GetStatistics().pool->queue_wait_timings_agg.GetCurrentCounter();
+    queue_timings.Reset();
+    UEXPECT_THROW(impl.Acquire(), mongo::PoolOverloadException);
+    EXPECT_GE(queue_timings.GetPercentile(100), 900);
+    EXPECT_EQ(2, impl.GetStatistics().pool->created.Load().value);
+
+    first_close.release.Send();
+    UEXPECT_NO_THROW(impl.Acquire().reset());
+}
+
+UTEST_F(PoolLifetime, PendingNotificationDoesNotExtendQueueDeadline) {
+    SlowEndSessions first_close;
+    SlowEndSessions second_close;
+    auto config = MakeConfig(30s);
+    config.pool_settings.max_size = 1;
+    config.pool_settings.idle_limit = 1;
+    config.queue_timeout = 1s;
+    auto pool = MakePool({}, config);
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    const utils::FastScopeGuard unblock([&]() noexcept {
+        first_close.release.Send();
+        second_close.release.Send();
+    });
+
+    ASSERT_TRUE(StartBlockedClose(pool, first_close));
+    ASSERT_TRUE(StartBlockedClose(pool, second_close));
+
+    testsuite::TestpointControl control;
+    class NotifyingClient final : public testsuite::TestpointClientBase {
+    public:
+        NotifyingClient(mongo::impl::cdriver::CDriverPoolImpl& pool, const mongo::PoolConfig& config)
+            : pool_(pool),
+              config_(config)
+        {}
+        ~NotifyingClient() override { Unregister(); }
+
+        void Execute(std::string_view, const formats::json::Value&, Callback) const override {
+            if (++calls == 1) {
+                pool_.SetPoolSettings(config_.pool_settings);
+                // Expire the queue deadline with a notification already pending.
+                engine::SleepFor(config_.queue_timeout);
+            }
+        }
+
+        mutable int calls{0};
+
+    private:
+        mongo::impl::cdriver::CDriverPoolImpl& pool_;
+        const mongo::PoolConfig& config_;
+    } notifying_client(impl, config);
+    control.SetClient(notifying_client);
+    control.SetEnabledNames({"mongo-waiting-for-connection"});
+
+    UEXPECT_THROW(impl.Acquire(), mongo::PoolOverloadException);
+    EXPECT_EQ(1, notifying_client.calls);
+}
+
+UTEST_F(PoolLifetime, ReturnedConnectionWakesWaiterAtLiveLimit) {
+    std::array<SlowEndSessions, 3> closing;
+    auto config = MakeConfig(30s);
+    config.pool_settings.max_size = 2;
+    config.pool_settings.idle_limit = 2;
+    config.queue_timeout = 2 * utest::kMaxTestWaitTime;
+    auto pool = MakePool({}, config);
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    const auto release_closing = [&]() noexcept {
+        for (auto& close : closing) {
+            close.release.Send();
+        }
+    };
+    const utils::FastScopeGuard unblock(release_closing);
+    for (auto& close : closing) {
+        ASSERT_TRUE(StartBlockedClose(pool, close));
+    }
+    auto healthy = impl.Acquire();
+    const auto* native = healthy.get();
+
+    testsuite::TestpointControl control;
+    class WaitingClient final : public testsuite::TestpointClientBase {
+    public:
+        ~WaitingClient() override { Unregister(); }
+
+        void Execute(std::string_view, const formats::json::Value&, Callback) const override { waiting.Send(); }
+
+        mutable engine::SingleConsumerEvent waiting;
+    } waiting_client;
+    control.SetClient(waiting_client);
+    control.SetEnabledNames({"mongo-waiting-for-connection"});
+    engine::SingleConsumerEvent acquired;
+    auto task = utils::Async("test_mongo_wait_for_return", [&] {
+        auto client = impl.Acquire();
+        EXPECT_EQ(native, client.get());
+        acquired.Send();
+    });
+    // On assertion failure, unblock closing before waiting for task destruction.
+    const utils::FastScopeGuard unblock_task(release_closing);
+    ASSERT_TRUE(waiting_client.waiting.WaitForEventFor(utest::kMaxTestWaitTime));
+    healthy.reset();
+    ASSERT_TRUE(acquired.WaitForEventFor(utest::kMaxTestWaitTime));
+    task.Get();
+    EXPECT_EQ(4, impl.GetStatistics().pool->created.Load().value);
+}
+
+UTEST_F(PoolLifetime, CloseLaunchFailureReleasesConnectionAndCapacity) {
+    auto config = MakeConfig(30s);
+    config.pool_settings.max_size = 1;
+    config.pool_settings.idle_limit = 1;
+    auto pool = MakePool({}, config);
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    testsuite::TestpointControl control;
+    class FailingCloseClient final : public testsuite::TestpointClientBase {
+    public:
+        ~FailingCloseClient() override { Unregister(); }
+
+        void Execute(std::string_view, const formats::json::Value&, Callback) const override {
+            ++calls;
+            throw std::bad_alloc{};
+        }
+
+        mutable int calls{0};
+    } failing_close;
+    control.SetClient(failing_close);
+    control.SetEnabledNames({"mongo-before-close-task"});
+
+    // More generations than the live-connection limit detects leaked slots.
+    for (int i = 0; i < 3; ++i) {
+        auto client = impl.Acquire();
+        utils::datetime::MockSleep(31s);
+        client.reset();
+    }
+    EXPECT_EQ(3, failing_close.calls);
+    UEXPECT_NO_THROW(impl.Acquire().reset());
+}
+
+UTEST_F(PoolLifetime, UnrelatedConfigUpdateKeepsCongestionControlLimit) {
+    auto pool = MakePool({}, MakeConfig({}));
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    mongo::cc::Limiter limiter(impl);
+    limiter.SetLimit({1});
+    SetDynamicConfig({{::dynamic_config::MONGO_DEFAULT_MAX_TIME_MS, 800ms}});
+    EXPECT_EQ(1, impl.MaxSize());
+
+    SetDynamicLifetime(30);
+    SetDynamicConfig({{::dynamic_config::MONGO_CONNECTION_POOL_SETTINGS, formats::json::FromString("{}")}});
+    EXPECT_EQ(16, impl.MaxSize());
+    limiter.SetLimit({1});
+    SetDynamicConfig({{::dynamic_config::MONGO_DEFAULT_MAX_TIME_MS, 900ms}});
+    EXPECT_EQ(1, impl.MaxSize());
+}
+
+UTEST_F(PoolLifetime, DifferentLifetimeFactorsExpireSameAgeConnectionsSeparately) {
+    testsuite::TestpointControl control;
+    class LifetimeClient final : public testsuite::TestpointClientBase {
+    public:
+        ~LifetimeClient() override { Unregister(); }
+
+        void Execute(std::string_view, const formats::json::Value& data, Callback callback) const override {
+            const auto factor = data["factor"].As<double>();
+            EXPECT_GE(factor, 0.5);
+            EXPECT_LT(factor, 1.0);
+            constexpr std::array factors{0.5, 0.9};
+            callback(formats::json::MakeObject("factor", factors.at(calls++)));
+        }
+
+        mutable std::size_t calls{0};
+    } lifetime_client;
+    control.SetClient(lifetime_client);
+    control.SetEnabledNames({"mongo-connection-lifetime"});
+    auto config = MakeConfig(30s);
+    config.pool_settings.initial_size = 0;
+    auto pool = MakePool({}, config);
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    auto early = impl.Acquire();
+    auto late = impl.Acquire();
+    const auto& closed = impl.GetStatistics().pool->closed;
+
+    utils::datetime::MockSleep(20s);
+    early.reset();
+    EXPECT_EQ(1, closed.Load().value);
+    late.reset();
+    EXPECT_EQ(1, closed.Load().value);
+}
+
+UTEST_F(PoolLifetime, OnAcquireAndReturn) {
+    auto pool = MakePool({}, MakeConfig(30s));
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    const auto& closed = impl.GetStatistics().pool->closed;
+
+    utils::datetime::MockSleep(14s);
+    impl.Acquire().reset();
+    EXPECT_EQ(0, closed.Load().value);
+
+    utils::datetime::MockSleep(17s);
+    auto client = impl.Acquire();
+    EXPECT_EQ(1, closed.Load().value);
+
+    // A busy connection is retired only on return.
+    utils::datetime::MockSleep(31s);
+    EXPECT_EQ(1, closed.Load().value);
+    client.reset();
+    EXPECT_EQ(2, closed.Load().value);
+}
+
+UTEST_F(PoolLifetime, MaintenanceRetiresIdleConnectionsBelowIdleLimit) {
+    auto config = MakeConfig(30s);
+    config.pool_settings.initial_size = 3;
+    config.maintenance_period = 10ms;
+    auto pool = MakePool({}, config);
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    const auto& closed = impl.GetStatistics().pool->closed;
+    const auto client = impl.Acquire();
+
+    utils::datetime::MockSleep(31s);
+    const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+    while (closed.Load().value < 2 && !deadline.IsReached()) {
+        engine::SleepFor(10ms);
+    }
+    EXPECT_EQ(2, closed.Load().value);
+    EXPECT_EQ(1, impl.SizeApprox());
+}
+
+UTEST_F(PoolLifetime, DynamicLimitAppliesToExistingConnections) {
+    auto pool = MakePool({}, MakeConfig({}));
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    const auto& closed = impl.GetStatistics().pool->closed;
+
+    utils::datetime::MockSleep(24h);
+    impl.Acquire().reset();
+    EXPECT_EQ(0, closed.Load().value);
+
+    SetDynamicLifetime(30);
+    impl.Acquire().reset();
+    EXPECT_EQ(1, closed.Load().value);
+
+    SetDynamicLifetime({});
+    utils::datetime::MockSleep(24h);
+    impl.Acquire().reset();
+    EXPECT_EQ(1, closed.Load().value);
+}
+
+UTEST_F(PoolLifetime, RaisingDynamicLimitKeepsWarmConnections) {
+    SetDynamicLifetime(30);
+    auto pool = MakePool({}, MakeConfig({}));
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    const auto& closed = impl.GetStatistics().pool->closed;
+
+    utils::datetime::MockSleep(14s);
+    SetDynamicLifetime(120);
+    utils::datetime::MockSleep(17s);
+    impl.Acquire().reset();
+    EXPECT_EQ(0, closed.Load().value);
+
+    utils::datetime::MockSleep(120s);
+    impl.Acquire().reset();
+    EXPECT_EQ(1, closed.Load().value);
+}
+
+UTEST_F(PoolLifetime, RemovingDynamicSettingsRestoresStaticLifetime) {
+    SetDynamicLifetime(30);
+    auto pool = MakePool({}, MakeConfig(120s));
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    const auto& closed = impl.GetStatistics().pool->closed;
+
+    SetDynamicConfig({{::dynamic_config::MONGO_CONNECTION_POOL_SETTINGS, formats::json::FromString("{}")}});
+    utils::datetime::MockSleep(31s);
+    impl.Acquire().reset();
+    EXPECT_EQ(0, closed.Load().value);
+
+    utils::datetime::MockSleep(121s);
+    impl.Acquire().reset();
+    EXPECT_EQ(1, closed.Load().value);
+}
+
+UTEST_F(PoolLifetime, ExternalSettingsIgnoreDynamicConfig) {
+    auto config = MakeConfig(120s);
+    config.pool_settings_source = mongo::PoolConfig::PoolSettingsSource::kExternal;
+    auto pool = MakePool({}, config);
+    auto& impl = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool));
+    const auto& closed = impl.GetStatistics().pool->closed;
+
+    SetDynamicLifetime(30);
+    utils::datetime::MockSleep(31s);
+    impl.Acquire().reset();
+    EXPECT_EQ(0, closed.Load().value);
+
+    config.pool_settings.max_connection_lifetime = 30s;
+    impl.SetPoolSettings(config.pool_settings);
+    impl.Acquire().reset();
+    EXPECT_EQ(1, closed.Load().value);
 }
 
 UTEST_F(Pool, Limits) {

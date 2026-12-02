@@ -36,12 +36,16 @@ struct PoolSettings final {
 
     /// Initial connection count
     size_t initial_size = kDefaultInitialSize;
-    /// Total connections limit
+    /// Working connections limit. Creation counts working and closing connections
+    /// against twice this limit. After a decrease, excess connections close gradually.
     size_t max_size = kDefaultMaxSize;
     /// Idle connections limit
     size_t idle_limit = kDefaultIdleLimit;
     /// Establishing connections limit
     size_t connecting_limit = kDefaultConnectingLimit;
+
+    /// Maximum connection lifetime in seconds; unset means unlimited.
+    std::optional<std::chrono::seconds> max_connection_lifetime;
 
     /// @throws InvalidConfigException if pool settings are invalid
     void Validate(const std::string& pool_id) const;
@@ -95,6 +99,15 @@ struct PoolConfig final {
 
     /// Congestion control config
     congestion_control::v2::LinearController::StaticConfig cc_config;
+
+    /// @cond
+    // Congestion-control subscriptions remain enabled for both sources.
+    enum class PoolSettingsSource {
+        kConfig,    ///< Pool subscribes to dynamic pool settings.
+        kExternal,  ///< MultiMongo applies pool settings.
+    };
+    PoolSettingsSource pool_settings_source = PoolSettingsSource::kConfig;
+    /// @endcond
 };
 
 PoolConfig Parse(const yaml_config::YamlConfig& config, formats::parse::To<PoolConfig>);

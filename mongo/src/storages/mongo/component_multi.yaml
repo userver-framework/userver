@@ -24,7 +24,10 @@ properties:
         default: 16
     max_size:
         type: integer
-        description: limit for total connections number (per database)
+        description: |
+            Limit for working connections per database.
+            Creation counts working and closing connections against twice this limit.
+            After a decrease, excess connections close gradually.
         default: 128
     idle_limit:
         type: integer
@@ -34,6 +37,15 @@ properties:
         type: integer
         description: limit for establishing connections number (per database)
         default: 8
+    max_connection_lifetime:
+        type: integer
+        minimum: 1
+        maximum: 2147483647
+        description: |
+            Maximum connection lifetime in seconds. Unset means unlimited.
+            Actual lifetime is randomized between half this value and this value to avoid simultaneous reconnects.
+            Busy connections are retired on return; idle connections are checked during maintenance.
+            Lifetime changes apply to existing connections according to their age.
     local_threshold:
         type: string
         description: |

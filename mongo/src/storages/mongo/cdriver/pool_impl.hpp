@@ -1,6 +1,9 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <memory>
 #include <optional>
 
 #include <mongoc/mongoc.h>
@@ -10,7 +13,9 @@
 #include <storages/mongo/cdriver/wrappers.hpp>
 #include <storages/mongo/pool_impl.hpp>
 #include <userver/clients/dns/resolver_fwd.hpp>
+#include <userver/concurrent/background_task_storage.hpp>
 #include <userver/engine/deadline.hpp>
+#include <userver/engine/pulse_event.hpp>
 #include <userver/engine/semaphore.hpp>
 #include <userver/storages/mongo/pool_config.hpp>
 #include <userver/utils/assert.hpp>
@@ -30,16 +35,17 @@ public:
         }
     };
 
+    using ClientPtr = std::unique_ptr<mongoc_client_t, ClientDeleter>;
+
     class Connection final {
     public:
-        Connection(mongoc_client_t* client, stats::ApmStats* apm_stats, int64_t epoch)
-            : epoch_(epoch),
-              client_(client)
-        {
-            UASSERT(client_);
-            UASSERT(apm_stats);
-            stats_.apm_stats = apm_stats;
-        }
+        Connection(
+            ClientPtr client,
+            stats::ApmStats* apm_stats,
+            std::int64_t epoch,
+            engine::SemaphoreLock slot,
+            double lifetime_factor
+        );
 
         Connection(Connection&& other) = delete;
         Connection(const Connection&) = delete;
@@ -52,10 +58,16 @@ public:
 
         std::int64_t GetEpoch() const { return epoch_; }
 
+        bool IsExpired(std::chrono::seconds max_lifetime) const noexcept;
+
     private:
+        // Keep the slot until client_ has finished closing its sockets.
+        engine::SemaphoreLock slot_;
         std::int64_t epoch_;
+        const std::chrono::steady_clock::time_point created_at_;
+        const double lifetime_factor_;
         stats::ConnStats stats_;
-        std::unique_ptr<mongoc_client_t, ClientDeleter> client_{nullptr};
+        ClientPtr client_{nullptr};
     };
 
     using ConnPtr = std::unique_ptr<Connection>;
@@ -154,10 +166,12 @@ public:
 private:
     ConnPtr Pop();
     void Push(ConnPtr) noexcept;
+
     void Drop(ConnPtr) noexcept;
 
     ConnPtr TryGetIdle();
-    ConnPtr Create();
+
+    ConnPtr Create(engine::SemaphoreLock slot);
 
     void DoMaintenance();
 
@@ -171,16 +185,20 @@ private:
 
     std::atomic<size_t> max_size_;
     std::atomic<size_t> idle_limit_;
+    std::atomic<std::chrono::seconds> max_connection_lifetime_;
     const std::chrono::milliseconds queue_timeout_;
     std::atomic<size_t> size_;
     enum class BulkWriteSupport { kUnknown, kSupported, kUnsupported };
     std::atomic<BulkWriteSupport> bulk_write_support_{BulkWriteSupport::kUnknown};
     engine::Semaphore in_use_semaphore_;
     engine::Semaphore connecting_semaphore_;
+    engine::Semaphore live_connections_semaphore_;
+    engine::PulseEvent connection_available_;
     const PoolConfig pool_config_;
     stats::ApmStats apm_stats_;
     // queue_ must be after the apm_stats_, so apm_stats_ is used in connections
     moodycamel::ConcurrentQueue<ConnPtr> queue_;
+    concurrent::BackgroundTaskStorage close_tasks_;
     utils::PeriodicTask maintenance_task_;
 };
 

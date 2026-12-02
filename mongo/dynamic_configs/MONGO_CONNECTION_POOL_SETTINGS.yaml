@@ -45,7 +45,10 @@ schema:
                     type: integer
                     minimum: 1
                     default: 128
-                    description: limit for total connections number.
+                    description: |
+                        Limit for working connections.
+                        Creation counts working and closing connections against twice this limit.
+                        After a decrease, excess connections close gradually.
                 idle_limit:
                     type: integer
                     minimum: 1
@@ -56,6 +59,13 @@ schema:
                     minimum: 0
                     default: 8
                     description: limit for establishing connections number.
+                max_connection_lifetime:
+                    type: integer
+                    minimum: 1
+                    x-usrv-cpp-type: std::chrono::seconds
+                    description: |
+                        Maximum connection lifetime in seconds. Unset means unlimited.
+                        Actual lifetime is randomized between half this value and this value to avoid simultaneous reconnects.
             required:
               - max_size
               - connecting_limit
