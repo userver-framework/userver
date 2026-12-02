@@ -206,6 +206,13 @@ properties:
                       - normal
                       - low-priority
                       - idle
+                completion-handoff-max-streak:
+                    type: integer
+                    minimum: 0
+                    description: |
+                        Maximum number of consecutive completion handoffs a worker can run
+                        before taking a task from the regular queue. Set to 0 to disable completion handoffs.
+                    defaultDescription: 3
                 spinning-iterations:
                     type: integer
                     description: |

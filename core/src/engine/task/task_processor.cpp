@@ -16,9 +16,11 @@
 #include <fmt/format.h>
 #include <boost/exception/diagnostic_information.hpp>
 
+#include <userver/compiler/impl/tls.hpp>
 #include <userver/compiler/impl/tsan.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/utils/assert.hpp>
+#include <userver/utils/fast_scope_guard.hpp>
 #include <userver/utils/impl/static_registration.hpp>
 #include <userver/utils/numeric_cast.hpp>
 #include <userver/utils/rand.hpp>
@@ -35,7 +37,46 @@ USERVER_NAMESPACE_BEGIN
 
 namespace engine {
 
+namespace impl {
+
+struct WorkerHandoffState final {
+    bool IsHandoffAllowed() const noexcept {
+        if (is_handoff_allowed_for_current_step) {
+            return true;
+        }
+        const auto* current = current_task::GetCurrentTaskContextUnchecked();
+        return current && current->IsHandoffAllowed();
+    }
+
+    bool CanBypassQueue(const TaskContext& context) const noexcept {
+        UASSERT(worker_thread_index != TaskContext::kUnsetThreadIndex);
+        if (context.IsBackground()) {
+            return false;
+        }
+        const auto task_thread_index = context.GetThreadPinning();
+        return task_thread_index == TaskContext::kUnsetThreadIndex || task_thread_index == worker_thread_index;
+    }
+
+    const TaskProcessor* processor{nullptr};
+    std::size_t worker_thread_index{TaskContext::kUnsetThreadIndex};
+    // Owns one intrusive reference when non-null. Storing an intrusive_ptr here would make the compiler
+    // emit a TLS initialization guard to register its non-trivial destructor.
+    TaskContext* lifo_slot{nullptr};
+    // Completion notifications and wakeups during suspension run on the worker stack.
+    bool is_handoff_allowed_for_current_step{false};
+};
+
+}  // namespace impl
+
 namespace {
+
+// A coroutine may resume on another worker. Use compiler::impl::GetThreadLocal in code reachable from coroutines
+// so the compiler cannot reuse the previous worker's TLS address.
+constinit thread_local impl::WorkerHandoffState worker_handoff_state;
+
+[[nodiscard]] auto ResetHandoffPermissionOnScopeExit() noexcept {
+    return utils::FastScopeGuard{[]() noexcept { worker_handoff_state.is_handoff_allowed_for_current_step = false; }};
+}
 
 template <class Value>
 struct OverloadActionAndValue final {
@@ -215,7 +256,15 @@ void TaskProcessor::Schedule(boost::intrusive_ptr<impl::TaskContext>&& context) 
     UASSERT(context);
     UASSERT(&context->GetTaskProcessor() == this);
     context->MarkQueued();
-    PushToQueue(std::move(context));
+
+    if (!TryPutHandoffTask(context)) {
+        PushToQueue(std::move(context));
+    }
+}
+
+void TaskProcessor::AllowHandoffForCurrentStep() noexcept {
+    UASSERT(worker_handoff_state.processor == this);
+    worker_handoff_state.is_handoff_allowed_for_current_step = true;
 }
 
 void TaskProcessor::PushToQueue(boost::intrusive_ptr<impl::TaskContext>&& context) noexcept {
@@ -314,7 +363,7 @@ std::chrono::microseconds TaskProcessor::GetProfilerThreshold() const noexcept {
 bool TaskProcessor::ShouldProfilerForceStacktrace() const noexcept { return profiler_force_stacktrace_.load(); }
 
 std::size_t TaskProcessor::GetTaskTraceMaxCswForNewTask() const {
-    thread_local std::size_t count = 0;
+    static thread_local std::size_t count = 0;
     if (count++ == config_.task_trace_every) {
         count = 0;
         return config_.task_trace_max_csw;
@@ -398,18 +447,32 @@ void TaskProcessor::PrepareWorkerThread(std::size_t index) noexcept {
 
     impl::SetLocalTaskCounterData(task_counter_, index);
 
+    worker_handoff_state.processor = this;
+    worker_handoff_state.worker_thread_index = index;
+
     pools_->GetCoroPool().RegisterThread();
 
     TaskProcessorThreadStartedHook();
 }
 
-void TaskProcessor::FinalizeWorkerThread() noexcept { pools_->GetCoroPool().ClearLocalCache(); }
+void TaskProcessor::FinalizeWorkerThread() noexcept {
+    UASSERT(!worker_handoff_state.lifo_slot);
+    worker_handoff_state.processor = nullptr;
+    worker_handoff_state.worker_thread_index = impl::TaskContext::kUnsetThreadIndex;
+
+    pools_->GetCoroPool().ClearLocalCache();
+}
 
 void TaskProcessor::ProcessTasks() noexcept {
+    std::uint32_t handoff_streak = 0;
+
     while (true) {
-        auto context = std::visit([](auto&& arg) { return arg.PopBlocking(); }, task_queue_);
+        auto context = TryTakeHandoffTask(handoff_streak);
         if (!context) {
-            break;
+            context = std::visit([](auto&& arg) { return arg.PopBlocking(); }, task_queue_);
+            if (!context) {
+                break;
+            }
         }
 
         CheckShutdown(*context);
@@ -418,12 +481,53 @@ void TaskProcessor::ProcessTasks() noexcept {
         CheckQueueLength(*context);
 
         {
+            // Passing a separate intrusive_ptr by reference to DoStep helps alias analysis prove that
+            // `context` is still empty when assigning the result of PopBlocking(), avoiding a redundant null check.
+            auto step_context = std::move(context);
             const impl::TaskCounter::RunningToken token{GetTaskCounter()};
-            context->DoStep(std::move(context));
+            const auto reset_handoff_permission = ResetHandoffPermissionOnScopeExit();
+            step_context->DoStep(std::move(step_context));
         }
 
         pools_->GetCoroPool().AccountStackUsage();
     }
+}
+
+bool TaskProcessor::TryPutHandoffTask(boost::intrusive_ptr<impl::TaskContext>& context) noexcept {
+    if (config_.completion_handoff_max_streak == 0) {
+        return false;
+    }
+
+    auto& handoff_state = compiler::impl::GetThreadLocal([]() noexcept -> auto& { return worker_handoff_state; });
+    if (handoff_state.processor != this || !handoff_state.IsHandoffAllowed() || !handoff_state.CanBypassQueue(*context))
+    {
+        return false;
+    }
+
+    if (auto* const displaced = std::exchange(handoff_state.lifo_slot, context.detach())) {
+        boost::intrusive_ptr<impl::TaskContext> push_context{displaced, /*add_ref=*/false};
+        PushToQueue(std::move(push_context));
+    }
+    return true;
+}
+
+boost::intrusive_ptr<impl::TaskContext> TaskProcessor::TryTakeHandoffTask(std::uint32_t& handoff_streak) noexcept {
+    auto& handoff_state = worker_handoff_state;
+    if (!handoff_state.lifo_slot) {
+        handoff_streak = 0;
+        return {};
+    }
+
+    boost::intrusive_ptr<impl::TaskContext> context{std::exchange(handoff_state.lifo_slot, nullptr), /*add_ref=*/false};
+    if (handoff_streak < config_.completion_handoff_max_streak) [[likely]] {
+        ++handoff_streak;
+        context->SetQueueWaitTimepoint({});
+        return context;
+    }
+
+    handoff_streak = 0;
+    PushToQueue(std::move(context));
+    return {};
 }
 
 void TaskProcessor::CheckShutdown(impl::TaskContext& context) const noexcept {
@@ -441,8 +545,9 @@ void TaskProcessor::CheckWaitTime(impl::TaskContext& context) {
         return;
     }
 
+    static constexpr std::chrono::steady_clock::time_point kNoWaitSample{};
     const auto wait_timepoint = context.GetQueueWaitTimepoint();
-    if (wait_timepoint != std::chrono::steady_clock::time_point()) {
+    if (wait_timepoint != kNoWaitSample) {
         const auto wait_time = std::chrono::steady_clock::now() - wait_timepoint;
 
         SetTaskQueueWaitTimeOverloaded(max_wait_time.count() && wait_time >= max_wait_time);
@@ -454,7 +559,7 @@ void TaskProcessor::CheckWaitTime(impl::TaskContext& context) {
         }
     }
 
-    // Unsampled dequeues reuse the last overload decision.
+    // Direct handoffs and unsampled dequeues reuse the last overload decision.
     // Don't cancel critical tasks, but use their timestamp to cancel other tasks
     if (overloaded_cache_->overloaded_by_wait_time.load()) {
         HandleOverload(context, action);

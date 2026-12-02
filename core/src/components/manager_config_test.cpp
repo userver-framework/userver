@@ -246,10 +246,12 @@ components_manager:
   components: {}
   default_task_processor_settings:
     worker_threads: 3
+    completion-handoff-max-streak: 4
     task-processor-queue: pull-pin-task-queue
   task_processors:
     main-task-processor:
       worker_threads: 8
+      completion-handoff-max-streak: 0
     fs-task-processor:
       task-processor-queue: global-task-queue
 )",
@@ -260,11 +262,13 @@ components_manager:
     ASSERT_EQ(mc.task_processors.size(), 2);
     const auto main = std::ranges::find(mc.task_processors, "main-task-processor", &engine::TaskProcessorConfig::name);
     ASSERT_NE(main, mc.task_processors.end());
+    EXPECT_EQ(main->completion_handoff_max_streak, 0);
     EXPECT_EQ(main->worker_threads, 8);
     EXPECT_EQ(main->task_processor_queue, engine::TaskQueueType::kPullPinTaskQueue);
 
     const auto fs = std::ranges::find(mc.task_processors, "fs-task-processor", &engine::TaskProcessorConfig::name);
     ASSERT_NE(fs, mc.task_processors.end());
+    EXPECT_EQ(fs->completion_handoff_max_streak, 4);
     EXPECT_EQ(fs->worker_threads, 3);
     EXPECT_EQ(fs->task_processor_queue, engine::TaskQueueType::kGlobalTaskQueue);
 }
@@ -274,6 +278,7 @@ TEST(ManagerConfig, MissingDefaultTaskProcessorSettingsPreserveIndividualOptions
 
     const auto main = std::ranges::find(mc.task_processors, "main-task-processor", &engine::TaskProcessorConfig::name);
     ASSERT_NE(main, mc.task_processors.end());
+    EXPECT_EQ(main->completion_handoff_max_streak, 3);
     EXPECT_EQ(main->worker_threads, 16);
     EXPECT_EQ(main->task_processor_queue, engine::TaskQueueType::kGlobalTaskQueue);
 }

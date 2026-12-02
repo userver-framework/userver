@@ -78,16 +78,16 @@ namespace {
 
 auto ReadableTaskId(const TaskContext* task) noexcept { return logging::HexShort(task ? task->GetTaskId() : 0); }
 
-class CurrentTaskScope final {
+class CurrentCoroutineScope final {
 public:
-    explicit CurrentTaskScope(TaskContext& context, EhGlobals& eh_store)
+    explicit CurrentCoroutineScope(TaskContext& context, EhGlobals& eh_store)
         : eh_store_(eh_store)
     {
         current_task::SetCurrentTaskContext(&context);
         ExchangeEhGlobals(eh_store_);
     }
 
-    ~CurrentTaskScope() {
+    ~CurrentCoroutineScope() {
         ExchangeEhGlobals(eh_store_);
         current_task::SetCurrentTaskContext(nullptr);
     }
@@ -227,10 +227,10 @@ void TaskContext::DoStep(boost::intrusive_ptr<TaskContext>&& self) noexcept {
         ArmCancellationTimer();
     }
 
-    // Report the failure after CurrentTaskScope restores the worker's exception state.
+    // Report the failure after CurrentCoroutineScope restores the worker's exception state.
     std::exception_ptr uncaught;
     {
-        const CurrentTaskScope current_task_scope(*this, eh_globals_);
+        const CurrentCoroutineScope current_coroutine_scope(*this, eh_globals_);
         try {
             SetState(Task::State::kRunning);
             auto& coro_ref = *coro_;
@@ -268,6 +268,7 @@ void TaskContext::FinishTask() noexcept {
     }
     SetState(pending_final_state_);
     deadline_timer_.Finalize();
+    task_processor_.AllowHandoffForCurrentStep();
     finish_awaiters_->SetSignalAndNotifyAll();
 }
 
@@ -298,6 +299,7 @@ void TaskContext::FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noe
 
     if (prev_sleep_state.flags || (new_flags & SleepFlags::kWakeupByCancelRequest)) {
         // A wakeup was already pending at publication. Only this worker can enqueue the task.
+        task_processor_.AllowHandoffForCurrentStep();
         task_processor_.Schedule(std::move(self));
     }
 }

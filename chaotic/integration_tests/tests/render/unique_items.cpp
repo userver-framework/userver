@@ -69,11 +69,11 @@ TEST(UniqueItems, PreservesOrder) {
 
 TEST(UniqueItems, RejectsDuplicates) {
     struct TestCase {
-        const char* input;
+        const char* input{};
         std::initializer_list<const char*> duplicates;
     };
 
-    const TestCase kTestCases[] = {
+    const TestCase test_cases[] = {
         {R"({"strings":["a","b","a"]})", {"a"}},
         {R"({"numbers":[1.5,2.5,1.5]})", {"1.5"}},
         {R"({"numbers":[1,1.0]})", {"1"}},
@@ -96,7 +96,7 @@ TEST(UniqueItems, RejectsDuplicates) {
         {R"({"nested_arrays":[[[1],[2]],[[3]],[[1],[2]]]})", {}},
     };
 
-    for (const auto& [input, duplicates] : kTestCases) {
+    for (const auto& [input, duplicates] : test_cases) {
         SCOPED_TRACE(input);
         std::vector<testing::Matcher<const std::string&>> messages;
         if (duplicates.size() == 0) {

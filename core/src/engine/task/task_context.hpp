@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 #include <ev.h>
 
@@ -112,6 +113,11 @@ public:
 
     // whether this task is the one currently executing on the calling thread
     bool IsCurrent() const noexcept;
+
+    bool IsHandoffAllowed() const noexcept { return is_handoff_allowed_; }
+
+    // Returns the previous value so nested handoff scopes can restore it.
+    bool GetAndSetHandoffAllowed(bool allowed) noexcept { return std::exchange(is_handoff_allowed_, allowed); }
 
     // whether task respects task processor queue size limits
     // exceeding these limits causes task to become cancelled
@@ -226,6 +232,8 @@ public:
     TraceStateTransitionData& GetTraceStateTransitionData() noexcept { return trace_state_transition_data_; }
 
 private:
+    // Keep TaskContext free of friend declarations. Add accessors when other classes need access to new fields.
+
     class YieldReasonGuard;
     class LocalStorageGuard;
     class TaskStartStopHookGuard;
@@ -263,6 +271,7 @@ private:
     const bool is_critical_;
     bool is_cancellable_{true};
     bool is_background_{false};
+    bool is_handoff_allowed_{false};
     bool within_sleep_{false};
     EhGlobals eh_globals_;
 

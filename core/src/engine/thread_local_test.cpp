@@ -94,7 +94,7 @@ UTEST_MT(ThreadLocal, DISABLED_TaskUsesCorrectInstanceAfterSleep, 2) {
 namespace {
 
 auto& SafeGetThreadLocal() {
-    return compiler::impl::ThreadLocal([] { return std::atomic<int>{1}; });
+    return compiler::impl::GetThreadLocal([]() noexcept -> auto& { return kThreadLocal; });
 }
 
 int SafeLoadThreadLocal() noexcept { return SafeGetThreadLocal().load(std::memory_order_relaxed); }
@@ -171,7 +171,8 @@ thread_local std::size_t manually_protected_var{};
 struct UserverCompilerThreadLocal {
     static std::size_t* GetLocal() {
         // Don't use it in production, use `compiler::ThreadLocal` instead
-        return &compiler::impl::ThreadLocal([] { return std::size_t{0}; });
+        thread_local std::size_t value{0};
+        return &compiler::impl::GetThreadLocal([]() noexcept -> auto& { return value; });
     }
 };
 

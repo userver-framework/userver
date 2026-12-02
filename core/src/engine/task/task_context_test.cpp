@@ -1,12 +1,19 @@
 #include <gtest/gtest.h>
 
+#include <chrono>
+#include <utility>
+
+#include <engine/impl/non_cancellable_awaiter.hpp>
 #include <engine/task/sleep_state.hpp>
 #include <engine/task/task_context.hpp>
 #include <userver/engine/async.hpp>
+#include <userver/engine/single_use_event.hpp>
 #include <userver/engine/sleep.hpp>
 
+#include <userver/engine/task/cancel.hpp>
 #include <userver/engine/task/task_base.hpp>
 #include <userver/utest/utest.hpp>
+#include <userver/utils/impl/internal_tag.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -64,6 +71,18 @@ private:
 constexpr size_t kWorkerThreads = 1;
 
 }  // namespace
+
+UTEST_MT(TaskContext, FinishAwaiterRunsOutsideCoroutine, kWorkerThreads) {
+    engine::SingleUseEvent notified;
+    auto task = engine::AsyncNoTracing([] {});
+    auto& awaitable = task.GetAwaitableToken().GetAwaitable(utils::impl::InternalTag{});
+    engine::impl::AppendNonCancellableAwaiter(awaitable, [&notified]() noexcept {
+        EXPECT_EQ(engine::current_task::GetCurrentTaskContextUnchecked(), nullptr);
+        notified.Send();
+    });
+    notified.WaitNonCancellable();
+    task.Get();
+}
 
 UTEST_MT(TaskContext, DetachedAndCancelledOnStart, kWorkerThreads) {
     auto task = engine::AsyncNoTracing([checker = DtorInCoroChecker()] { FAIL() << "Cancelled task started"; });

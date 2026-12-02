@@ -50,6 +50,8 @@ TaskProcessorConfig Parse(const yaml_config::YamlConfig& value, formats::parse::
     config.worker_threads = value["worker_threads"].As<std::size_t>();
     config.thread_name = value["thread_name"].As<std::string>({});
     config.os_scheduling = value["os-scheduling"].As<OsScheduling>(config.os_scheduling);
+    config.completion_handoff_max_streak =
+        value["completion-handoff-max-streak"].As<std::uint32_t>(config.completion_handoff_max_streak);
     config.spinning_iterations = value["spinning-iterations"].As<int>(config.spinning_iterations);
     config.task_processor_queue = value["task-processor-queue"].As<TaskQueueType>(config.task_processor_queue);
 

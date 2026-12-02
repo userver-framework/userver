@@ -11,7 +11,8 @@ namespace compiler::impl {
 namespace {
 
 std::size_t& CoroutineSwitchBansCount() noexcept {
-    return ThreadLocal([] { return std::size_t{0}; });
+    thread_local std::size_t count{0};
+    return impl::GetThreadLocal([]() noexcept -> auto& { return count; });
 }
 
 }  // namespace

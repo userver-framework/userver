@@ -2,8 +2,10 @@
 
 #include <atomic>
 #include <concepts>
+#include <memory>
 
 #include <userver/engine/async.hpp>
+#include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/engine/task/cancel.hpp>
 #include <userver/engine/task/current_task.hpp>
@@ -223,14 +225,12 @@ UTEST(Async, WithDeadline) {
 }
 
 UTEST(Async, WithDeadlineDetach) {
-    std::atomic<bool> started{false};
-    std::atomic<bool> finished{false};
-    auto task = engine::AsyncNoTracing([&started, &finished] {
+    auto finished = std::make_shared<engine::SingleConsumerEvent>();
+    auto task = engine::AsyncNoTracing([finished] {
         auto start = std::chrono::steady_clock::now();
         const auto deadline = engine::Deadline::FromDuration(kDeadlineTestsTimeout);
         engine::DetachUnscopedUnsafe(
-            utils::TaskBuilder{}.NoTracing().Background().Deadline(deadline).Build([start, &started, &finished] {
-                started = true;
+            utils::TaskBuilder{}.NoTracing().Background().Deadline(deadline).Build([start, finished] {
                 EXPECT_FALSE(engine::current_task::IsCancelRequested());
                 engine::InterruptibleSleepFor(utest::kMaxTestWaitTime);
                 EXPECT_TRUE(engine::current_task::IsCancelRequested());
@@ -239,15 +239,12 @@ UTEST(Async, WithDeadlineDetach) {
                 auto duration = finish - start;
                 EXPECT_GE(duration, kDeadlineTestsTimeout);
                 EXPECT_LT(duration, kMaxTestDuration);
-                finished = true;
+                finished->Send();
             })
         );
     });
     UEXPECT_NO_THROW(task.Get());
-    EXPECT_TRUE(started.load());
-    while (!finished) {
-        engine::Yield();
-    }
+    EXPECT_TRUE(finished->WaitForEventFor(utest::kMaxTestWaitTime));
 }
 
 UTEST(Async, Critical) {

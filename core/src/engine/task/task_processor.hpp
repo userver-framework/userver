@@ -53,6 +53,9 @@ public:
 
     void Schedule(boost::intrusive_ptr<impl::TaskContext>&&) noexcept;
 
+    // Called only on the worker stack.
+    void AllowHandoffForCurrentStep() noexcept;
+
     void Adopt(impl::TaskContext& context);
 
     impl::CountedCoroutinePtr GetCoroutine();
@@ -126,6 +129,12 @@ private:
     void FinalizeWorkerThread() noexcept;
 
     void ProcessTasks() noexcept;
+
+    [[gnu::always_inline]]
+    inline bool TryPutHandoffTask(boost::intrusive_ptr<impl::TaskContext>& context) noexcept;
+
+    [[gnu::always_inline]]
+    inline boost::intrusive_ptr<impl::TaskContext> TryTakeHandoffTask(std::uint32_t& handoff_streak) noexcept;
 
     void PushToQueue(boost::intrusive_ptr<impl::TaskContext>&& context) noexcept;
 

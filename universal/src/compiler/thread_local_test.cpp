@@ -56,7 +56,7 @@ TEST(ThreadLocal, Sample) {
     EXPECT_EQ(fs::blocking::ReadFileContents(temp_file.GetPath()), "foobarbaz");
 }
 
-/// [sample factory]
+/// [sample factory] BEGIN
 // NOTE: if you need thread-local randomness, don't roll your own!
 // See <userver/utils/rand.hpp> and <userver/crypto/random.hpp> first!
 compiler::ThreadLocal local_rng = [] { return std::minstd_rand{utils::Rand()}; };
@@ -65,7 +65,7 @@ std::uint32_t MyRand() {
     auto rng = local_rng.Use();
     return std::uniform_int_distribution<std::uint32_t>{}(*rng);
 }
-/// [sample factory]
+/// [sample factory] END
 
 TEST(ThreadLocal, SampleFactory) {
     static constexpr int kIterations = 100;
@@ -75,6 +75,18 @@ TEST(ThreadLocal, SampleFactory) {
     }
     // The probability of this test failing is on the order of 2^(-3200).
     EXPECT_GE(values.size(), 2);
+}
+
+TEST(ThreadLocal, CallsFactoryAsConstLvalue) {
+    struct Factory {
+        int operator()() const& { return 42; }
+        int operator()() & = delete;
+        int operator()() const&& = delete;
+    };
+
+    compiler::ThreadLocal local = Factory{};
+    auto value = local.Use();
+    EXPECT_EQ(*value, 42);
 }
 
 }  // namespace

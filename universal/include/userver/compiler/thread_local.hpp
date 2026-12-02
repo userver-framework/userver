@@ -82,7 +82,7 @@ private:
 /// Thread-local variables created through this class are protected against
 /// these issues.
 ///
-/// `ThreadLocal` should be passed a factory function that constructs the variable. Example usage:
+/// Pass an empty, default-constructible factory (e.g. a captureless lambda) that constructs the variable.
 ///
 /// @snippet universal/src/compiler/thread_local_test.cpp  sample definition
 /// @snippet universal/src/compiler/thread_local_test.cpp  sample
@@ -127,25 +127,20 @@ private:
 template <typename VariableType, typename Factory>
 class ThreadLocal final {
     static_assert(std::is_empty_v<Factory>);
+    static_assert(std::is_default_constructible_v<Factory>);
     static_assert(std::is_same_v<VariableType, std::invoke_result_t<const Factory&>>);
 
 public:
-    consteval ThreadLocal()
-        : factory_(Factory{})
-    {}
+    consteval ThreadLocal() = default;
 
-    consteval /*implicit*/ ThreadLocal(Factory factory)
-        : factory_(factory)
-    {}
+    consteval /*implicit*/ ThreadLocal(Factory) {}
 
-    ThreadLocalScope<VariableType> Use() { return ThreadLocalScope<VariableType>(impl::ThreadLocal(factory_)); }
-
-private:
-    // The ThreadLocal instance should have static storage duration. Still, if a
-    // user defines it as a local variable or even a thread_local variable, it
-    // should be harmless in practice, because ThreadLocal is an empty type,
-    // mainly used to store the `FactoryFunc` template parameter.
-    [[no_unique_address]] Factory factory_;
+    ThreadLocalScope<VariableType> Use() {
+        return ThreadLocalScope<VariableType>{impl::GetThreadLocal([]() -> VariableType& {
+            thread_local VariableType variable{static_cast<const Factory&>(Factory{})()};
+            return variable;
+        })};
+    }
 };
 
 template <typename Factory>
