@@ -17,7 +17,10 @@ USERVER_NAMESPACE_BEGIN
 
 namespace baggage {
 
+/// @cond
+// Doxygen documents the duplicate declaration in baggage/fwd.hpp.
 using BaggageProperties = std::vector<std::pair<std::string, std::optional<std::string>>>;
+/// @endcond
 
 class Baggage;
 class BaggageEntryProperty;

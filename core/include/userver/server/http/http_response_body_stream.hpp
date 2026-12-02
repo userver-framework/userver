@@ -18,7 +18,7 @@ namespace server::http {
 /// @see @ref scripts/docs/en/userver/http_server.md
 class ResponseBodyStream final {
 public:
-    /// Constructor that can be used in @ref server::handlers::HttpHandlerBase::HandleHttpRequest
+    /// @brief Creates a stream for the HTTP response.
     explicit ResponseBodyStream(HttpResponse& http_response);
 
     ResponseBodyStream(ResponseBodyStream&&) = default;

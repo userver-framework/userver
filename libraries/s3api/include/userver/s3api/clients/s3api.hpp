@@ -122,6 +122,9 @@ public:
     ) const;
 
     /// @brief Conditional JSON write with the same preconditions as the overload without metadata.
+    /// @param path object key.
+    /// @param data JSON content to write.
+    /// @param expected_etag ETag that must match, or `std::nullopt` to require an absent object.
     /// @param meta User metadata keys without the `x-amz-meta-` prefix, which is added automatically.
     /// std::nullopt and an empty map send no user metadata headers.
     /// The default implementation delegates to the overload without metadata for absent or empty metadata,

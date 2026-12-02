@@ -41,6 +41,10 @@ public:
     /// @brief Listens for a specific signal during the resource scope lifetime.
     /// @param scopes storage that owns the subscription lifetime.
     /// See @ref resource_scopes_parameter "where to obtain scopes".
+    /// @param obj object on which to invoke the callback.
+    /// @param name subscriber name.
+    /// @param signum signal number to listen for.
+    /// @param func member function to invoke.
     template <class Class>
     void AddListener(
         utils::ResourceScopeStorage& scopes,
@@ -59,6 +63,9 @@ public:
     /// @brief Listens for all OS signals during the resource scope lifetime.
     /// @param scopes storage that owns the subscription lifetime.
     /// See @ref resource_scopes_parameter "where to obtain scopes".
+    /// @param obj object on which to invoke the callback.
+    /// @param name subscriber name.
+    /// @param func member function to invoke.
     template <class Class>
     void AddListener(utils::ResourceScopeStorage& scopes, Class* obj, std::string_view name, void (Class::*func)(int)) {
         channel_.AddListener(scopes, obj, name, func);

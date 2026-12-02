@@ -56,6 +56,7 @@ private:
 /// @name Verifies HMAC SHA MAC.
 /// @{
 using VerifierHs1 = HmacShaVerifier<DigestSize::k160>;
+/// @brief Verifies HMAC-SHA256 signatures using a shared secret.
 using VerifierHs256 = HmacShaVerifier<DigestSize::k256>;
 using VerifierHs384 = HmacShaVerifier<DigestSize::k384>;
 using VerifierHs512 = HmacShaVerifier<DigestSize::k512>;
@@ -86,6 +87,8 @@ private:
 
 /// @name Verifies RSASSA signature using SHA-2 and PKCS1 padding.
 /// @{
+
+/// @brief Verifies RSA signatures using SHA-256 and PKCS#1 v1.5 padding.
 using VerifierRs256 = DsaVerifier<DsaType::kRsa, DigestSize::k256>;
 using VerifierRs384 = DsaVerifier<DsaType::kRsa, DigestSize::k384>;
 using VerifierRs512 = DsaVerifier<DsaType::kRsa, DigestSize::k512>;

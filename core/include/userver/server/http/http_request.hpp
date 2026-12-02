@@ -259,6 +259,7 @@ public:
     /// was set to `false` and this is a compressed request.
     bool IsBodyCompressed() const;
 
+    /// @brief Returns the response associated with this request.
     HttpResponse& GetHttpResponse() const noexcept;
 
     /// Get approximate time point of request handling start

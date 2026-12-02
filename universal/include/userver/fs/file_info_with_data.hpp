@@ -19,6 +19,7 @@ namespace fs {
 /// `data_or_path` holds either file contents (`std::string`) or a full path to the file
 /// (`std::filesystem::path`) when the file is too large to cache in memory.
 struct FileInfoWithData {
+    /// @brief File contents, or the full path if the file is too large to cache.
     std::variant<std::string, std::filesystem::path> data_or_path;
     std::string extension;
 };

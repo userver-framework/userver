@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Prepare yandex-taxi-testsuite sources for Doxygen INPUT.
 
-Injects a Doxygen group note into existing Python docstrings of
-``@pytest.fixture`` functions and converts common Sphinx markup
-(``:param:``, ``:returns:``, ``.. code-block::``, etc.) to Doxygen
-commands so fixtures are extracted with EXTRACT_ALL=NO and
-PYTHON_DOCSTRING=NO. Fixtures without a docstring are left untouched.
+Injects a Doxygen group note into existing docstrings of ``@pytest.fixture``
+functions and converts common Sphinx markup into Doxygen markup. It also
+converts code blocks in other function and method docstrings so Doxygen
+does not interpret Python decorators inside examples as documentation commands.
 """
 
 from __future__ import annotations
@@ -76,11 +75,11 @@ def _docstring_expr(node: ast.AST) -> ast.Expr | None:
     return None
 
 
-def _quote_prefix(literal: str) -> str:
+def _quote_prefix(literal: str) -> str | None:
     for quote in ('"""', "'''", '"', "'"):
         if literal.startswith(quote):
             return quote
-    raise ValueError(f'unsupported string literal: {literal[:20]!r}')
+    return None
 
 
 def _already_documented(literal: str) -> bool:
@@ -142,12 +141,19 @@ def _convert_inline(text: str) -> str:
     return text
 
 
-def _convert_field_line(line: str) -> str | None:
+def _format_param(indent: str, name: str, desc: str, parameter_names: set[str]) -> str:
+    if name in parameter_names:
+        return f'{indent}@param {name} {_convert_inline(desc)}'.rstrip()
+    # Some fixtures describe arguments of the callable they return.
+    return f'{indent}**{name}** — {_convert_inline(desc)}'.rstrip()
+
+
+def _convert_field_line(line: str, parameter_names: set[str]) -> str | None:
     """Return converted line, '' to drop the line, or None if not a field list line."""
     match = _FIELD_PARAM_RE.match(line)
     if match:
         indent, _type, name, desc = match.groups()
-        return f'{indent}@param {name} {_convert_inline(desc)}'.rstrip()
+        return _format_param(indent, name, desc, parameter_names)
 
     match = _FIELD_RETURNS_RE.match(line)
     if match:
@@ -173,12 +179,12 @@ def _convert_field_line(line: str) -> str | None:
         indent, field, name, desc = match.groups()
         if field in _KNOWN_FIELDS:
             return None
-        return f'{indent}@param {name} {_convert_inline(desc)}'.rstrip()
+        return _format_param(indent, name, desc, parameter_names)
 
     return None
 
 
-def sphinx_docstring_to_doxygen(content: str) -> str:
+def sphinx_docstring_to_doxygen(content: str, parameter_names: set[str] | None) -> str:
     """Convert common Sphinx/RST docstring markup to Doxygen commands."""
     lines = content.split('\n')
     out: list[str] = []
@@ -197,6 +203,11 @@ def sphinx_docstring_to_doxygen(content: str) -> str:
             for row in code:
                 out.append(f'{indent}{row}' if row else '')
             out.append(f'{indent}@endcode')
+            continue
+
+        if parameter_names is None:
+            out.append(line)
+            i += 1
             continue
 
         # RST literal block: "text::" followed by an indented block.
@@ -220,7 +231,7 @@ def sphinx_docstring_to_doxygen(content: str) -> str:
                 out.append(f'{indent}@endcode')
                 continue
 
-        field = _convert_field_line(line)
+        field = _convert_field_line(line, parameter_names)
         if field is not None:
             if field != '':
                 out.append(field)
@@ -235,12 +246,12 @@ def sphinx_docstring_to_doxygen(content: str) -> str:
     return '\n'.join(out)
 
 
-def _inject_into_literal(literal: str, body_indent: str, url: str) -> str:
+def _convert_literal(literal: str, body_indent: str, parameter_names: set[str], fixture_url: str | None) -> str:
     if _already_documented(literal):
         return literal
 
     quote = _quote_prefix(literal)
-    if not literal.endswith(quote):
+    if quote is None or not literal.endswith(quote):
         return literal
 
     out_quote = quote
@@ -250,10 +261,17 @@ def _inject_into_literal(literal: str, body_indent: str, url: str) -> str:
     # Source segment includes indent before the closing quotes; strip it.
     content = literal[len(quote) : -len(quote)]
     content = re.sub(r'[ \t]+$', '', content)
-    content = sphinx_docstring_to_doxygen(content)
+    if fixture_url is None and not any(_CODE_BLOCK_RE.match(line) for line in content.splitlines()):
+        return literal
+
+    content = sphinx_docstring_to_doxygen(content, parameter_names if fixture_url is not None else None)
+
+    if fixture_url is None:
+        return f'{out_quote}{content}\n{body_indent}{out_quote}'
 
     note = (
-        f'{body_indent}@ingroup userver_testsuite_fixtures\n{body_indent}Part of the [yandex-taxi-testsuite]({url})\n'
+        f'{body_indent}@ingroup userver_testsuite_fixtures\n'
+        f'{body_indent}Part of the [yandex-taxi-testsuite]({fixture_url})\n'
     )
 
     if not content.strip():
@@ -270,7 +288,7 @@ def _offset(text: str, lineno: int, col_offset: int) -> int:
     return sum(len(line) for line in lines[: lineno - 1]) + col_offset
 
 
-def ensure_fixture_docs(path: Path, package_root: Path) -> int:
+def prepare_module_docs(path: Path, package_root: Path) -> int:
     text = path.read_text()
     try:
         tree = ast.parse(text)
@@ -283,8 +301,6 @@ def ensure_fixture_docs(path: Path, package_root: Path) -> int:
 
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if not any(_is_pytest_fixture(d) for d in node.decorator_list):
             continue
         doc_expr = _docstring_expr(node)
         if doc_expr is None:
@@ -299,9 +315,15 @@ def ensure_fixture_docs(path: Path, package_root: Path) -> int:
         if literal is None or _already_documented(literal):
             continue
 
+        is_fixture = any(_is_pytest_fixture(d) for d in node.decorator_list)
+        if not is_fixture and '.. code-block::' not in literal:
+            continue
+        args = node.args
+        parameter_names = {arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
+        parameter_names.update(arg.arg for arg in (args.vararg, args.kwarg) if arg is not None)
         body_indent = ' ' * const.col_offset
-        url = f'{GITHUB_BLOB}/{rel}#L{node.lineno}'
-        new_literal = _inject_into_literal(literal, body_indent, url)
+        fixture_url = f'{GITHUB_BLOB}/{rel}#L{node.lineno}' if is_fixture else None
+        new_literal = _convert_literal(literal, body_indent, parameter_names, fixture_url)
         if new_literal == literal:
             continue
 
@@ -338,9 +360,9 @@ def main() -> int:
     for path in sorted(root.rglob('*.py')):
         if '__pycache__' in path.parts:
             continue
-        changed += ensure_fixture_docs(path, root)
+        changed += prepare_module_docs(path, root)
 
-    print(f'prepare_testsuite_for_doxygen: updated {changed} fixture(s) under {root}')
+    print(f'prepare_testsuite_for_doxygen: updated {changed} docstring(s) under {root}')
     return 0
 
 

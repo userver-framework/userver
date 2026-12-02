@@ -42,6 +42,9 @@ class Cluster final {
 public:
     /// @brief Cluster constructor
     ///
+    /// @param resolver DNS resolver used to connect to the servers.
+    /// @param settings cluster connection and pool settings.
+    /// @param config static component configuration.
     /// @param testsuite_mysql_control testsuite overrides, see
     /// @ref testsuite::MysqlControl; no overrides are applied if absent
     Cluster(

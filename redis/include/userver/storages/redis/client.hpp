@@ -261,6 +261,7 @@ public:
 
     virtual RequestGet Get(std::string key, const CommandControl& command_control) = 0;
 
+    /// @brief Atomically returns the string value of a key and deletes the key.
     virtual RequestGetdel Getdel(std::string key, const CommandControl& command_control) = 0;
 
     virtual RequestGetset Getset(std::string key, std::string value, const CommandControl& command_control) = 0;

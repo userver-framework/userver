@@ -49,6 +49,7 @@ enum class ClusterHostType {
     /// @}
 };
 
+/// @brief Flags for selecting a cluster host type and routing strategy.
 using ClusterHostTypeFlags = USERVER_NAMESPACE::utils::Flags<ClusterHostType>;
 
 constexpr ClusterHostTypeFlags

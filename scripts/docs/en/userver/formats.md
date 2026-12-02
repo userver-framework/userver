@@ -38,23 +38,23 @@ You can write a single parser for all formats, just make it a template:
 `std::variant` is parsed by trying each alternative, and every alternative that
 fails to parse throws and catches an exception. To skip such alternatives without
 an exception, write a `MayParseAs` function next to `Parse` that returns `false`
-when parsing is certain to fail, see @ref formats::parse::MayParseAs:
+when parsing is certain to fail. The following example customizes @ref formats::parse::MayParseAs.
 
 @snippet universal/src/formats/json/may_parse_test.cpp  Sample formats::parse::MayParseAs customization
 
 
 ### Inline helpers `formats::*::Make*`
 
-To build objects of trivial types some of the formats provide inline helpers,
-like @ref formats::json::MakeArray, @ref formats::json::MakeObject:
+To build objects of trivial types, use inline helpers such as
+@ref formats::json::MakeArray and @ref formats::json::MakeObject.
 
 @snippet universal/src/formats/json/member_access_test.cpp Sample json inline construction functions
 
-@ref formats::yaml::MakeArray, and @ref formats::yaml::MakeObject:
+YAML has @ref formats::yaml::MakeArray and @ref formats::yaml::MakeObject.
 
 @snippet universal/src/formats/yaml/inline_test.cpp Sample yaml inline construction functions
 
-Or @ref formats::bson::MakeDoc, @ref formats::bson::MakeArray:
+BSON has @ref formats::bson::MakeDoc and @ref formats::bson::MakeArray.
 
 @snippet mongo/src/formats/bson/extraction_test.cpp Sample bson inline construction functions
 
@@ -101,7 +101,7 @@ At the moment, **stream serialization is implemented only for JSON** via the @re
 
 In order for stream serialization to work with your data type, you need to define the `WriteToStream` function in the namespace of your type:
 
-@snippet universal/src/formats/json/string_builder_test.cpp  Sample @ref formats::json::StringBuilder usage
+@snippet universal/src/formats/json/string_builder_test.cpp  Sample formats::json::StringBuilder usage
 
 
 Note that you may get **invalid** JSON, since:

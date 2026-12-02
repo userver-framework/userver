@@ -42,6 +42,7 @@ public:
     /// The data will not be set for the future-like objects for subcommands if
     /// `Get()` method of the returned object is not called or redis did not return an array with command responses.
     /// In the last case `Get()` will throw a corresponding exception.
+    /// @param command_control Settings for the EXEC request.
     /// @param options Conditions checked atomically before execution. An empty span performs an ordinary transaction.
     /// Non-empty conditions require Valkey 9.2 or newer. A failed condition causes the returned request and all
     /// subcommand requests to throw @ref TransactionAbortedException when their Get() method is called.

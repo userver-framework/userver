@@ -30,7 +30,7 @@ using WriterFuncRef = utils::function_ref<void(Writer&) const>;
 /// - @ref utils::statistics::ToSolomonFormat "Solomon"
 /// - @ref utils::statistics::GetPortabilityWarnings "portability info"
 ///
-/// To define a custom output format, implement @ref utils::statistics::BaseFormatBuilder:
+/// To define a custom output format, implement @ref utils::statistics::BaseFormatBuilder.
 /// @snippet universal/src/utils/statistics/visit_test.cpp  VisitMetrics custom format
 ///
 /// Collect metrics using the custom format builder:

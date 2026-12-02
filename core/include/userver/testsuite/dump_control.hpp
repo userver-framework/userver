@@ -49,6 +49,7 @@ public:
     ///
     /// @param scopes storage that owns the dumper registration lifetime.
     /// See @ref resource_scopes_parameter "where to obtain scopes".
+    /// @param dumper dumper to register.
     void RegisterScope(utils::ResourceScopeStorage& scopes, Dumper& dumper);
 
 private:

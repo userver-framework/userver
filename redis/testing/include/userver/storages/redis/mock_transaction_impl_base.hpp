@@ -8,10 +8,14 @@ USERVER_NAMESPACE_BEGIN
 
 namespace storages::redis {
 
+/// @brief Base class for mocking individual commands in a Redis transaction.
 class MockTransactionImplBase {
 public:
     /// The result to report when the mock EXEC request is retrieved.
-    enum class ExecResult { kExecuted, kAborted };
+    enum class ExecResult {
+        kExecuted,  ///< Execute the mocked subcommands.
+        kAborted,   ///< Report a transaction abort.
+    };
 
     virtual ~MockTransactionImplBase() = default;
 

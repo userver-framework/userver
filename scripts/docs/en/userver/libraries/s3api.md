@@ -4,8 +4,7 @@
 
 ## Introduction
 
-🐙 **userver** provides client to any endpoint that implements client to any S3
-   endpoints. It uses ```namespace s3api```
+🐙 **userver** provides a client for S3-compatible endpoints in the `s3api` namespace.
 
 The client is currently not feature-complete and exposes only some of the possible
 methods, parameters and settings. The client also suffers from some
@@ -86,7 +85,11 @@ userver-s3-cli --endpoint-url https://s3.example.com \
 `get-object` calls `TryGetObject`, requests the `ETag` response header, and requires
 a nonempty ETag. It writes the exact object bytes to the positional output file,
 overwriting it only after a successful GET. Its stdout is JSON containing
-`Success` and `ETag`, for example `{"Success":true,"ETag":"\"value\""}`.
+`Success` and `ETag`. Example output
+
+```json
+{"Success":true,"ETag":"\"value\""}
+```
 
 `put-object --body FILE` reads the exact file bytes, including an empty file.
 Without a condition it calls `PutObject` with the driver's default content type

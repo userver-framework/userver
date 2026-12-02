@@ -73,7 +73,7 @@ Also see @ref scripts/docs/en/userver/tutorial/redis_service.md for a complete e
 ### Optimistic transactions
 
 Valkey 9.2 and newer support optimistic transactions with conditional `EXEC`.
-Pass @ref storages::redis::ExecOptions to @ref storages::redis::Transaction::Exec:
+Pass @ref storages::redis::ExecOptions to @ref storages::redis::Transaction::Exec :
 
 @snippet redis/src/storages/redis/optimistic_transaction_test.cpp optimistic transaction sample
 
@@ -89,8 +89,8 @@ must belong to the same shard, and to the same hash slot in cluster mode.
 An empty @ref storages::redis::ExecOptions is equivalent to ordinary `Exec` and works with older
 servers. The conditions are consumed during `Exec`, so an initializer list can be passed directly.
 
-To mock conditional transactions, override @ref storages::redis::MockTransactionImplBase::Exec:
-return @ref storages::redis::MockTransactionImplBase::ExecResult::kExecuted to execute the mocked
+To mock conditional transactions, override @ref storages::redis::MockTransactionImplBase::Exec.
+Return @ref storages::redis::MockTransactionImplBase::ExecResult::kExecuted to execute the mocked
 subrequests, or @ref storages::redis::MockTransactionImplBase::ExecResult::kAborted to report a
 transaction abort. The default mock rejects non-empty conditions so that they cannot be silently ignored.
 

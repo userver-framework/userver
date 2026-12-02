@@ -20,7 +20,9 @@ namespace dump {
 class FileWriter final : public Writer {
 public:
     /// @brief Creates a new dump file and opens it
-    /// @param perms final permissions to set when finalizing the dump
+    /// @param path path to the dump file.
+    /// @param perms final permissions to set when finalizing the dump.
+    /// @param scope tracing scope used to record write timings.
     /// @throws `Error` on a filesystem error
     explicit FileWriter(std::string path, std::filesystem::perms perms, tracing::ScopeTime& scope);
 

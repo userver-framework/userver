@@ -84,8 +84,7 @@ rethrows such an exception.
 
 Use @ref concurrent::LazyValue when a value should be computed only on first
 access and it is acceptable for the first caller to perform the computation.
-Its @ref concurrent::LazyValue::operator() "operator()" can be called
-concurrently from multiple coroutines. The callable is invoked exactly once;
+Multiple coroutines can call `operator()` concurrently. The callable is invoked exactly once;
 other callers wait for it to finish, then all callers receive a `const`
 reference to the cached result. If the callable throws, the exception is cached
 and rethrown on subsequent calls without retrying the computation.

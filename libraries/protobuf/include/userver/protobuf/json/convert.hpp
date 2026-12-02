@@ -163,7 +163,7 @@ std::string MessageToDebugString(const ::google::protobuf::Message& message, std
 namespace formats::serialize {
 
 /// @brief Conversion from any `google::protobuf::Message` to @ref formats::json::Value.
-/// Uses the ProtoJSON format in the same way as @ref protobuf::MessageToJson called with a default options.
+/// Uses the ProtoJSON format in the same way as @ref protobuf::json::MessageToJson with default options.
 ///
 /// Use as:
 /// @code{.cpp}
@@ -176,7 +176,7 @@ json::Value Serialize(const google::protobuf::Message& message, To<json::Value>)
 namespace formats::parse {
 
 /// @brief Conversion from @ref formats::json::Value to `google::protobuf::Message`.
-/// Uses the ProtoJSON format in the same way as @ref protobuf::JsonToMessage called with a default options.
+/// Uses the ProtoJSON format in the same way as @ref protobuf::json::JsonToMessage with default options.
 ///
 /// Use as:
 /// @code{.cpp}

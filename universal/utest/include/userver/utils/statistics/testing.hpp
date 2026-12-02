@@ -146,6 +146,7 @@ public:
     /// If the metric exposes a custom dump routine instead of `DumpMetric`, use the @ref WriterFuncRef overload below.
     ///
     /// Unlike production, a metric with an empty full path is allowed.
+    /// @param metric the object that provides the metrics.
     /// @param options Filters and slicing mode; see @ref utils::statistics::SnapshotBuildOptions.
     /// By default, the required prefix and labels are removed on collection.
     /// @throws utils::statistics::InvalidMetricError if two metrics have the same path and labels,
@@ -166,6 +167,7 @@ public:
     /// @ref utils::statistics::SnapshotBuildOptions::require_prefix is not prepended to paths emitted by @a writer;
     /// it filters them according to @ref utils::statistics::SnapshotBuildOptions::sliced.
     /// Unlike production, a metric with an empty full path is allowed.
+    /// @param writer callable that writes the metrics.
     /// @param options Filters and slicing mode; see @ref utils::statistics::SnapshotBuildOptions.
     /// By default, the required prefix and labels are removed on collection.
     /// @throws utils::statistics::InvalidMetricError if two metrics have the same path and labels,
@@ -217,6 +219,7 @@ public:
     /// - `HIST_RATE` is a histogram (`bounds`, `buckets`, `inf`).
     ///   `sum`, when present, is the total sum and is restored.
     ///   Sums of individual buckets are not part of the format and are not restored.
+    /// @param json the serialized metrics.
     /// @param options Prepended to every path and added to every metric.
     /// @snippet universal/utest/src/utils/statistics/testing_test.cpp  metrics Snapshot FromJson
     /// @throws utils::statistics::InvalidMetricError if two metrics have the same path and labels,

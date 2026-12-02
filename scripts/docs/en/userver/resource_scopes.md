@@ -226,8 +226,8 @@ Without such events, there is no second initialization call.
 If construction throws, the scopes never open, so the user callback cannot run again after its initial synchronous
 invocation. Pausing notifications thus protects the subscriber's data throughout constructor unwinding.
 
-@note This pause breaks the usual single update frontier of subscriptions through @ref concurrent::AsyncEventChannel:
-other subscribers may have already processed an update while the component being constructed still uses the previous
+@note This pause breaks the usual single update frontier of subscriptions through @ref concurrent::AsyncEventChannel.
+Other subscribers may have already processed an update while the component being constructed still uses the previous
 state. A long-running constructor may therefore use outdated configuration or cache values. We chose this tradeoff
 because the component has no users until construction completes, and the pause protects its data if construction
 throws.

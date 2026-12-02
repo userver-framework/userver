@@ -1,7 +1,7 @@
 #pragma once
 
-/// @file userver/formats/json/parser/raw_string_parser.hpp
-/// @brief @copybrief formats::json::parser::RawStringParser
+/// @file userver/formats/json/parser/parser_raw_json.hpp
+/// @brief @copybrief formats::json::parser::JsonRawStringParser
 /// @ingroup userver_universal
 
 #include <cstdint>

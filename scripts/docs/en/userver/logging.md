@@ -535,7 +535,7 @@ For HTTP request spans, enable the tracing middleware and set `always-log-reques
 static config.
 
 For gRPC call spans, set `always-log-call-spans: true` on the @ref ugrpc::server::ServiceComponentBase component
-or set the default for all services of a @ref ugrpc::server::ServerComponent:
+or set the default for all services of a @ref ugrpc::server::ServerComponent component:
 
 ```yaml
 components_manager:

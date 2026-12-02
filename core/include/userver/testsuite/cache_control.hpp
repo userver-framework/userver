@@ -216,13 +216,12 @@ void RegisterCacheResetter(
     impl::DoRegisterCacheScope(context, impl::BindCacheResetter(self, reset_method));
 }
 
-/// @overload The resetter additionally receives the requested
-/// @ref cache::UpdateType.
+/// @brief Registers a resetter that receives the requested @ref cache::UpdateType.
 ///
 /// Use this when the hook must distinguish a full invalidation from an
 /// incremental one. Typical cases:
 /// - a cache that supports both update types but is not periodic, so it is
-///   not a @ref components::CachingComponentBase: values are pushed in,
+///   not a @ref components::CachingComponentBase : values are pushed in,
 ///   for example by a handler called from a sidecar;
 /// - an extra resetter on a @ref components::CachingComponentBase cache that
 ///   must know the requested update type to adjust incoming data for testsuite.

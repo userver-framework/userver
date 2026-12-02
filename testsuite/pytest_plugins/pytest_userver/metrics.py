@@ -405,8 +405,7 @@ class MetricsSnapshot:
         path: str,
         require_labels: dict[str, str] | None = None,
     ) -> bool:
-        # metrics_with_labels returns list, and pythonic way to check if list
-        # is empty is like this:
+        """Return whether @ref pytest_userver.metrics.MetricsSnapshot.metrics_at finds any matching metrics."""
         return bool(self.metrics_at(path, require_labels))
 
     def assert_equals(

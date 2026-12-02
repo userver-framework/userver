@@ -93,6 +93,8 @@ public:
     ValueBuilder(const formats::json::Value& other);
     ValueBuilder(formats::json::Value&& other);
 
+    /// @name Native value constructors
+    /// @{
     /// @brief Constructs a number or boolean directly.
     template <typename T>
     requires(impl::IsNativeArithmetic<T> && !meta::IsCharacter<T>)
@@ -126,8 +128,6 @@ public:
         : value_(GetSerializedRoot(DoSerialize(t)))
     {}
 
-    /// @name Native value constructors
-    /// @{
     /// @brief Constructs a JSON null.
     ValueBuilder(std::nullptr_t)
         : ValueBuilder()

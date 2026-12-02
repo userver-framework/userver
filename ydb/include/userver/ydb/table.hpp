@@ -115,8 +115,8 @@ public:
     /// client.ExecuteDataQuery(query, "name1", value1, "name2", value2, ...);
     /// @endcode
     ///
-    /// @warning ExecuteDataQuery returns no more than 1000 rows. Consider @ref #ExecuteQuery instead, but make sure
-    ///          that it works for your case.
+    /// @warning ExecuteDataQuery returns no more than 1000 rows. Consider @ref ydb::TableClient::ExecuteQuery
+    ///          if it fits your use case.
     ///
     /// Use ydb::PreparedArgsBuilder for storing a generic buffer of query params if needed.
     ///
@@ -124,6 +124,8 @@ public:
     /// for more info.
     ///
     /// @{
+
+    /// @brief Executes a YQL data query with the default operation settings.
     template <typename... Args>
     ExecuteResponse ExecuteDataQuery(const Query& query, Args&&... args);
 
@@ -245,6 +247,8 @@ public:
     /// It is convenient to keep YQL queries in separate files, see @ref scripts/docs/en/userver/sql_files.md
     /// for more info.
     /// @{
+
+    /// @brief Executes a YQL query through the YDB Query SDK with the default operation settings.
     template <typename... Args>
     ExecuteResponse ExecuteQuery(const Query& query, Args&&... args);
 

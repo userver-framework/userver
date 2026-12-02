@@ -79,10 +79,12 @@ private:
     );
 };
 
+/// @brief Receives metrics for a custom output format.
 class BaseFormatBuilder {
 public:
     virtual ~BaseFormatBuilder();
 
+    /// @brief Receives the complete path, labels, and value of a metric.
     virtual void HandleMetric(std::string_view path, LabelsSpan labels, const MetricValue& value) = 0;
 };
 

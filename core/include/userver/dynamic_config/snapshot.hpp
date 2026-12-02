@@ -138,8 +138,9 @@ public:
     requires std::is_same_v<Tag, NoSchemaHash>
     Key(std::string_view name, const VariableType& default_value, Tag);
 
-    /// @brief The constructor for a trivial `VariableType` with schema
-    /// metadata.
+    /// @brief The constructor for a trivial `VariableType` with schema metadata.
+    /// @param name configuration variable name.
+    /// @param default_value value used when the variable is absent.
     /// @param schema_hash Opaque schema hash.
     /// @warning The schema hash must be supplied by code generation. userver
     /// treats it as an opaque value and does not calculate it.
@@ -170,8 +171,9 @@ public:
     requires std::is_same_v<Tag, NoSchemaHash>
     Key(std::string_view name, DefaultAsJsonString default_json, Tag);
 
-    /// @brief The constructor for a non-trivial `VariableType` with schema
-    /// metadata.
+    /// @brief The constructor for a non-trivial `VariableType` with schema metadata.
+    /// @param name configuration variable name.
+    /// @param default_json JSON representation of the default value.
     /// @param schema_hash Opaque schema hash.
     /// @warning The schema hash must be supplied by code generation. userver
     /// treats it as an opaque value and does not calculate it.

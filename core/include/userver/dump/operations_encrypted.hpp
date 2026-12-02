@@ -19,7 +19,10 @@ using SecretKey = utils::NonLoggable<class SecretKeyTag, std::string>;
 class EncryptedWriter final : public Writer {
 public:
     /// @brief Creates a new dump file and opens it
-    /// @param perms final permissions to set on the dump file
+    /// @param filename path to the encrypted dump file.
+    /// @param secret_key key used to encrypt the dump.
+    /// @param perms final permissions to set on the dump file.
+    /// @param scope tracing scope used to record write timings.
     /// @throws `Error` on a filesystem error
     EncryptedWriter(
         std::string filename,

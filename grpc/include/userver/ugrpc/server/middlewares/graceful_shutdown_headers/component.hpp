@@ -17,7 +17,10 @@ namespace ugrpc::server::middlewares::graceful_shutdown_headers {
 ///
 /// @brief Component for gRPC server graceful_shutdown_headers
 ///
-/// ## Static options inherited from @ref middlewares::MiddlewareFactoryComponentBase :
+/// ## Static options
+///
+/// Inherited from @ref middlewares::MiddlewareFactoryComponentBase.
+///
 /// @include{doc} scripts/docs/en/components_schema/core/src/middlewares/factory_component_base.md
 ///
 /// Options inherited from @ref components::ComponentBase :

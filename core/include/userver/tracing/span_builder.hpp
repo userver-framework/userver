@@ -33,6 +33,7 @@ public:
 
     void SetLocalLogLevel(logging::Level log_level) noexcept;
 
+    /// @brief Overrides the sampling decision for the span being built.
     void SetSampled(bool sampled) noexcept;
 
     Span Build() &&;

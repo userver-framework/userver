@@ -114,7 +114,7 @@ If the metrics callback calls a method of the component itself, use `context.Sco
 @ref resource_scopes_parameter "where to obtain scopes".
 
 To register directly with @ref utils::statistics::Storage, pass the chosen scopes as the first argument to
-@ref utils::statistics::Storage::RegisterWriter:
+@ref utils::statistics::Storage::RegisterWriter :
 
 @snippet core/src/utils/statistics/storage_test.cpp Writer basic sample
 
@@ -303,7 +303,7 @@ in the test:
 
 @snippet core/src/utils/statistics/metrics_storage_test.cpp unit testing metrics
 
-To unit test a metric type with `DumpMetric`, pass an object directly to @ref utils::statistics::Snapshot:
+To unit test a metric type with `DumpMetric`, pass an object directly to @ref utils::statistics::Snapshot :
 
 @snippet universal/utest/src/utils/statistics/testing_test.cpp  metrics Snapshot DumpMetric sample
 

@@ -112,6 +112,8 @@ public:
 
     /// @brief Start building the server
     /// @param scope_storage see @ref resource_scopes_parameter "where to obtain scopes for an object".
+    /// @param config gRPC server settings.
+    /// @param statistics_storage storage for the server metrics.
     explicit Server(
         utils::ResourceScopeStorage& scope_storage,
         ServerConfig&& config,
