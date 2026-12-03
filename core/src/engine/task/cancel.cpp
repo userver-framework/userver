@@ -1,6 +1,7 @@
 #include <userver/engine/task/cancel.hpp>
 
 #include <exception>
+#include <utility>
 
 #include <fmt/format.h>
 #include <boost/algorithm/string/replace.hpp>
@@ -68,7 +69,9 @@ void SetDeadline(Deadline deadline) { GetCurrentTaskContext().SetCancelDeadline(
 
 void RequestCancel() { GetCurrentTaskContext().RequestCancel(TaskCancellationReason::kUserRequest); }
 
-TaskCancellationToken GetCancellationToken() { return TaskCancellationToken(GetCurrentTaskContext()); }
+TaskCancellationToken GetCancellationToken() {
+    return {TaskCancellationToken::FromContextTag{}, boost::intrusive_ptr{&GetCurrentTaskContext()}};
+}
 
 }  // namespace current_task
 
@@ -105,7 +108,9 @@ std::string_view ToString(TaskCancellationReason reason) noexcept {
 
 TaskCancellationToken::TaskCancellationToken() noexcept = default;
 
-TaskCancellationToken::TaskCancellationToken(impl::TaskContext& context) noexcept : context_(&context) {}
+TaskCancellationToken::TaskCancellationToken(FromContextTag, boost::intrusive_ptr<impl::TaskContext> context) noexcept
+    : context_(std::move(context))
+{}
 
 TaskCancellationToken::TaskCancellationToken(Task& task)
     : context_(impl::TaskContextAccessor::GetContext(task))

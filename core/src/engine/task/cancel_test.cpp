@@ -351,6 +351,11 @@ UTEST(Cancel, DeadlinePropagationNotChildToParent) {
     EXPECT_FALSE(engine::current_task::IsCancelRequested());
 }
 
+UTEST(Cancel, CancellationTokenFromEmptyBraces) {
+    const engine::TaskCancellationToken token({});
+    EXPECT_FALSE(token.IsValid());
+}
+
 UTEST(Cancel, CancellationTokenRequestCancel) {
     engine::SingleConsumerEvent event;
     auto task = engine::CriticalAsyncNoTracing([&event] {

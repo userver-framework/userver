@@ -145,7 +145,8 @@ public:
 private:
     friend TaskCancellationToken current_task::GetCancellationToken();
 
-    explicit TaskCancellationToken(impl::TaskContext& context) noexcept;
+    struct FromContextTag {};
+    TaskCancellationToken(FromContextTag, boost::intrusive_ptr<impl::TaskContext> context) noexcept;
 
     boost::intrusive_ptr<impl::TaskContext> context_;
 };
