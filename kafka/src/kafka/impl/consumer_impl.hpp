@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <optional>
 #include <vector>
 
@@ -24,6 +25,8 @@ namespace kafka::impl {
 
 struct Stats;
 struct TopicStats;
+
+int ToRdKafkaTimeoutMs(std::chrono::milliseconds time_left);
 
 /// @brief Consumer implementation based on `librdkafka`.
 /// @warning All methods calls the `librdkafka` functions that very often uses

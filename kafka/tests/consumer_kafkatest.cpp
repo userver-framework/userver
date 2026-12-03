@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -19,6 +21,8 @@
 #include <userver/utils/async.hpp>
 #include <userver/utils/fixed_array.hpp>
 #include <userver/utils/span.hpp>
+
+#include <kafka/impl/consumer_impl.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -655,6 +659,13 @@ UTEST_F(ConsumerTest, SeekOfUnknownPartitionThrows) {
     seek_completed.Wait();
     ASSERT_EQ(received_messages.size(), messages.size());
     EXPECT_EQ(received_messages[0].key, messages[0].key);
+}
+
+TEST(ConsumerSeekTimeout, CapsRemainingMillisecondsAtIntMax) {
+    constexpr int kMaxTimeoutMs = std::numeric_limits<int>::max();
+    EXPECT_EQ(kafka::impl::ToRdKafkaTimeoutMs(std::chrono::milliseconds{kMaxTimeoutMs - 1}), kMaxTimeoutMs - 1);
+    EXPECT_EQ(kafka::impl::ToRdKafkaTimeoutMs(std::chrono::milliseconds{kMaxTimeoutMs}), kMaxTimeoutMs);
+    EXPECT_EQ(kafka::impl::ToRdKafkaTimeoutMs(std::chrono::days{30}), kMaxTimeoutMs);
 }
 
 UTEST_F(ConsumerTest, MultiSeekReportsFailedPartition) {

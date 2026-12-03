@@ -75,7 +75,10 @@ const rd_kafka_headers_t* ParseHeaders(const rd_kafka_message_t* message) {
 }
 
 int ToRdKafkaTimeout(engine::Deadline deadline) {
-    return static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline.TimeLeft()).count());
+    if (!deadline.IsReachable()) {
+        return std::numeric_limits<int>::max();
+    }
+    return impl::ToRdKafkaTimeoutMs(std::chrono::duration_cast<std::chrono::milliseconds>(deadline.TimeLeft()));
 }
 
 constexpr std::chrono::milliseconds kSeekRetryInitialInterval{10};
@@ -203,6 +206,11 @@ std::optional<std::string_view> Message::GetHeader(utils::zstring_view name) con
 }
 
 namespace impl {
+
+int ToRdKafkaTimeoutMs(std::chrono::milliseconds time_left) {
+    constexpr std::chrono::milliseconds kMaxTimeout{std::numeric_limits<int>::max()};
+    return static_cast<int>(std::clamp(time_left, std::chrono::milliseconds::zero(), kMaxTimeout).count());
+}
 
 namespace {
 
