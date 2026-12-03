@@ -1,3 +1,5 @@
+import pytest
+
 from chaotic.back.cpp import type_name
 from chaotic.back.cpp import types
 from chaotic.front import types as front_types
@@ -32,3 +34,46 @@ def test_need_to_json_string():
     assert not types.CppType(**common_kwargs).need_to_json_string()
     assert types.CppStruct(fields={}, **common_kwargs).need_to_json_string()
     assert types.CppStructAllOf(parents=[], **common_kwargs).need_to_json_string()
+
+
+def test_primitive_metadata_allows_native_serialization(cpp_primitive_type):
+    primitive = cpp_primitive_type(
+        raw_cpp_type_str='int',
+        validators=types.CppPrimitiveValidator(namespace='ns', prefix='Field'),
+    )
+    assert primitive.is_native_json_scalar()
+
+
+def test_validated_primitive_keeps_descriptor_serialization(cpp_primitive_type):
+    primitive = cpp_primitive_type(
+        raw_cpp_type_str='int',
+        validators=types.CppPrimitiveValidator(namespace='ns', prefix='Field', min=0),
+    )
+    assert not primitive.is_native_json_scalar()
+
+
+def test_custom_primitive_keeps_conversion(cpp_primitive_type):
+    primitive = cpp_primitive_type(
+        raw_cpp_type_str='int',
+        user_cpp_type='my::CustomInteger',
+        validators=types.CppPrimitiveValidator(),
+    )
+    assert not primitive.is_native_json_scalar()
+
+
+@pytest.mark.parametrize('indirect', [False, True])
+def test_primitive_reference_preserves_indirection(indirect, cpp_primitive_type):
+    primitive = cpp_primitive_type(
+        raw_cpp_type_str='int',
+        validators=types.CppPrimitiveValidator(),
+    )
+    reference = types.CppRef(
+        raw_cpp_type=type_name.TypeName('::Reference'),
+        json_schema=front_types.Schema(),
+        nullable=False,
+        user_cpp_type=None,
+        orig_cpp_type=primitive,
+        indirect=indirect,
+        self_ref=False,
+    )
+    assert reference.is_native_json_scalar() == (not indirect)

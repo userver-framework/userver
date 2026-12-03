@@ -81,10 +81,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["inner_object"] =
-        USERVER_NAMESPACE::formats::json::RawString{
-            value.inner_object
-        };
+    vb["inner_object"] = USERVER_NAMESPACE::formats::json::RawString{ value.inner_object };
 
     return vb.ExtractValue();
 }
@@ -182,10 +179,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.payload) {
-        vb["payload"] =
-            USERVER_NAMESPACE::formats::json::Value{
-                *value.payload
-            };
+        vb["payload"] = USERVER_NAMESPACE::formats::json::Value{ *value.payload };
     }
 
     return vb.ExtractValue();

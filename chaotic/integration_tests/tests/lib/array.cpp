@@ -1,4 +1,12 @@
 #include <gmock/gmock.h>
+#include <functional>
+#include <initializer_list>
+#include <string>
+#include <vector>
+
+#include <boost/container/flat_set.hpp>
+#include <boost/container/static_vector.hpp>
+
 #include <userver/utest/assert_macros.hpp>
 
 #include <userver/formats/json/inline.hpp>
@@ -8,10 +16,34 @@
 #include <userver/chaotic/primitive.hpp>
 #include <userver/chaotic/validators.hpp>
 #include <userver/formats/json.hpp>
+#include <userver/formats/serialize/common_containers.hpp>
+#include <userver/formats/serialize/to.hpp>
+#include <userver/formats/yaml.hpp>
+
+#include <schemas/array.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
 namespace {
+
+template <typename Value>
+class BoundedArrayParsing : public ::testing::Test {};
+
+using ArrayFormats = ::testing::Types<formats::json::Value, formats::yaml::Value>;
+TYPED_TEST_SUITE(BoundedArrayParsing, ArrayFormats);
+
+using BoundedIntSet = boost::container::flat_set<int, std::less<int>, boost::container::static_vector<int, 2>>;
+using BoundedSetArray = chaotic::Array<chaotic::Primitive<int>, BoundedIntSet>;
+
+TYPED_TEST(BoundedArrayParsing, DuplicateElementsFitCapacity) {
+    const auto value = typename TypeParam::Builder{std::vector<int>{1, 2, 1, 2}}.ExtractValue();
+    EXPECT_THAT(value.template As<BoundedSetArray>(), ::testing::ElementsAre(1, 2));
+}
+
+TYPED_TEST(BoundedArrayParsing, UniqueElementsExceedCapacity) {
+    const auto value = typename TypeParam::Builder{std::vector<int>{1, 2, 3}}.ExtractValue();
+    EXPECT_ANY_THROW(value.template As<BoundedSetArray>());
+}
 
 TEST(Array, OfInt) {
     const auto json = formats::json::MakeArray("foo", "bar");
@@ -80,6 +112,83 @@ TEST(Array, FromObjectShouldThrow) {
         json.As<Arr>(),
         formats::json::TypeMismatchException,
         "Error at path '/': Wrong type. Expected: kArrayValue, actual: kObjectValue"
+    );
+}
+
+TEST(Array, PrimitiveIntegers) {
+    const std::vector<int> values{42, 43};
+    using Descriptor = chaotic::Array<chaotic::Primitive<int>, std::vector<int>>;
+    const auto result = formats::json::ValueBuilder{Descriptor{values}}.ExtractValue();
+    EXPECT_EQ(result, formats::json::MakeArray(42, 43));
+}
+
+TEST(Array, PrimitiveBooleanProxies) {
+    const std::vector<bool> values{true, false};
+    using Descriptor = chaotic::Array<chaotic::Primitive<bool>, std::vector<bool>>;
+    const auto result = formats::json::ValueBuilder{Descriptor{values}}.ExtractValue();
+    EXPECT_EQ(result, formats::json::MakeArray(true, false));
+}
+
+TEST(Array, JsonValueBuilderDescriptor) {
+    using Builder = formats::json::ValueBuilder;
+    using Descriptor = chaotic::Array<Builder, std::vector<int>>;
+    const std::vector<int> values{42};
+
+    const auto result = Builder{Descriptor{values}}.ExtractValue();
+
+    EXPECT_EQ(result, formats::json::MakeArray(42));
+}
+
+struct CustomItem {
+    int number;
+};
+
+formats::json::Value
+Serialize(const chaotic::Primitive<CustomItem>& item, formats::serialize::To<formats::json::Value>) {
+    return formats::json::MakeObject("number", item.value.number);
+}
+
+TEST(Array, PrimitiveDescriptorUsesCustomSerializer) {
+    using Descriptor = chaotic::Array<chaotic::Primitive<CustomItem>, std::vector<CustomItem>>;
+    const std::vector<CustomItem> values{{42}};
+
+    const auto result = formats::json::ValueBuilder{Descriptor{values}}.ExtractValue();
+
+    EXPECT_EQ(result, formats::json::MakeArray(formats::json::MakeObject("number", 42)));
+}
+
+TEST(Array, PrimitiveJsonValueBuilders) {
+    using Builder = formats::json::ValueBuilder;
+    using Descriptor = chaotic::Array<chaotic::Primitive<Builder>, std::vector<Builder>>;
+    std::vector<Builder> values;
+    values.emplace_back(42);
+
+    const auto result = Builder{Descriptor{values}}.ExtractValue();
+
+    EXPECT_EQ(result, formats::json::MakeArray(42));
+}
+
+TEST(Array, PrimitiveInitializerListsSerializeAsNestedArrays) {
+    using Item = std::initializer_list<int>;
+    using Descriptor = chaotic::Array<chaotic::Primitive<Item>, std::vector<Item>>;
+    const Item item{42, 43};
+    const std::vector<Item> values{item};
+
+    const auto result = formats::json::ValueBuilder{Descriptor{values}}.ExtractValue();
+
+    EXPECT_EQ(result, formats::json::MakeArray(formats::json::MakeArray(42, 43)));
+}
+
+TEST(Array, PrimitiveReferencedObjects) {
+    ns::ArrayStruct input;
+    input.objects = ns::ObjectArray{{42}, {43}};
+    const auto result = formats::json::ValueBuilder{input}.ExtractValue();
+    EXPECT_EQ(
+        result,
+        formats::json::MakeObject(
+            "objects",
+            formats::json::MakeArray(formats::json::MakeObject("id", 42), formats::json::MakeObject("id", 43))
+        )
     );
 }
 

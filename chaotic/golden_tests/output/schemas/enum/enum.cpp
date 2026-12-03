@@ -224,10 +224,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.foo) {
-        vb["foo"] =
-            USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Foo>{
-                *value.foo
-            };
+        vb["foo"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Foo>{ *value.foo };
     }
     if (value.with_fallback) {
         vb["with_fallback"] =

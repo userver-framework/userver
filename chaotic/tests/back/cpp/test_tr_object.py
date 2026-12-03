@@ -1,6 +1,7 @@
 import pytest
 
 from chaotic import error
+from chaotic.back.cpp import renderer
 from chaotic.back.cpp import translator
 from chaotic.back.cpp import type_name
 from chaotic.back.cpp import types as cpp_types
@@ -406,3 +407,33 @@ def test_translation_preserves_shared_field_names(simple_parse, cpp_name_func, t
     assert field.x_properties == original_tags
     assert next(iter(first.values())).fields['wire_name'].name == 'renamed'
     assert first == second
+
+
+def test_unformatted_descriptor_assignment_has_expected_indentation(simple_parse, cpp_name_func):
+    schemas = simple_parse(
+        {
+            'type': 'object',
+            'additionalProperties': False,
+            'required': ['count'],
+            'properties': {'count': {'type': 'integer', 'minimum': 0}},
+        },
+        clear=False,
+    )
+    generator = translator.Generator(
+        config=translator.GeneratorConfig(
+            namespaces={'vfull': 'ns'},
+            include_dirs=None,
+            infile_to_name_func=cpp_name_func,
+        )
+    )
+    output = renderer.OneToOneFileRenderer(
+        relative_to='',
+        vfilepath_to_relfilepath={'vfull': 'type.yaml'},
+        clang_format_bin='',
+        generate_serializer=True,
+    ).render(generator.generate_types(schemas))
+    source = next(file.content for group in output for file in group.files if file.ext == '.cpp')
+    assert any(
+        line.startswith('    vb["count"] = ') and line.rstrip().endswith('{ value.count };')
+        for line in source.splitlines()
+    )

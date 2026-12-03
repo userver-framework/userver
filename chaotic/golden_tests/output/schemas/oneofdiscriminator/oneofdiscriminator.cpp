@@ -82,16 +82,10 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = value.extra;
     if (value.type) {
-        vb["type"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-                *value.type
-            };
+        vb["type"] = *value.type;
     }
     if (value.a_prop) {
-        vb["a_prop"] =
-            USERVER_NAMESPACE::chaotic::Primitive<int>{
-                *value.a_prop
-            };
+        vb["a_prop"] = *value.a_prop;
     }
 
     return vb.ExtractValue();
@@ -203,16 +197,10 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = value.extra;
     if (value.type) {
-        vb["type"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-                *value.type
-            };
+        vb["type"] = *value.type;
     }
     if (value.b_prop) {
-        vb["b_prop"] =
-            USERVER_NAMESPACE::chaotic::Primitive<int>{
-                *value.b_prop
-            };
+        vb["b_prop"] = *value.b_prop;
     }
 
     return vb.ExtractValue();
@@ -327,10 +315,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.version) {
-        vb["version"] =
-            USERVER_NAMESPACE::chaotic::Primitive<int>{
-                *value.version
-            };
+        vb.EmplaceNocheck("version", *value.version);
     }
 
     return vb.ExtractValue();
@@ -429,10 +414,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.version) {
-        vb["version"] =
-            USERVER_NAMESPACE::chaotic::Primitive<int>{
-                *value.version
-            };
+        vb.EmplaceNocheck("version", *value.version);
     }
 
     return vb.ExtractValue();
@@ -519,10 +501,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.foo) {
-        vb["foo"] =
-            USERVER_NAMESPACE::chaotic::OneOfWithDiscriminator<&::ns::IntegerOneOfDiscriminator::kFoo_Settings, USERVER_NAMESPACE::chaotic::Primitive<::ns::C>, USERVER_NAMESPACE::chaotic::Primitive<::ns::D>>{
-                *value.foo
-            };
+        vb["foo"] = USERVER_NAMESPACE::chaotic::OneOfWithDiscriminator<&::ns::IntegerOneOfDiscriminator::kFoo_Settings, USERVER_NAMESPACE::chaotic::Primitive<::ns::C>, USERVER_NAMESPACE::chaotic::Primitive<::ns::D>>{ *value.foo };
     }
 
     return vb.ExtractValue();
@@ -609,10 +588,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.foo) {
-        vb["foo"] =
-            USERVER_NAMESPACE::chaotic::OneOfWithDiscriminator<&::ns::OneOfDiscriminator::kFoo_Settings, USERVER_NAMESPACE::chaotic::Primitive<::ns::A>, USERVER_NAMESPACE::chaotic::Primitive<::ns::B>>{
-                *value.foo
-            };
+        vb["foo"] = USERVER_NAMESPACE::chaotic::OneOfWithDiscriminator<&::ns::OneOfDiscriminator::kFoo_Settings, USERVER_NAMESPACE::chaotic::Primitive<::ns::A>, USERVER_NAMESPACE::chaotic::Primitive<::ns::B>>{ *value.foo };
     }
 
     return vb.ExtractValue();

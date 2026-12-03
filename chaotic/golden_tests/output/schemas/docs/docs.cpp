@@ -82,16 +82,10 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = value.extra;
     if (value.kind) {
-        vb["kind"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-                *value.kind
-            };
+        vb["kind"] = *value.kind;
     }
     if (value.radius) {
-        vb["radius"] =
-            USERVER_NAMESPACE::chaotic::Primitive<double>{
-                *value.radius
-            };
+        vb["radius"] = *value.radius;
     }
 
     return vb.ExtractValue();
@@ -209,15 +203,9 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["foo"] =
-        USERVER_NAMESPACE::chaotic::Primitive<int>{
-            value.foo
-        };
+    vb.EmplaceNocheck("foo", value.foo);
     if (value.bar) {
-        vb["bar"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-                *value.bar
-            };
+        vb.EmplaceNocheck("bar", *value.bar);
     }
 
     return vb.ExtractValue();
@@ -322,10 +310,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.some_hyphenated_key) {
-        vb["some-hyphenated-key"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-                *value.some_hyphenated_key
-            };
+        vb.EmplaceNocheck("some-hyphenated-key", *value.some_hyphenated_key);
     }
 
     return vb.ExtractValue();
@@ -422,22 +407,13 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = value.extra;
     if (value.kind) {
-        vb["kind"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-                *value.kind
-            };
+        vb["kind"] = *value.kind;
     }
     if (value.width) {
-        vb["width"] =
-            USERVER_NAMESPACE::chaotic::Primitive<double>{
-                *value.width
-            };
+        vb["width"] = *value.width;
     }
     if (value.height) {
-        vb["height"] =
-            USERVER_NAMESPACE::chaotic::Primitive<double>{
-                *value.height
-            };
+        vb["height"] = *value.height;
     }
 
     return vb.ExtractValue();
@@ -649,22 +625,13 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.data) {
-        vb["data"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-                *value.data
-            };
+        vb.EmplaceNocheck("data", *value.data);
     }
     if (value.left) {
-        vb["left"] =
-            USERVER_NAMESPACE::chaotic::Ref<USERVER_NAMESPACE::chaotic::Primitive<::ns::TreeNode>>{
-                *value.left
-            };
+        vb["left"] = USERVER_NAMESPACE::chaotic::Ref<USERVER_NAMESPACE::chaotic::Primitive<::ns::TreeNode>>{ *value.left };
     }
     if (value.right) {
-        vb["right"] =
-            USERVER_NAMESPACE::chaotic::Ref<USERVER_NAMESPACE::chaotic::Primitive<::ns::TreeNode>>{
-                *value.right
-            };
+        vb["right"] = USERVER_NAMESPACE::chaotic::Ref<USERVER_NAMESPACE::chaotic::Primitive<::ns::TreeNode>>{ *value.right };
     }
 
     return vb.ExtractValue();

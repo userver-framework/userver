@@ -7,8 +7,23 @@ definitions:
         properties:
             array:
                 $ref: '#/definitions/ArrayWithItems'
+            objects:
+                $ref: '#/definitions/ObjectArray'
 
     ArrayWithItems:
         type: array
         items:
             $ref: '#/definitions/Item'
+
+    ArrayItemObject:
+        type: object
+        additionalProperties: false
+        required: [id]
+        properties:
+            id:
+                type: integer
+
+    ObjectArray:
+        type: array
+        items:
+            $ref: '#/definitions/ArrayItemObject'

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
 #include <vector>
 
 #include <userver/chaotic/validators.hpp>
@@ -25,7 +27,11 @@ UserType Parse(const Value& value, formats::parse::To<Array<ItemType, UserType, 
 
     UserType arr;
     if constexpr (meta::IsReservable<UserType>) {
-        arr.reserve(value.GetSize());
+        auto size = value.GetSize();
+        if constexpr (requires { arr.max_size(); }) {
+            size = std::min<std::size_t>(size, arr.max_size());
+        }
+        arr.reserve(size);
     }
     // Note: call arr.end() *after* reserve() as the latter may invalidate end()
     auto inserter = std::inserter(arr, arr.end());
@@ -59,6 +65,9 @@ Parse(const Value& value, formats::parse::To<Array<ItemType, std::vector<formats
 template <typename Value, typename ItemType, typename UserType, typename... Validators>
 Value Serialize(const Array<ItemType, UserType, Validators...>& ps, formats::serialize::To<Value>) {
     typename Value::Builder vb{formats::common::Type::kArray};
+    if constexpr (requires { vb.Reserve(ps.value.size()); }) {
+        vb.Reserve(ps.value.size());
+    }
     for (const auto& item : ps.value) {
         vb.PushBack(ItemType{item});
     }

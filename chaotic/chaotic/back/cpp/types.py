@@ -8,6 +8,7 @@ from chaotic.back.cpp import type_name
 from chaotic.front import types
 
 USERVER_COLONCOLON = 'userver::'
+AUDITED_NATIVE_JSON_SCALAR_TYPES = frozenset({'bool', 'int', 'std::int32_t', 'std::int64_t', 'double', 'std::string'})
 
 
 @dataclasses.dataclass
@@ -95,6 +96,9 @@ class CppType:
 
     def get_py_type(self) -> str:
         return self.__class__.__name__
+
+    def is_native_json_scalar(self) -> bool:
+        return False
 
     def _cpp_name(self) -> str:
         """
@@ -275,6 +279,20 @@ class CppPrimitiveValidator:
         if self.exclusiveMin is False:
             self.exclusiveMin = None
 
+    def has_constraints(self) -> bool:
+        return any(
+            constraint is not None
+            for constraint in (
+                self.min,
+                self.max,
+                self.exclusiveMin,
+                self.exclusiveMax,
+                self.minLength,
+                self.maxLength,
+                self.pattern,
+            )
+        )
+
     def is_none(self) -> bool:
         return self == CppPrimitiveValidator()
 
@@ -295,6 +313,13 @@ class CppPrimitiveType(CppType):
     ]
 
     __hash__ = CppType.__hash__
+
+    def is_native_json_scalar(self) -> bool:
+        return (
+            not self.user_cpp_type
+            and self.raw_cpp_type.in_global_scope() in AUDITED_NATIVE_JSON_SCALAR_TYPES
+            and not self.validators.has_constraints()
+        )
 
     def declaration_includes(self) -> list[str]:
         includes = []
@@ -529,6 +554,9 @@ class CppRef(CppType):
     KNOWN_X_PROPERTIES = ['x-usrv-cpp-indirect', 'x-taxi-cpp-indirect']
 
     __hash__ = CppType.__hash__
+
+    def is_native_json_scalar(self) -> bool:
+        return not self.indirect and not self.self_ref and self.orig_cpp_type.is_native_json_scalar()
 
     @property
     def default(self) -> str:

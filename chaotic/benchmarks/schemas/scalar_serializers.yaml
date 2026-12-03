@@ -1,0 +1,157 @@
+definitions:
+    ScalarFieldsWithExtras:
+        type: object
+        additionalProperties: true
+        required:
+          - count
+          - nullable
+        properties:
+            count:
+                type: integer
+            flag:
+                type: boolean
+                default: false
+            optional:
+                type: integer
+            nullable:
+                type: integer
+                nullable: true
+            wire-name:
+                type: string
+                x-usrv-cpp-name: label
+            custom:
+                type: integer
+                x-usrv-cpp-type: std::chrono::milliseconds
+
+    BuiltinIntegerFields128:
+        type: object
+        additionalProperties: false
+        properties:
+            field_0: {type: integer, format: int64, default: 0}
+            field_1: {type: integer, format: int64, default: 0}
+            field_2: {type: integer, format: int64, default: 0}
+            field_3: {type: integer, format: int64, default: 0}
+            field_4: {type: integer, format: int64, default: 0}
+            field_5: {type: integer, format: int64, default: 0}
+            field_6: {type: integer, format: int64, default: 0}
+            field_7: {type: integer, format: int64, default: 0}
+            field_8: {type: integer, format: int64, default: 0}
+            field_9: {type: integer, format: int64, default: 0}
+            field_10: {type: integer, format: int64, default: 0}
+            field_11: {type: integer, format: int64, default: 0}
+            field_12: {type: integer, format: int64, default: 0}
+            field_13: {type: integer, format: int64, default: 0}
+            field_14: {type: integer, format: int64, default: 0}
+            field_15: {type: integer, format: int64, default: 0}
+            field_16: {type: integer, format: int64, default: 0}
+            field_17: {type: integer, format: int64, default: 0}
+            field_18: {type: integer, format: int64, default: 0}
+            field_19: {type: integer, format: int64, default: 0}
+            field_20: {type: integer, format: int64, default: 0}
+            field_21: {type: integer, format: int64, default: 0}
+            field_22: {type: integer, format: int64, default: 0}
+            field_23: {type: integer, format: int64, default: 0}
+            field_24: {type: integer, format: int64, default: 0}
+            field_25: {type: integer, format: int64, default: 0}
+            field_26: {type: integer, format: int64, default: 0}
+            field_27: {type: integer, format: int64, default: 0}
+            field_28: {type: integer, format: int64, default: 0}
+            field_29: {type: integer, format: int64, default: 0}
+            field_30: {type: integer, format: int64, default: 0}
+            field_31: {type: integer, format: int64, default: 0}
+            field_32: {type: integer, format: int64, default: 0}
+            field_33: {type: integer, format: int64, default: 0}
+            field_34: {type: integer, format: int64, default: 0}
+            field_35: {type: integer, format: int64, default: 0}
+            field_36: {type: integer, format: int64, default: 0}
+            field_37: {type: integer, format: int64, default: 0}
+            field_38: {type: integer, format: int64, default: 0}
+            field_39: {type: integer, format: int64, default: 0}
+            field_40: {type: integer, format: int64, default: 0}
+            field_41: {type: integer, format: int64, default: 0}
+            field_42: {type: integer, format: int64, default: 0}
+            field_43: {type: integer, format: int64, default: 0}
+            field_44: {type: integer, format: int64, default: 0}
+            field_45: {type: integer, format: int64, default: 0}
+            field_46: {type: integer, format: int64, default: 0}
+            field_47: {type: integer, format: int64, default: 0}
+            field_48: {type: integer, format: int64, default: 0}
+            field_49: {type: integer, format: int64, default: 0}
+            field_50: {type: integer, format: int64, default: 0}
+            field_51: {type: integer, format: int64, default: 0}
+            field_52: {type: integer, format: int64, default: 0}
+            field_53: {type: integer, format: int64, default: 0}
+            field_54: {type: integer, format: int64, default: 0}
+            field_55: {type: integer, format: int64, default: 0}
+            field_56: {type: integer, format: int64, default: 0}
+            field_57: {type: integer, format: int64, default: 0}
+            field_58: {type: integer, format: int64, default: 0}
+            field_59: {type: integer, format: int64, default: 0}
+            field_60: {type: integer, format: int64, default: 0}
+            field_61: {type: integer, format: int64, default: 0}
+            field_62: {type: integer, format: int64, default: 0}
+            field_63: {type: integer, format: int64, default: 0}
+            field_64: {type: integer, format: int64, default: 0}
+            field_65: {type: integer, format: int64, default: 0}
+            field_66: {type: integer, format: int64, default: 0}
+            field_67: {type: integer, format: int64, default: 0}
+            field_68: {type: integer, format: int64, default: 0}
+            field_69: {type: integer, format: int64, default: 0}
+            field_70: {type: integer, format: int64, default: 0}
+            field_71: {type: integer, format: int64, default: 0}
+            field_72: {type: integer, format: int64, default: 0}
+            field_73: {type: integer, format: int64, default: 0}
+            field_74: {type: integer, format: int64, default: 0}
+            field_75: {type: integer, format: int64, default: 0}
+            field_76: {type: integer, format: int64, default: 0}
+            field_77: {type: integer, format: int64, default: 0}
+            field_78: {type: integer, format: int64, default: 0}
+            field_79: {type: integer, format: int64, default: 0}
+            field_80: {type: integer, format: int64, default: 0}
+            field_81: {type: integer, format: int64, default: 0}
+            field_82: {type: integer, format: int64, default: 0}
+            field_83: {type: integer, format: int64, default: 0}
+            field_84: {type: integer, format: int64, default: 0}
+            field_85: {type: integer, format: int64, default: 0}
+            field_86: {type: integer, format: int64, default: 0}
+            field_87: {type: integer, format: int64, default: 0}
+            field_88: {type: integer, format: int64, default: 0}
+            field_89: {type: integer, format: int64, default: 0}
+            field_90: {type: integer, format: int64, default: 0}
+            field_91: {type: integer, format: int64, default: 0}
+            field_92: {type: integer, format: int64, default: 0}
+            field_93: {type: integer, format: int64, default: 0}
+            field_94: {type: integer, format: int64, default: 0}
+            field_95: {type: integer, format: int64, default: 0}
+            field_96: {type: integer, format: int64, default: 0}
+            field_97: {type: integer, format: int64, default: 0}
+            field_98: {type: integer, format: int64, default: 0}
+            field_99: {type: integer, format: int64, default: 0}
+            field_100: {type: integer, format: int64, default: 0}
+            field_101: {type: integer, format: int64, default: 0}
+            field_102: {type: integer, format: int64, default: 0}
+            field_103: {type: integer, format: int64, default: 0}
+            field_104: {type: integer, format: int64, default: 0}
+            field_105: {type: integer, format: int64, default: 0}
+            field_106: {type: integer, format: int64, default: 0}
+            field_107: {type: integer, format: int64, default: 0}
+            field_108: {type: integer, format: int64, default: 0}
+            field_109: {type: integer, format: int64, default: 0}
+            field_110: {type: integer, format: int64, default: 0}
+            field_111: {type: integer, format: int64, default: 0}
+            field_112: {type: integer, format: int64, default: 0}
+            field_113: {type: integer, format: int64, default: 0}
+            field_114: {type: integer, format: int64, default: 0}
+            field_115: {type: integer, format: int64, default: 0}
+            field_116: {type: integer, format: int64, default: 0}
+            field_117: {type: integer, format: int64, default: 0}
+            field_118: {type: integer, format: int64, default: 0}
+            field_119: {type: integer, format: int64, default: 0}
+            field_120: {type: integer, format: int64, default: 0}
+            field_121: {type: integer, format: int64, default: 0}
+            field_122: {type: integer, format: int64, default: 0}
+            field_123: {type: integer, format: int64, default: 0}
+            field_124: {type: integer, format: int64, default: 0}
+            field_125: {type: integer, format: int64, default: 0}
+            field_126: {type: integer, format: int64, default: 0}
+            field_127: {type: integer, format: int64, default: 0}

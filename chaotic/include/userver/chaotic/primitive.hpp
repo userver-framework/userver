@@ -1,11 +1,14 @@
 #pragma once
 
+#include <string_view>
+
 #include <userver/chaotic/convert/to.hpp>
 #include <userver/chaotic/validators.hpp>
 #include <userver/formats/json/string_builder_fwd.hpp>
 #include <userver/formats/parse/may_parse.hpp>
 #include <userver/formats/parse/to.hpp>
 #include <userver/formats/serialize/to.hpp>
+#include <userver/utils/assert.hpp>
 
 USERVER_NAMESPACE_BEGIN
 

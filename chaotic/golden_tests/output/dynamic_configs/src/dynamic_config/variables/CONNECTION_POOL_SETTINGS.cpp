@@ -100,14 +100,8 @@ USERVER_NAMESPACE::formats::serialize::To<USERVER_NAMESPACE::formats::json::Valu
 {
 USERVER_NAMESPACE::formats::json::ValueBuilder vb
     = USERVER_NAMESPACE::formats::common::Type::kObject;
-vb["min_pool_size"] =
-USERVER_NAMESPACE::chaotic::WithType<USERVER_NAMESPACE::chaotic::Primitive<int, USERVER_NAMESPACE::chaotic::Minimum<::dynamic_config::connection_pool_settings::PoolSettings::kMin_Pool_SizeMinimum>>, std::size_t>{
-    value.min_pool_size
-};
-vb["max_pool_size"] =
-USERVER_NAMESPACE::chaotic::WithType<USERVER_NAMESPACE::chaotic::Primitive<int, USERVER_NAMESPACE::chaotic::Minimum<::dynamic_config::connection_pool_settings::PoolSettings::kMax_Pool_SizeMinimum>>, std::size_t>{
-    value.max_pool_size
-};
+vb["min_pool_size"] = USERVER_NAMESPACE::chaotic::WithType<USERVER_NAMESPACE::chaotic::Primitive<int, USERVER_NAMESPACE::chaotic::Minimum<::dynamic_config::connection_pool_settings::PoolSettings::kMin_Pool_SizeMinimum>>, std::size_t>{ value.min_pool_size };
+vb["max_pool_size"] = USERVER_NAMESPACE::chaotic::WithType<USERVER_NAMESPACE::chaotic::Primitive<int, USERVER_NAMESPACE::chaotic::Minimum<::dynamic_config::connection_pool_settings::PoolSettings::kMax_Pool_SizeMinimum>>, std::size_t>{ value.max_pool_size };
 
 return vb.ExtractValue();
 }
@@ -176,17 +170,10 @@ USERVER_NAMESPACE::formats::json::ValueBuilder vb
     = USERVER_NAMESPACE::formats::common::Type::kObject;
 
     for (const auto&[field_key, field_value]: value.extra) {
-        vb.EmplaceNocheck(field_key,
-            USERVER_NAMESPACE::chaotic::Primitive<::dynamic_config::connection_pool_settings::PoolSettings>{
-                field_value
-            }
-        );
+        vb.EmplaceNocheck(field_key, USERVER_NAMESPACE::chaotic::Primitive<::dynamic_config::connection_pool_settings::PoolSettings>{ field_value });
     }
 if (value.__default__) {
-vb["__default__"] =
-    USERVER_NAMESPACE::chaotic::Primitive<::dynamic_config::connection_pool_settings::PoolSettings>{
-        *value.__default__
-    };
+vb["__default__"] = USERVER_NAMESPACE::chaotic::Primitive<::dynamic_config::connection_pool_settings::PoolSettings>{ *value.__default__ };
 }
 
 return vb.ExtractValue();

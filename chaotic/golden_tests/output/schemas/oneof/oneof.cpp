@@ -82,10 +82,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.foo) {
-        vb["foo"] =
-            USERVER_NAMESPACE::chaotic::Variant<USERVER_NAMESPACE::chaotic::Primitive<int>,USERVER_NAMESPACE::chaotic::Primitive<std::string>>{
-                *value.foo
-            };
+        vb["foo"] = USERVER_NAMESPACE::chaotic::Variant<USERVER_NAMESPACE::chaotic::Primitive<int>,USERVER_NAMESPACE::chaotic::Primitive<std::string>>{ *value.foo };
     }
 
     return vb.ExtractValue();

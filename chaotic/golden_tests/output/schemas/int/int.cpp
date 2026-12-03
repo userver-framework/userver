@@ -82,10 +82,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.foo) {
-        vb["foo"] =
-            USERVER_NAMESPACE::chaotic::Primitive<int>{
-                *value.foo
-            };
+        vb.EmplaceNocheck("foo", *value.foo);
     }
 
     return vb.ExtractValue();

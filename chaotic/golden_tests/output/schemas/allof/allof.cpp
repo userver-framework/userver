@@ -212,10 +212,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = value.extra;
     if (value.foo) {
-        vb["foo"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-                *value.foo
-            };
+        vb["foo"] = *value.foo;
     }
 
     return vb.ExtractValue();
@@ -228,10 +225,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = value.extra;
     if (value.bar) {
-        vb["bar"] =
-            USERVER_NAMESPACE::chaotic::Primitive<int>{
-                *value.bar
-            };
+        vb["bar"] = *value.bar;
     }
 
     return vb.ExtractValue();
@@ -262,10 +256,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.foo) {
-        vb["foo"] =
-            USERVER_NAMESPACE::chaotic::Primitive<::ns::AllOf::Foo>{
-                *value.foo
-            };
+        vb["foo"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::AllOf::Foo>{ *value.foo };
     }
 
     return vb.ExtractValue();

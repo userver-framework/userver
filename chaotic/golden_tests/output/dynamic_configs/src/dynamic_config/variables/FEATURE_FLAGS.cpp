@@ -84,15 +84,9 @@ USERVER_NAMESPACE::formats::serialize::To<USERVER_NAMESPACE::formats::json::Valu
 {
 USERVER_NAMESPACE::formats::json::ValueBuilder vb
     = USERVER_NAMESPACE::formats::common::Type::kObject;
-vb["enable_new_logic"] =
-USERVER_NAMESPACE::chaotic::Primitive<bool>{
-    value.enable_new_logic
-};
+vb.EmplaceNocheck("enable_new_logic", value.enable_new_logic);
 if (value.timeout_ms) {
-vb["timeout_ms"] =
-    USERVER_NAMESPACE::chaotic::WithType<USERVER_NAMESPACE::chaotic::Primitive<std::int64_t, USERVER_NAMESPACE::chaotic::Minimum<::dynamic_config::feature_flags::VariableTypeRaw::kTimeout_MsMinimum>>, std::chrono::milliseconds>{
-        *value.timeout_ms
-    };
+vb["timeout_ms"] = USERVER_NAMESPACE::chaotic::WithType<USERVER_NAMESPACE::chaotic::Primitive<std::int64_t, USERVER_NAMESPACE::chaotic::Minimum<::dynamic_config::feature_flags::VariableTypeRaw::kTimeout_MsMinimum>>, std::chrono::milliseconds>{ *value.timeout_ms };
 }
 
 return vb.ExtractValue();

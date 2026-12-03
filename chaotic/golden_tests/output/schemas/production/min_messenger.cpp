@@ -93,19 +93,10 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
     if (value.token) {
-        vb["token"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinMaxLength<128, 128>>{
-                *value.token
-            };
+        vb["token"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinMaxLength<128, 128>>{ *value.token };
     }
-    vb["login"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-            value.login
-        };
-    vb["name"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-            value.name
-        };
+    vb["login"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ value.login };
+    vb.EmplaceNocheck("name", value.name);
 
     return vb.ExtractValue();
 }
@@ -229,22 +220,10 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
-    vb["id"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>{
-            value.id
-        };
-    vb["timestamp"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-            value.timestamp
-        };
-    vb["message"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<1>>{
-            value.message
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
+    vb.EmplaceNocheck("id", value.id);
+    vb.EmplaceNocheck("timestamp", value.timestamp);
+    vb["message"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<1>>{ value.message };
 
     return vb.ExtractValue();
 }
@@ -367,19 +346,10 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["channel_id"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>{
-            value.channel_id
-        };
-    vb["from"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-            value.from
-        };
+    vb.EmplaceNocheck("channel_id", value.channel_id);
+    vb.EmplaceNocheck("from", value.from);
     if (value.to) {
-        vb["to"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-                *value.to
-            };
+        vb.EmplaceNocheck("to", *value.to);
     }
 
     return vb.ExtractValue();
@@ -492,10 +462,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["messages"] =
-        USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<::ns::V1ChannelMessage>, std::vector<::ns::V1ChannelMessage>>{
-            value.messages
-        };
+    vb["messages"] = USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<::ns::V1ChannelMessage>, std::vector<::ns::V1ChannelMessage>>{ value.messages };
 
     return vb.ExtractValue();
 }
@@ -603,18 +570,9 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
-    vb["channel_id"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>{
-            value.channel_id
-        };
-    vb["message"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<1>>{
-            value.message
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
+    vb.EmplaceNocheck("channel_id", value.channel_id);
+    vb["message"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<1>>{ value.message };
 
     return vb.ExtractValue();
 }
@@ -726,10 +684,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["message_id"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>{
-            value.message_id
-        };
+    vb.EmplaceNocheck("message_id", value.message_id);
 
     return vb.ExtractValue();
 }
@@ -833,14 +788,8 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
-    vb["channel_id"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>{
-            value.channel_id
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
+    vb.EmplaceNocheck("channel_id", value.channel_id);
 
     return vb.ExtractValue();
 }
@@ -946,10 +895,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["notifications"] =
-        USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>, std::vector<std::int64_t>>{
-            value.notifications
-        };
+    vb["notifications"] = USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>, std::vector<std::int64_t>>{ value.notifications };
 
     return vb.ExtractValue();
 }
@@ -1058,23 +1004,11 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
-    vb["channel_id"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>{
-            value.channel_id
-        };
-    vb["message_id"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>{
-            value.message_id
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
+    vb.EmplaceNocheck("channel_id", value.channel_id);
+    vb.EmplaceNocheck("message_id", value.message_id);
     if (value.other_user_login) {
-        vb["other_user_login"] =
-            USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-                *value.other_user_login
-            };
+        vb["other_user_login"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ *value.other_user_login };
     }
 
     return vb.ExtractValue();
@@ -1344,19 +1278,10 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["code"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-            value.code
-        };
-    vb["message"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-            value.message
-        };
+    vb.EmplaceNocheck("code", value.code);
+    vb.EmplaceNocheck("message", value.message);
     if (value.details) {
-        vb["details"] =
-            USERVER_NAMESPACE::chaotic::Primitive<::ns::V1Error::Details>{
-                *value.details
-            };
+        vb["details"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1Error::Details>{ *value.details };
     }
 
     return vb.ExtractValue();
@@ -1498,18 +1423,9 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["login"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-            value.login
-        };
-    vb["filename"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinMaxLength<3, 256>>{
-            value.filename
-        };
-    vb["content"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string>{
-            value.content
-        };
+    vb["login"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ value.login };
+    vb["filename"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinMaxLength<3, 256>>{ value.filename };
+    vb.EmplaceNocheck("content", value.content);
 
     return vb.ExtractValue();
 }
@@ -1625,14 +1541,8 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
-    vb["uri"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-            value.uri
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
+    vb["uri"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ value.uri };
 
     return vb.ExtractValue();
 }
@@ -1742,14 +1652,8 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
-    vb["uri"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-            value.uri
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
+    vb["uri"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ value.uri };
 
     return vb.ExtractValue();
 }
@@ -1940,26 +1844,11 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
-    vb["idempotency_token"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinMaxLength<16, 256>>{
-            value.idempotency_token
-        };
-    vb["channel_id"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>{
-            value.channel_id
-        };
-    vb["message_id"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::int64_t>{
-            value.message_id
-        };
-    vb["animation"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1LikeTriggerRequest::Animation>{
-            value.animation
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
+    vb["idempotency_token"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinMaxLength<16, 256>>{ value.idempotency_token };
+    vb.EmplaceNocheck("channel_id", value.channel_id);
+    vb.EmplaceNocheck("message_id", value.message_id);
+    vb["animation"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1LikeTriggerRequest::Animation>{ value.animation };
 
     return vb.ExtractValue();
 }
@@ -2107,14 +1996,8 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["login"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-            value.login
-        };
-    vb["password"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<6>>{
-            value.password
-        };
+    vb["login"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ value.login };
+    vb["password"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<6>>{ value.password };
 
     return vb.ExtractValue();
 }
@@ -2220,10 +2103,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
 
     return vb.ExtractValue();
 }
@@ -2339,26 +2219,11 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["login"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-            value.login
-        };
-    vb["name"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<1>>{
-            value.name
-        };
-    vb["email"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-            value.email
-        };
-    vb["phone"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-            value.phone
-        };
-    vb["password"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<6>>{
-            value.password
-        };
+    vb["login"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ value.login };
+    vb["name"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<1>>{ value.name };
+    vb["email"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ value.email };
+    vb["phone"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ value.phone };
+    vb["password"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<6>>{ value.password };
 
     return vb.ExtractValue();
 }
@@ -2580,14 +2445,8 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
-    vb["login"] =
-        USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{
-            value.login
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
+    vb["login"] = USERVER_NAMESPACE::chaotic::Primitive<std::string, USERVER_NAMESPACE::chaotic::MinLength<3>>{ value.login };
 
     return vb.ExtractValue();
 }
@@ -2693,10 +2552,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["status"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1UserStatus>{
-            value.status
-        };
+    vb["status"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1UserStatus>{ value.status };
 
     return vb.ExtractValue();
 }
@@ -2800,14 +2656,8 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["current_user"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{
-            value.current_user
-        };
-    vb["status"] =
-        USERVER_NAMESPACE::chaotic::Primitive<::ns::V1UserStatus>{
-            value.status
-        };
+    vb["current_user"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1CurrentUser>{ value.current_user };
+    vb["status"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::V1UserStatus>{ value.status };
 
     return vb.ExtractValue();
 }

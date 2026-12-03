@@ -197,24 +197,33 @@
 {% endmacro %}
 
 
+{% macro _generate_serializer_value(schema, expression) -%}
+    {%- if schema.is_native_json_scalar() -%}
+        {{ expression }}
+    {%- else -%}
+        {{ schema.parser_type('', '') }}{ {{ expression }} }
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro _generate_cpp_struct_property_serializer(type, name, field, expression) -%}
+    {%- if field.schema.is_native_json_scalar() and not type.extra_type -%}
+        vb.EmplaceNocheck("{{ name }}", {{ expression }});
+    {%- else -%}
+        vb["{{ name }}"] = {{ _generate_serializer_value(field.schema, expression) }};
+    {%- endif -%}
+{%- endmacro %}
+
 {% macro _generate_cpp_struct_properties_serializer_definition(type) %}
     {% for fname, field in type.fields.items() %}
         {% if field.is_optional() %}
             if (value.{{ field.cpp_field_name() }}) {
-                vb["{{ fname }}"] =
-                    {{ field.schema.parser_type('', '') }}{
-                        *value.{{ field.cpp_field_name() }}
-                    };
+                {{ _generate_cpp_struct_property_serializer(type, fname, field, '*value.' + field.cpp_field_name()) }}
             }
         {% else %}
-            vb["{{ fname }}"] =
-                {{ field.schema.parser_type('', '') }}{
-                    value.{{ field.cpp_field_name() }}
-                };
+            {{ _generate_cpp_struct_property_serializer(type, fname, field, 'value.' + field.cpp_field_name()) }}
         {% endif %}
     {% endfor %}
 {% endmacro %}
-
 
 {% macro _generate_serializer_definition(type) %}
     {% set local_name = shortest_cpp_name(type) %}
@@ -238,11 +247,7 @@
                     = {{ userver }}::formats::common::Type::kObject;
 
                     for (const auto&[field_key, field_value]: value.extra) {
-                        vb.EmplaceNocheck(field_key,
-                            {{ type.extra_type.parser_type('', '') }}{
-                                field_value
-                            }
-                        );
+                        vb.EmplaceNocheck(field_key, {{ _generate_serializer_value(type.extra_type, 'field_value') }});
                     }
                 {% else %}
                     {#- additionalProperties: false #}

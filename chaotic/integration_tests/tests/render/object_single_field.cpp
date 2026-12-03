@@ -1,3 +1,6 @@
+#include <stdexcept>
+#include <string>
+
 #include <userver/formats/json/inline.hpp>
 #include <userver/utest/assert_macros.hpp>
 
@@ -432,6 +435,25 @@ TEST(Simple, RequiredNullableMissing) {
     EXPECT_EQ(TestToJsonString(obj), json);
 
     EXPECT_EQ(TestDomSerializer(obj), json);
+}
+
+TEST(Simple, ScalarExtrasOverwriteKnownMember) {
+    ns::ObjectWithAdditionalPropertiesTrue input;
+    input.one = 42;
+    input.extra = formats::json::MakeObject("one", "old");
+    const auto result = TestDomSerializer(input);
+    EXPECT_EQ(result.GetSize(), 1);
+    EXPECT_EQ(result["one"].As<int>(), 42);
+}
+
+TEST(Simple, TypedScalarExtrasOverwriteKnownMember) {
+    ns::ObjectWithAdditionalPropertiesInt input;
+    input.one = 7;
+    input.extra = {{"one", 42}, {"other", 43}};
+    const auto result = TestDomSerializer(input);
+    EXPECT_EQ(result.GetSize(), 2);
+    EXPECT_EQ(result["one"].As<int>(), 7);
+    EXPECT_EQ(result["other"].As<int>(), 43);
 }
 
 USERVER_NAMESPACE_END
