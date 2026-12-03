@@ -1,5 +1,7 @@
 #include <s3api/s3_connection.hpp>
 
+#include <utility>
+
 #include <userver/clients/http/client.hpp>
 #include <userver/http/common_headers.hpp>
 #include <userver/logging/log.hpp>
@@ -13,20 +15,18 @@ namespace {
 clients::http::Request& GetMethod(
     clients::http::Request& req,
     std::string_view url,
-    std::string_view body,
+    std::string body,
     clients::http::HttpMethod method
 ) {
-    // TODO: Get rid of extra string_view->string conversion once
-    // http::Request can work with string_view directly
     switch (method) {
         case clients::http::HttpMethod::kGet:
             return req.get(std::string{url});
         case clients::http::HttpMethod::kHead:
             return req.head(std::string{url});
         case clients::http::HttpMethod::kPost:
-            return req.post(std::string{url}, std::string{body});
+            return req.post(std::string{url}, std::move(body));
         case clients::http::HttpMethod::kPut:
-            return req.put(std::string{url}, std::string{body});
+            return req.put(std::string{url}, std::move(body));
         case clients::http::HttpMethod::kDelete:
             return req.delete_method(std::string{url});
         default:
@@ -59,7 +59,7 @@ std::string S3Connection::MakeHostHeader(std::string_view api_url, std::string_v
 
 std::string S3Connection::GetHostHeader(const Request& r) const { return MakeHostHeader(api_url_, r.bucket); }
 
-std::shared_ptr<clients::http::Response> S3Connection::RequestApi(Request& r, std::string_view method_name) {
+std::shared_ptr<clients::http::Response> S3Connection::RequestApi(Request&& r, std::string_view method_name) {
     r.headers[USERVER_NAMESPACE::http::headers::kHost] = GetHostHeader(r);
     LOG_DEBUG() << "S3 Host: " << r.headers[USERVER_NAMESPACE::http::headers::kHost];
 
@@ -77,31 +77,30 @@ std::shared_ptr<clients::http::Response> S3Connection::RequestApi(Request& r, st
         );
     std::shared_ptr<clients::http::Response> response;
     try {
-        response = GetMethod(http_req, full_url, r.body, r.method).perform();
+        response = GetMethod(http_req, full_url, std::move(r.body), r.method).perform();
         response->raise_for_status(clients::http::Response::RaiseIncludeBody::kYes);
     } catch (const clients::http::TimeoutException& e) {
         LOG_WARNING() << "S3Api : Http Request Timeout: " << full_url;
         throw;
     } catch (const clients::http::HttpException& exc) {
-        LOG_INFO() << "S3Api : Http Request to mds failed " << response->body() << " : " << full_url;
+        LOG_INFO() << "S3Api : Http Request to mds failed " << response->body_view() << " : " << full_url;
         throw;
     }
     return response;
 }
 
-std::shared_ptr<clients::http::Response> S3Connection::DoStartApiRequest(const Request& r) const {
-    auto headers = r.headers;
-    headers[USERVER_NAMESPACE::http::headers::kHost] = GetHostHeader(r);
+std::shared_ptr<clients::http::Response> S3Connection::DoStartApiRequest(Request&& r) const {
+    r.headers[USERVER_NAMESPACE::http::headers::kHost] = GetHostHeader(r);
 
     const std::string full_url = GetUrl(r, connection_type_);
 
     auto http_req =
-        http_client_.CreateNotSignedRequest().headers(headers).retry(config_.retries).timeout(config_.timeout);
-    return GetMethod(http_req, full_url, r.body, r.method).perform();
+        http_client_.CreateNotSignedRequest().headers(r.headers).retry(config_.retries).timeout(config_.timeout);
+    return GetMethod(http_req, full_url, std::move(r.body), r.method).perform();
 }
 
-std::shared_ptr<clients::http::Response> S3Connection::StartApiRequest(const Request& request) const {
-    return DoStartApiRequest(request);
+std::shared_ptr<clients::http::Response> S3Connection::StartApiRequest(Request&& request) const {
+    return DoStartApiRequest(std::move(request));
 }
 
 std::string S3Connection::GetUrl(const Request& r, S3ConnectionType connection_type) const {

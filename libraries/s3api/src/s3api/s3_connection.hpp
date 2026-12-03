@@ -41,11 +41,11 @@ public:
 
     static std::string MakeHostHeader(std::string_view api_url, std::string_view bucket);
 
-    std::shared_ptr<clients::http::Response> RequestApi(Request& r, std::string_view method_name);
+    std::shared_ptr<clients::http::Response> RequestApi(Request&& r, std::string_view method_name);
 
-    std::shared_ptr<clients::http::Response> DoStartApiRequest(const Request& r) const;
+    std::shared_ptr<clients::http::Response> DoStartApiRequest(Request&& r) const;
 
-    std::shared_ptr<clients::http::Response> StartApiRequest(const Request& r) const;
+    std::shared_ptr<clients::http::Response> StartApiRequest(Request&& r) const;
 
     std::string GetHost() const { return api_url_; }
 

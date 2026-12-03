@@ -2,6 +2,7 @@
 
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 #include <fmt/format.h>
 #include <boost/algorithm/string.hpp>
@@ -447,7 +448,7 @@ std::string ClientImpl::RequestApi(
     request.headers[USERVER_NAMESPACE::http::headers::kHost] = conn_->GetHostHeader(request);
     Auth(request);
 
-    auto response = conn_->RequestApi(request, method_name);
+    auto response = conn_->RequestApi(std::move(request), method_name);
 
     if (headers_data) {
         if (headers_request.need_meta) {
@@ -464,6 +465,9 @@ std::string ClientImpl::RequestApi(
         }
     }
 
+    if (response.use_count() == 1) {
+        return std::move(*response).body();
+    }
     return response->body();
 }
 
