@@ -1,3 +1,6 @@
+#include <stdexcept>
+#include <utility>
+
 #include <gmock/gmock.h>
 
 #include <userver/utest/utest.hpp>
@@ -5,12 +8,19 @@
 #include <boost/algorithm/string/split.hpp>
 
 #include <logging/logging_test.hpp>
+#include <userver/engine/async.hpp>
 #include <userver/engine/condition_variable.hpp>
+#include <userver/engine/deadline.hpp>
+#include <userver/engine/future_status.hpp>
 #include <userver/engine/mutex.hpp>
+#include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/engine/task/task_with_result.hpp>
 #include <userver/logging/log.hpp>
+#include <userver/testsuite/tasks.hpp>
 #include <userver/tracing/span.hpp>
 #include <userver/utils/periodic_task.hpp>
+#include <userver/utils/resource_scopes.hpp>
 
 using namespace std::chrono_literals;
 
@@ -19,6 +29,23 @@ USERVER_NAMESPACE_BEGIN
 namespace {
 /* Scheduler is dumb, but the life is short. */
 const auto kSlowRatio = 10;
+constexpr auto kScopedName = "scoped-task";
+constexpr auto kScopedTestsuiteName = "periodic/scoped-task";
+constexpr auto kEventTimeout = 5s;
+
+struct InjectedStartupFailure final : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+struct PeriodicTaskOwner final {
+    template <typename Setup>
+    PeriodicTaskOwner(utils::ResourceScopeStorage& scopes, Setup setup) {
+        setup(scopes, task);
+    }
+
+    utils::PeriodicTask task;
+};
+
 }  // namespace
 
 UTEST(PeriodicTask, Noop) {
@@ -55,6 +82,202 @@ UTEST(PeriodicTask, StartWithSeconds) {
 
     EXPECT_TRUE(task.IsRunning());
     // ~PeriodicTask() should call Stop()
+}
+
+UTEST(ScopedPeriodicTask, JoinsCallbackBeforeOwnerDestruction) {
+    struct Owner {
+        Owner(
+            utils::ResourceScopeStorage& scopes,
+            testsuite::TestsuiteTasks& testsuite_tasks,
+            engine::SingleConsumerEvent& entered
+        ) {
+            utils::StartPeriodicTask(
+                scopes,
+                testsuite_tasks,
+                task,
+                kScopedName,
+                {1h, utils::PeriodicTask::Flags::kNow},
+                [this, &entered] {
+                    EXPECT_TRUE(constructed);
+                    entered.Send();
+                    const auto status = wait_for_cancel.WaitUntil(engine::Deadline::FromDuration(kEventTimeout));
+                    EXPECT_EQ(status, engine::FutureStatus::kCancelled);
+                    exited = true;
+                }
+            );
+            EXPECT_FALSE(task.IsRunning());
+            constructed = true;
+        }
+
+        ~Owner() {
+            EXPECT_TRUE(exited);
+            EXPECT_FALSE(task.IsRunning());
+        }
+
+        utils::PeriodicTask task;
+        engine::SingleConsumerEvent wait_for_cancel;
+        bool constructed{false};
+        bool exited{false};
+    };
+
+    testsuite::TestsuiteTasks testsuite_tasks{false};
+    engine::SingleConsumerEvent entered;
+    const utils::WithResourceScopes<Owner> owner{std::in_place, testsuite_tasks, entered};
+    ASSERT_TRUE(entered.WaitForEventFor(kEventTimeout));
+}
+
+UTEST(ScopedPeriodicTask, UsesSettingsUpdatedBeforeStartup) {
+    static constexpr utils::PeriodicTask::Settings kInitialSettings{1h, utils::PeriodicTask::Flags::kNow};
+    static constexpr utils::PeriodicTask::Settings kUpdatedSettings{2h};
+    auto expected = kUpdatedSettings;
+    expected.flags = kInitialSettings.flags;
+
+    testsuite::TestsuiteTasks testsuite_tasks{false};
+    engine::SingleConsumerEvent ran;
+    const utils::WithResourceScopes<PeriodicTaskOwner> owner{
+        std::in_place,
+        [&testsuite_tasks, &expected, &ran](utils::ResourceScopeStorage& scopes, utils::PeriodicTask& task) {
+            utils::StartPeriodicTask(
+                scopes,
+                testsuite_tasks,
+                task,
+                kScopedName,
+                kInitialSettings,
+                [&task, &expected, &ran] {
+                    EXPECT_EQ(task.GetCurrentSettings(), expected);
+                    ran.Send();
+                }
+            );
+            EXPECT_EQ(task.GetCurrentSettings(), kInitialSettings);
+            EXPECT_FALSE(task.IsRunning());
+            task.SetSettings(kUpdatedSettings);
+        }
+    };
+
+    EXPECT_TRUE(ran.WaitForEventFor(kEventTimeout));
+}
+
+UTEST(ScopedPeriodicTask, DoesNotStartWorkerIfOwnerConstructionFails) {
+    struct Owner {
+        Owner(utils::ResourceScopeStorage& scopes, testsuite::TestsuiteTasks& testsuite_tasks) {
+            utils::StartPeriodicTask(scopes, testsuite_tasks, task, kScopedName, 1h, [] {});
+            EXPECT_FALSE(task.IsRunning());
+            throw InjectedStartupFailure{"Injected owner construction failure"};
+        }
+
+        utils::PeriodicTask task;
+    };
+
+    testsuite::TestsuiteTasks testsuite_tasks{false};
+    EXPECT_THROW((utils::WithResourceScopes<Owner>{std::in_place, testsuite_tasks}), InjectedStartupFailure);
+    EXPECT_THROW(testsuite_tasks.RunTask(kScopedTestsuiteName), testsuite::TaskNotFound);
+}
+
+UTEST(ScopedPeriodicTask, StopsWorkerOnStartupRollback) {
+    struct Owner {
+        Owner(utils::ResourceScopeStorage& scopes, testsuite::TestsuiteTasks& testsuite_tasks) {
+            utils::StartPeriodicTask(scopes, testsuite_tasks, task, kScopedName, 1h, [] {});
+            scopes.Register([this] {
+                EXPECT_TRUE(task.IsRunning());
+                throw InjectedStartupFailure{"Injected scope opening failure"};
+            });
+        }
+
+        ~Owner() { EXPECT_FALSE(task.IsRunning()); }
+
+        utils::PeriodicTask task;
+    };
+
+    testsuite::TestsuiteTasks testsuite_tasks{false};
+    EXPECT_THROW((utils::WithResourceScopes<Owner>{std::in_place, testsuite_tasks}), InjectedStartupFailure);
+}
+
+UTEST(ScopedPeriodicTask, RegistersOnScopeOpeningWithoutStartingWorkerInTestsuite) {
+    testsuite::TestsuiteTasks testsuite_tasks{true};
+    int calls = 0;
+    const utils::WithResourceScopes<PeriodicTaskOwner> owner{
+        std::in_place,
+        [&testsuite_tasks, &calls](utils::ResourceScopeStorage& scopes, utils::PeriodicTask& task) {
+            utils::StartPeriodicTask(scopes, testsuite_tasks, task, kScopedName, 1h, [&calls] { ++calls; });
+            EXPECT_FALSE(task.IsRunning());
+            EXPECT_THROW(testsuite_tasks.RunTask(kScopedTestsuiteName), testsuite::TaskNotFound);
+        }
+    };
+
+    EXPECT_FALSE(owner->task.IsRunning());
+    testsuite_tasks.RunTask(kScopedTestsuiteName);
+    EXPECT_EQ(calls, 1);
+}
+
+UTEST(ScopedPeriodicTask, LeavesExistingRegistrationOnDuplicateName) {
+    int calls = 0;
+    testsuite::TestsuiteTasks testsuite_tasks{true};
+    testsuite_tasks.RegisterTask(kScopedTestsuiteName, [&calls] { ++calls; });
+    const auto setup = [&testsuite_tasks](utils::ResourceScopeStorage& scopes, utils::PeriodicTask& task) {
+        EXPECT_NO_THROW(utils::StartPeriodicTask(scopes, testsuite_tasks, task, kScopedName, 1h, [] {}));
+    };
+    EXPECT_THROW((utils::WithResourceScopes<PeriodicTaskOwner>{std::in_place, setup}), std::runtime_error);
+    testsuite_tasks.RunTask(kScopedTestsuiteName);
+    EXPECT_EQ(calls, 1);
+}
+
+UTEST(ScopedPeriodicTask, ScopeClosureLeavesActiveTestsuiteInvocationAlone) {
+    testsuite::TestsuiteTasks testsuite_tasks{true};
+    engine::SingleConsumerEvent entered;
+    engine::SingleConsumerEvent finish;
+    bool exited = false;
+    engine::TaskWithResult<void> invocation;
+    {
+        const utils::WithResourceScopes<PeriodicTaskOwner> owner{
+            std::in_place,
+            [&testsuite_tasks,
+             &entered,
+             &finish,
+             &exited](utils::ResourceScopeStorage& scopes, utils::PeriodicTask& task) {
+                utils::StartPeriodicTask(scopes, testsuite_tasks, task, kScopedName, 1h, [&entered, &finish, &exited] {
+                    entered.Send();
+                    EXPECT_TRUE(finish.WaitForEventFor(kEventTimeout));
+                    exited = true;
+                });
+            }
+        };
+        invocation = engine::AsyncNoTracing([&testsuite_tasks] { testsuite_tasks.RunTask(kScopedTestsuiteName); });
+        EXPECT_TRUE(entered.WaitForEventFor(kEventTimeout));
+    }
+
+    EXPECT_FALSE(exited);
+    EXPECT_THROW(testsuite_tasks.RunTask(kScopedTestsuiteName), testsuite::TaskNotFound);
+    finish.Send();
+    invocation.Get();
+    EXPECT_TRUE(exited);
+}
+
+UTEST(ScopedPeriodicTask, ScopeClosureUnregistersTestsuiteTask) {
+    testsuite::TestsuiteTasks testsuite_tasks{true};
+    int calls = 0;
+    {
+        const utils::WithResourceScopes<PeriodicTaskOwner> owner{
+            std::in_place,
+            [&testsuite_tasks, &calls](utils::ResourceScopeStorage& scopes, utils::PeriodicTask& task) {
+                utils::StartPeriodicTask(scopes, testsuite_tasks, task, kScopedName, 1h, [&calls] { ++calls; });
+            }
+        };
+        testsuite_tasks.RunTask(kScopedTestsuiteName);
+        EXPECT_EQ(calls, 1);
+    }
+
+    EXPECT_THROW(testsuite_tasks.RunTask(kScopedTestsuiteName), testsuite::TaskNotFound);
+}
+
+UTEST(ScopedPeriodicTask, DoesNotRegisterTestsuiteTaskIfOwnerConstructionFails) {
+    testsuite::TestsuiteTasks testsuite_tasks{true};
+    const auto setup = [&testsuite_tasks](utils::ResourceScopeStorage& scopes, utils::PeriodicTask& task) {
+        utils::StartPeriodicTask(scopes, testsuite_tasks, task, kScopedName, 1h, [] {});
+        throw InjectedStartupFailure{"Injected owner construction failure"};
+    };
+
+    EXPECT_THROW((utils::WithResourceScopes<PeriodicTaskOwner>{std::in_place, setup}), InjectedStartupFailure);
+    EXPECT_THROW(testsuite_tasks.RunTask(kScopedTestsuiteName), testsuite::TaskNotFound);
 }
 
 namespace {

@@ -1,12 +1,17 @@
 #include <userver/utils/periodic_task.hpp>
 
+#include <atomic>
+#include <exception>
+#include <mutex>
 #include <random>
 #include <tuple>
+#include <utility>
 
 #include <fmt/format.h>
 
 #include <userver/engine/async.hpp>
 #include <userver/engine/condition_variable.hpp>
+#include <userver/engine/mutex.hpp>
 #include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/engine/task/cancel.hpp>
@@ -17,7 +22,9 @@
 #include <userver/testsuite/tasks.hpp>
 #include <userver/tracing/span.hpp>
 #include <userver/tracing/tracer.hpp>
+#include <userver/utils/fast_scope_guard.hpp>
 #include <userver/utils/rand.hpp>
+#include <userver/utils/resource_scopes.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -57,6 +64,8 @@ public:
           suspend_state(SuspendState::kRunning)
     {}
 
+    // Must be called under the settings writer lock.
+    void SetName(std::string new_name);
     void DoStart();
     void Run();
     bool Step();
@@ -93,23 +102,40 @@ PeriodicTask::~PeriodicTask() {
 }
 
 void PeriodicTask::Start(std::string name, Settings settings, Callback callback) {
-    UASSERT_MSG(!name.empty(), "Periodic task must have a name");
     auto settings_ptr = impl_->settings.StartWriteEmplace(std::move(settings));
-    // Set name_ under the 'settings_' mutex.
-    if (!impl_->is_name_set) {
-        impl_->name = std::move(name);
-        impl_->is_name_set = true;
-    } else {
-        UINVARIANT(
-            impl_->name == name,
-            fmt::format("PeriodicTask name must not be changed on the fly, old={}, new={}", impl_->name, name)
-        );
-    }
-    // Stop here so that if the invariant above fails, the task is not affected.
+    impl_->SetName(std::move(name));
+    // If the name check fails, leave the running task alone.
     Stop();
     impl_->callback = std::move(callback);
     settings_ptr.Commit();
     impl_->DoStart();
+}
+
+void PeriodicTask::PrepareScopedStart(std::string name, const Settings& settings) {
+    UINVARIANT(!IsRunning(), "A scoped periodic task must not already be running");
+    auto writer = impl_->settings.StartWriteEmplace(settings);
+    impl_->SetName(std::move(name));
+    writer.Commit();
+}
+
+void PeriodicTask::StartPrepared(Callback callback) {
+    UINVARIANT(!IsRunning(), "A scoped periodic task must not already be running");
+    impl_->callback = std::move(callback);
+    impl_->DoStart();
+}
+
+void PeriodicTask::Impl::SetName(std::string new_name) {
+    UASSERT_MSG(!new_name.empty(), "Periodic task must have a name");
+    if (!is_name_set) {
+        name = std::move(new_name);
+        is_name_set = true;
+        return;
+    }
+
+    UINVARIANT(
+        name == new_name,
+        fmt::format("PeriodicTask name must not be changed on the fly, old={}, new={}", name, new_name)
+    );
 }
 
 void PeriodicTask::Impl::DoStart() {
@@ -325,6 +351,36 @@ void StartPeriodicTask(
     } else {
         periodic_task.Start(std::move(name), settings, std::move(callback));
     }
+}
+
+void StartPeriodicTask(
+    ResourceScopeStorage& scopes,
+    testsuite::TestsuiteTasks& testsuite_tasks,
+    PeriodicTask& periodic_task,
+    std::string name,
+    const PeriodicTask::Settings& settings,
+    PeriodicTask::Callback callback
+) {
+    if (testsuite_tasks.IsEnabled()) {
+        scopes.Register([&testsuite_tasks, name = std::move(name), callback = std::move(callback)]() mutable {
+            auto task_name = "periodic/" + name;
+            testsuite_tasks.RegisterTask(task_name, std::move(callback));
+            return FastScopeGuard([&testsuite_tasks, task_name = std::move(task_name)]() noexcept {
+                try {
+                    testsuite_tasks.UnregisterTask(task_name);
+                } catch (const std::exception& ex) {
+                    LOG_ERROR() << "Failed to unregister scoped testsuite task: " << ex;
+                }
+            });
+        });
+        return;
+    }
+
+    periodic_task.PrepareScopedStart(std::move(name), settings);
+    scopes.Register([&periodic_task, callback = std::move(callback)]() mutable {
+        periodic_task.StartPrepared(std::move(callback));
+        return FastScopeGuard([&periodic_task]() noexcept { periodic_task.Stop(); });
+    });
 }
 
 }  // namespace utils
