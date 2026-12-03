@@ -143,8 +143,8 @@ void StandaloneTopologyHolder::SetConnectionInfo(const std::vector<ConnectionInf
     create_node_watch_.Send();
 }
 
-boost::signals2::signal<void(TopologyHolderBase::HostPort, Redis::State)>&
-StandaloneTopologyHolder::GetSignalNodeStateChanged() {
+boost::signals2::signal<void(TopologyHolderBase::HostPort, ConnectionKind, Redis::State)>&
+StandaloneTopologyHolder::GetSignalNodeStateChanged() USERVER_IMPL_LIFETIME_BOUND {
     return signal_node_state_change_;
 }
 
@@ -203,13 +203,14 @@ void StandaloneTopologyHolder::CreateNode() {
     auto host_port = conn_to_create_.Fulltext();
     auto redis_connection = CreateRedisInstance(conn_to_create_);
     const auto callback_token = GetCallbackToken();
-    redis_connection->signal_state_change.connect([host_port, this, callback_token](redis::RedisState state) {
-        if (!AreCallbacksEnabled(callback_token)) {
-            return;
-        }
-        GetSignalNodeStateChanged()(host_port, state);
-        readiness_event_.Send();
-    });
+    redis_connection->signal_state_change
+        .connect([host_port, this, callback_token](ConnectionKind kind, redis::RedisState state) {
+            if (!AreCallbacksEnabled(callback_token)) {
+                return;
+            }
+            GetSignalNodeStateChanged()(host_port, kind, state);
+            readiness_event_.Send();
+        });
 
     NodesStorage nodes;
     nodes.Insert(host_port, redis_connection);

@@ -7,6 +7,7 @@
 #include <engine/ev/watcher/periodic_watcher.hpp>
 #include <storages/redis/impl/connection_kind.hpp>
 #include <storages/redis/impl/redis_connection_defaults.hpp>
+#include <userver/compiler/impl/lifetime.hpp>
 #include <userver/engine/pulse_event.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/utils/datetime/steady_coarse_clock.hpp>
@@ -62,7 +63,8 @@ public:
     void SetReplicationMonitoringSettings(ReplicationMonitoringSettings settings) override;
     void SetRetryBudgetSettings(const utils::RetryBudgetSettings& settings) override;
     void SetConnectionInfo(const std::vector<ConnectionInfoInt>& info_array) override;
-    boost::signals2::signal<void(HostPort, Redis::State)>& GetSignalNodeStateChanged() override;
+    boost::signals2::signal<void(HostPort, ConnectionKind, Redis::State)>& GetSignalNodeStateChanged()
+        USERVER_IMPL_LIFETIME_BOUND override;
     boost::signals2::signal<void(size_t)>& GetSignalTopologyChanged() override;
     void UpdateCredentials(const Credentials& credentials) override;
     Credentials GetCredentials() override;
@@ -121,7 +123,7 @@ private:
     std::shared_ptr<std::atomic<bool>> update_cluster_slots_flag_{std::make_shared<std::atomic<bool>>(false)};
     ///}
 
-    boost::signals2::signal<void(HostPort, Redis::State)> signal_node_state_change_;
+    boost::signals2::signal<void(HostPort, ConnectionKind, Redis::State)> signal_node_state_change_;
     boost::signals2::signal<void(size_t shards_count)> signal_topology_changed_;
     NodesStorage nodes_;
 

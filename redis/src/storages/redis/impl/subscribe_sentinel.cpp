@@ -5,6 +5,9 @@
 #include <userver/utils/assert.hpp>
 
 #include <storages/redis/impl/cluster_subscription_storage.hpp>
+#include <storages/redis/impl/cluster_topology.hpp>
+#include <storages/redis/impl/sentinel_impl.hpp>
+#include <storages/redis/impl/subscription_load_monitor.hpp>
 #include <storages/redis/impl/subscription_storage.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -82,6 +85,9 @@ SubscriptionToken Sentinel::Ssubscribe(
 PubsubClusterStatistics Sentinel::GetSubscriberStatistics(const PubsubMetricsSettings& settings) const {
     auto raw = subscription_storage_->GetStatistics();
     PubsubClusterStatistics result(settings, per_channel_stats_enabled_);
+    if (load_monitor_ && subscription_balancing_settings_.metrics_level == SubscriptionBalancingMetricsLevel::kFull) {
+        result.load = load_monitor_->GetStatistics();
+    }
     for (auto& shard : raw.by_shard) {
         result.by_shard.emplace(shard.shard_name, std::move(shard));
     }
@@ -110,6 +116,20 @@ void Sentinel::NotifyTopologyChanged(size_t shards_count) {
     if (subscription_storage_) {
         subscription_storage_->SetShardsCount(shards_count);
     }
+}
+
+void Sentinel::InitLoadMonitor() {
+    if (subscription_balancing_settings_.strategy == SubscriptionBalancingStrategy::kNone) {
+        return;
+    }
+    auto thread_control = GetSentinelThreadControl();
+    thread_control.RunInEvLoopSyncWithResult([this] {
+        load_monitor_ = std::make_unique<
+            SubscriptionLoadMonitor>(GetSentinelThreadControl(), subscription_balancing_settings_, [this] {
+            const auto topology = impl_->GetTopology();
+            return topology->GetAvailableSubscriptionNodes();
+        });
+    });
 }
 
 }  // namespace storages::redis::impl

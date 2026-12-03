@@ -24,6 +24,7 @@
 #include <storages/redis/impl/redis_group.hpp>
 #include <storages/redis/impl/redis_stats.hpp>
 #include <storages/redis/impl/secdist_redis.hpp>
+#include <storages/redis/impl/subscription_balancing.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -47,6 +48,7 @@ const auto kCheckRedisConnectedInterval = std::chrono::seconds(3);
 class SentinelImpl;
 class Shard;
 class SubscriptionStorageBase;
+class SubscriptionLoadMonitor;
 class SubscriptionToken;
 struct PubsubClusterStatistics;
 
@@ -227,6 +229,9 @@ private:
     friend class Transaction;
 
     void InitSubscriptionStorage(const std::vector<std::string>& shards);
+
+    void InitLoadMonitor();
+
     CommandControl GetSubscriptionCommandControl(const CommandControl& cc) const;
 
     std::unique_ptr<SentinelImpl> impl_;
@@ -239,8 +244,10 @@ private:
     testsuite::RedisControl testsuite_redis_control_;
     const bool is_in_cluster_mode_;
     const bool per_channel_stats_enabled_;
+    const SubscriptionBalancingSettings subscription_balancing_settings_;
     rcu::Variable<CommandControl, rcu::SyncRcuTraits> subscriber_default_command_control_;
     std::unique_ptr<SubscriptionStorageBase> subscription_storage_;
+    std::unique_ptr<SubscriptionLoadMonitor> load_monitor_;
 };
 
 }  // namespace storages::redis::impl

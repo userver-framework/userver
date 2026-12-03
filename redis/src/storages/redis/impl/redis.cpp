@@ -1331,7 +1331,10 @@ void Redis::RedisImpl::OnRedisReplyImpl(redisReply* redis_reply, void* privdata,
 void Redis::RedisImpl::ProcessCommand(const CommandPtr& command) {
     UASSERT(ev_thread_control_.IsInEvThread());
     command->ResetStartHandlingTime();
-    statistics_.AccountCommandSent(command);
+    const CommandControlImpl control{command->control};
+    if (control.account_in_statistics) {
+        statistics_.AccountCommandSent(command);
+    }
 
     bool multi = false;
     for (const auto& args : command->args) {
@@ -1398,12 +1401,7 @@ void Redis::RedisImpl::ProcessCommand(const CommandPtr& command) {
             entry->timer.data = this;
             entry->redis_impl = shared_from_this();
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast)
-            ev_timer_init(
-                &entry->timer,
-                OnCommandTimeout,
-                ToEvDuration(CommandControlImpl{command->control}.timeout_single),
-                0.0
-            );
+            ev_timer_init(&entry->timer, OnCommandTimeout, ToEvDuration(control.timeout_single), 0.0);
             ev_thread_control_.Start(entry->timer);
 
             UASSERT(!reply_privdata_rev_.count(&entry->timer));

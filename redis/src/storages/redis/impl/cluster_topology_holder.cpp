@@ -368,7 +368,8 @@ void ClusterTopologyHolder::SetConnectionInfo(const std::vector<ConnectionInfoIn
     sentinels_->SetConnectionInfo(info_array);
 }
 
-boost::signals2::signal<void(HostPort, Redis::State)>& ClusterTopologyHolder::GetSignalNodeStateChanged() {
+boost::signals2::signal<void(HostPort, ConnectionKind, Redis::State)>& ClusterTopologyHolder::GetSignalNodeStateChanged(
+) USERVER_IMPL_LIFETIME_BOUND {
     return signal_node_state_change_;
 }
 
@@ -472,13 +473,14 @@ void ClusterTopologyHolder::CreateNodes() {
     for (auto&& host_port : host_ports_to_create) {
         auto instance = CreateRedisInstance(host_port);
         const auto callback_token = GetCallbackToken();
-        instance->signal_state_change.connect([host_port, this, callback_token](redis::RedisState state) {
-            if (!AreCallbacksEnabled(callback_token)) {
-                return;
-            }
-            GetSignalNodeStateChanged()(host_port, state);
-            readiness_event_.Send();
-        });
+        instance->signal_state_change
+            .connect([host_port, this, callback_token](ConnectionKind kind, redis::RedisState state) {
+                if (!AreCallbacksEnabled(callback_token)) {
+                    return;
+                }
+                GetSignalNodeStateChanged()(host_port, kind, state);
+                readiness_event_.Send();
+            });
         nodes_.Insert(std::move(host_port), std::move(instance));
     }
 

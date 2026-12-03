@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -55,6 +56,16 @@ struct PubsubShardStatistics {
     }
 };
 
+struct SubscriptionLoadStatistics {
+    std::uint64_t nodes{0};
+    std::uint64_t valid_nodes{0};
+    std::uint64_t errors{0};
+    double min_load{0};
+    double max_load{0};
+    double average_load{0};
+    double max_age_seconds{0};
+};
+
 struct RawPubsubClusterStatistics {
     std::vector<PubsubShardStatistics> by_shard;
 };
@@ -65,6 +76,7 @@ struct PubsubClusterStatistics {
           per_channel_stats_enabled(per_channel_stats_enabled)
     {}
 
+    std::optional<SubscriptionLoadStatistics> load;
     const PubsubMetricsSettings& settings;
     const bool per_channel_stats_enabled;
     std::unordered_map<std::string, PubsubShardStatistics> by_shard;

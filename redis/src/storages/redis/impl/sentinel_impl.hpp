@@ -15,6 +15,7 @@
 #include <userver/dynamic_config/source.hpp>
 #include <userver/engine/deadline.hpp>
 #include <userver/engine/impl/condition_variable_any.hpp>
+#include <userver/rcu/fwd.hpp>
 #include <userver/utils/retry_budget.hpp>
 #include <userver/utils/swappingsmart.hpp>
 #include <userver/utils/token_bucket.hpp>
@@ -38,6 +39,8 @@ class PeriodicWatcher;
 }
 
 namespace storages::redis::impl {
+
+class ClusterTopology;
 class TopologyHolderBase;
 
 class SentinelImpl {
@@ -76,6 +79,8 @@ public:
         std::size_t database_index
     );
     ~SentinelImpl();
+
+    rcu::ReadablePtr<ClusterTopology, rcu::ExclusiveRcuTraits> GetTopology() const;
 
     std::unordered_map<ServerId, size_t, ServerIdHasher> GetAvailableServersWeighted(
         size_t shard_idx,

@@ -110,6 +110,31 @@ TEST(RedisGroup, ExplicitSubscriptionsKeepGroupSettings) {
     EXPECT_FALSE(config.per_channel_stats_enabled);
 }
 
+TEST(RedisGroup, BalancingUsesSubscriptionSettingsForSharedTopology) {
+    auto group = MakeGroup();
+    group.enable_subscriptions = true;
+    group.subscription_balancing.strategy = SubscriptionBalancingStrategy::kByCpuLoad;
+    group.subscription_balancing.load_poll_interval = std::chrono::seconds{10};
+    auto subscribe_group = MakeSubscribeGroup();
+    subscribe_group.subscription_balancing.strategy = SubscriptionBalancingStrategy::kByNetLoad;
+    subscribe_group.subscription_balancing.load_poll_interval = std::chrono::seconds{5};
+    EXPECT_TRUE(CanShareSentinel(group, subscribe_group));
+    const auto unified = MakeSentinelStaticConfig(group);
+    EXPECT_EQ(unified.subscription_balancing.strategy, SubscriptionBalancingStrategy::kByCpuLoad);
+    EXPECT_EQ(unified.subscription_balancing.load_poll_interval, std::chrono::seconds{10});
+    const auto shared = MakeSentinelStaticConfig(group, &subscribe_group);
+    EXPECT_EQ(shared.subscription_balancing.strategy, SubscriptionBalancingStrategy::kByNetLoad);
+    EXPECT_EQ(shared.subscription_balancing.load_poll_interval, std::chrono::seconds{5});
+    const auto legacy = MakeSentinelStaticConfig(subscribe_group);
+    EXPECT_EQ(legacy.connection_mode, ConnectionMode::kSubscriptions);
+    EXPECT_EQ(legacy.subscription_balancing.strategy, SubscriptionBalancingStrategy::kByNetLoad);
+    subscribe_group.subscription_balancing.strategy = SubscriptionBalancingStrategy::kNone;
+    EXPECT_EQ(
+        MakeSentinelStaticConfig(group, &subscribe_group).subscription_balancing.strategy,
+        SubscriptionBalancingStrategy::kNone
+    );
+}
+
 }  // namespace
 }  // namespace storages::redis::impl
 

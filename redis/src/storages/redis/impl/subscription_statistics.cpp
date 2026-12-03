@@ -29,6 +29,17 @@ void DumpMetric(utils::statistics::Writer& writer, const PubsubShardStatistics& 
 }
 
 void DumpMetric(utils::statistics::Writer& writer, const PubsubClusterStatistics& stats) {
+    if (stats.load) {
+        const auto& load = *stats.load;
+        auto load_writer = writer["balancing"];
+        load_writer["nodes"]["total"] = load.nodes;
+        load_writer["nodes"]["valid"] = load.valid_nodes;
+        load_writer["poll-errors"] = utils::statistics::Rate{load.errors};
+        load_writer["load"]["min"] = load.min_load;
+        load_writer["load"]["max"] = load.max_load;
+        load_writer["load"]["average"] = load.average_load;
+        load_writer["load"]["max-age-seconds"] = load.max_age_seconds;
+    }
     if (stats.settings.per_shard_stats_enabled) {
         for (const auto& [name, shard_stats] : stats.by_shard) {
             if (stats.per_channel_stats_enabled) {

@@ -55,6 +55,8 @@ public:
 
     ServersWeighted GetAvailableServersWeighted(bool with_master, const CommandControl& command_control) const;
 
+    std::vector<RedisConnectionPtr> GetSubscriptionLoadNodes() const;
+
 private:
     static void GetNearestServersPing(
         const CommandControl& command_control,

@@ -254,6 +254,11 @@ SentinelImpl::SentinelImpl(
 {
     log_extra_.Extend("shard_group_name", shard_group_name_);
 
+    const auto connection_mode =
+        creation_config.connection_mode == ConnectionMode::kSubscriptions &&
+                creation_config.subscription_balancing.strategy != SubscriptionBalancingStrategy::kNone
+            ? ConnectionMode::kCommandsAndSubscriptions
+            : creation_config.connection_mode;
     const auto topology_update_method = creation_config.topology_update_method;
     const auto& key_shard_type = key_shard_factory_.GetShardingStrategy();
     topology_holder_ = [&]() -> std::unique_ptr<TopologyHolderBase> {
@@ -271,7 +276,7 @@ SentinelImpl::SentinelImpl(
                     ? Hysteresis::Config()
                     : Hysteresis::Config{.consecutive_failures = 3, .consecutive_ok = 5},
                 creation_config.max_disconnect_time,
-                creation_config.connection_mode
+                connection_mode
             );
         } else if (key_shard_type == ShardingStrategy::kRedisStandalone) {
             LOG_DEBUG() << log_extra_ << "Construct Standalone topology holder";
@@ -284,7 +289,7 @@ SentinelImpl::SentinelImpl(
                 credentials,
                 database_index_,
                 conns.front(),
-                creation_config.connection_mode
+                connection_mode
             );
         }
 
@@ -303,7 +308,7 @@ SentinelImpl::SentinelImpl(
             conns,
             connection_security,
             creation_config.max_disconnect_time,
-            creation_config.connection_mode
+            connection_mode
         );
     }();
 }
@@ -312,6 +317,10 @@ SentinelImpl::~SentinelImpl() {
     delete_started_ = true;
     Stop();
     topology_holder_.reset();
+}
+
+rcu::ReadablePtr<ClusterTopology, rcu::ExclusiveRcuTraits> SentinelImpl::GetTopology() const {
+    return topology_holder_->GetTopology();
 }
 
 std::unordered_map<ServerId, size_t, ServerIdHasher> SentinelImpl::GetAvailableServersWeighted(
@@ -363,16 +372,20 @@ bool SentinelImpl::IsReady(const HealthCheckParams& params, ConnectionKind kind)
 void SentinelImpl::ForceUpdateHosts() { topology_holder_->SendUpdateClusterTopology(); }
 
 void SentinelImpl::Init() {
-    topology_holder_->GetSignalNodeStateChanged().connect([this](std::string host_port, Redis::State /*state*/) {
-        const auto topology = topology_holder_->GetTopology();
-        const auto shard_opt = topology->GetShardByHostPort(host_port);
-        if (!shard_opt) {
-            // changed state of node not used in cluster (e.g. no slots assigned)
-            return;
-        }
+    topology_holder_->GetSignalNodeStateChanged()
+        .connect([this](std::string host_port, ConnectionKind kind, Redis::State /*state*/) {
+            if (kind != ConnectionKind::kSubscription) {
+                return;
+            }
+            const auto topology = topology_holder_->GetTopology();
+            const auto shard_opt = topology->GetShardByHostPort(host_port);
+            if (!shard_opt) {
+                // changed state of node not used in cluster (e.g. no slots assigned)
+                return;
+            }
 
-        sentinel_obj_.NotifyInstancesChanged(*shard_opt);
-    });
+            sentinel_obj_.NotifyInstancesChanged(*shard_opt);
+        });
 
     topology_holder_->GetSignalTopologyChanged().connect([this](size_t shards_count) {
         sentinel_obj_.NotifyTopologyChanged(shards_count);

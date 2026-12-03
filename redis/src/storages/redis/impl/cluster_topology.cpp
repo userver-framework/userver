@@ -161,6 +161,10 @@ std::unordered_map<ServerId, size_t, ServerIdHasher> ClusterTopology::GetAvailab
     return cluster_shards_.at(shard_idx).GetAvailableServersWeighted(with_master, cc);
 }
 
+std::vector<ClusterShard::RedisConnectionPtr> ClusterTopology::GetAvailableSubscriptionNodes() const {
+    return super_shard_.GetSubscriptionLoadNodes();
+}
+
 const std::string& GetShardName(size_t shard_index) {
     static const size_t kMaxClusterShards = 500;
     static const std::vector<std::string> kNames = [] {

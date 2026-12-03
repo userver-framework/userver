@@ -1,6 +1,8 @@
 import asyncio
+import time
 import uuid
 
+import pytest
 import pytest_userver.utils.sync as sync
 import redis
 
@@ -456,3 +458,110 @@ async def test_cluster_failover_pubsub2(
         redis_cluster_topology.get_client(),
         'ssubscription_only_masters_',
     )
+
+
+@pytest.mark.parametrize(('layout', 'mode'), [('legacy', 'cpu'), ('unified', 'net'), ('shared', 'cpu')])
+async def test_load_balancing_modes(service_client, monitor_client, redis_cluster_topology, mode, layout):
+    suffix = mode if layout == 'legacy' else f'{layout}_{mode}'
+    await service_client.delete('/redis-cluster')
+    database = f'redis-cluster-load-{mode}' if layout == 'legacy' else f'redis-cluster-load-{layout}-{mode}'
+
+    async def load_sampled():
+        metrics = await monitor_client.metrics(
+            prefix='redis-pubsub.balancing',
+            labels={'redis_database': database},
+            sliced=True,
+        )
+        expected_nodes = len(redis_cluster_topology.nodes)
+        if (
+            metrics.value_at('nodes.total', default=0) != expected_nodes
+            or metrics.value_at('nodes.valid', default=0) != expected_nodes
+        ):
+            raise sync.NotReady()
+        return metrics
+
+    before = await sync.wait_until(load_sampled)
+    if layout == 'legacy':
+        assert set(before) == {
+            'nodes.total',
+            'nodes.valid',
+            'poll-errors',
+            'load.min',
+            'load.max',
+            'load.average',
+            'load.max-age-seconds',
+        }
+    started = time.monotonic()
+    node = redis_cluster_topology.nodes[0].get_client()
+    cluster = redis_cluster_topology.get_client()
+    for subscription_type, client, publish in (
+        ('channel', node, _publish_callback),
+        ('pattern', node, _publish_callback),
+        ('sharded', cluster, _spublish_callback),
+    ):
+        await _validate_pubsub(
+            client,
+            service_client,
+            f'load_{suffix}_{subscription_type}@',
+            f'balanced_{mode}_{subscription_type}_',
+            publish,
+        )
+
+    async def all_nodes_resampled():
+        # Use the request start so time spent fetching metrics cannot make an old sample look new.
+        elapsed = time.monotonic() - started
+        metrics = await load_sampled()
+        if metrics.value_at('load.max-age-seconds') >= elapsed:
+            raise sync.NotReady()
+        return metrics
+
+    await sync.wait_until(all_nodes_resampled)
+
+
+async def test_monitoring_preserves_sharded_subscription(service_client, monitor_client, redis_cluster_topology):
+    await service_client.delete('/redis-cluster')
+    channel = 'load_unified_net_sharded@0'
+    slot = redis.crc.key_slot(channel.encode())
+    slots = await redis_cluster_topology.nodes[0].get_async_client().cluster('SLOTS')
+    shard_nodes = next(nodes for first, last, *nodes in slots if first <= slot <= last)
+    clients = {node.port: node.get_async_client() for node in redis_cluster_topology.nodes}
+    master, replica = [clients[node[1]] for node in shard_nodes]
+
+    async def subscriber_count(client):
+        _, count = await client.execute_command('PUBSUB', 'SHARDNUMSUB', channel)
+        return count
+
+    async def initial_subscription():
+        counts = await asyncio.gather(subscriber_count(master), subscriber_count(replica))
+        if counts == [1, 0]:
+            return master, replica
+        if counts == [0, 1]:
+            return replica, master
+        raise sync.NotReady()
+
+    source, target = await sync.wait_until(initial_subscription)
+
+    async def sampled_group_max():
+        metrics = await monitor_client.metrics(
+            prefix='redis-pubsub.balancing', labels={'redis_database': 'redis-cluster-load-unified-net'}, sliced=True
+        )
+        if metrics.value_at('nodes.valid', default=0) != len(clients):
+            raise sync.NotReady()
+        return metrics.value_at('load.max')
+
+    group_baseline = await sync.wait_until(sampled_group_max)
+    source_baseline = (await source.info('stats'))['instantaneous_output_kbps']
+    payload = b'x' * (512 * 1024)
+    started = time.monotonic()
+
+    async def skew_observed():
+        await source.echo(payload)
+        assert await asyncio.gather(subscriber_count(source), subscriber_count(target)) == [1, 0]
+        source_stats, target_stats = await asyncio.gather(source.info('stats'), target.info('stats'))
+        if source_stats['instantaneous_output_kbps'] <= max(source_baseline, target_stats['instantaneous_output_kbps']):
+            raise sync.NotReady()
+        if time.monotonic() - started < 1 or await sampled_group_max() <= group_baseline:
+            raise sync.NotReady()
+
+    await sync.wait_until(skew_observed, relax_period_seconds=0.02)
+    assert await asyncio.gather(subscriber_count(source), subscriber_count(target)) == [1, 0]

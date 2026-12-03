@@ -580,7 +580,7 @@ UTEST(Redis, CommandQueuedBeforeConnect) {
 UTEST(Redis, CommandsCounterHonorsStatisticsSettings) {
     MockRedisServer server{kDbName};
     auto ping_handler = server.RegisterPingHandler();
-    auto ignored_handler = server.RegisterStatusReplyHandler("SET", {"ignored"}, "OK");
+    auto ignored_handler = server.RegisterStatusReplyHandler("INFO", {"STATS"}, "OK");
     auto failed_handler = server.RegisterErrorReplyHandler("SET", {"failed"}, "ERR test failure");
     auto counted_handler = server.RegisterStatusReplyHandler("SET", {"counted"}, "OK");
 
@@ -594,11 +594,15 @@ UTEST(Redis, CommandsCounterHonorsStatisticsSettings) {
     PeriodicWait([&] { return IsConnected(redis); });
     EXPECT_EQ(redis.GetStatistics().commands_count.load(std::memory_order_relaxed), 0);
 
+    const auto request_count = [&] {
+        return stats.request_size_percentile.GetStatsForPeriod(std::chrono::minutes{1}, true).Count();
+    };
+    const auto initial_count = request_count();
     engine::SingleConsumerEvent ignored_callback_called;
     storages::redis::CommandControl ignored_control;
     ignored_control.account_in_statistics = false;
     auto ignored_command = storages::redis::impl::PrepareCommand(
-        {"SET", "ignored", "value"},
+        {"INFO", "STATS"},
         [&ignored_callback_called](const storages::redis::impl::CommandPtr&, const storages::redis::ReplyPtr& reply) {
             EXPECT_TRUE(reply->IsOk());
             ignored_callback_called.Send();
@@ -609,6 +613,8 @@ UTEST(Redis, CommandsCounterHonorsStatisticsSettings) {
     ASSERT_TRUE(ignored_callback_called.WaitForEventFor(kSuccessTimeout));
     EXPECT_TRUE(ignored_handler->WaitForFirstReply(kSuccessTimeout));
     EXPECT_EQ(redis.GetStatistics().commands_count.load(std::memory_order_relaxed), 0);
+
+    EXPECT_EQ(request_count(), initial_count);
 
     engine::SingleConsumerEvent failed_callback_called;
     auto failed_command = storages::redis::impl::PrepareCommand(
@@ -635,6 +641,7 @@ UTEST(Redis, CommandsCounterHonorsStatisticsSettings) {
     ASSERT_TRUE(counted_callback_called.WaitForEventFor(kSuccessTimeout));
     EXPECT_TRUE(counted_handler->WaitForFirstReply(kSuccessTimeout));
     EXPECT_EQ(redis.GetStatistics().commands_count.load(std::memory_order_relaxed), 1);
+    EXPECT_EQ(request_count(), initial_count + 2);
 }
 
 UTEST_MT(Redis, ConcurrentAsyncCommandPreservesProducerOrder, 8) {
@@ -1315,17 +1322,17 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
             ASSERT_NO_FATAL_FAILURE(pause_disconnect(previous, reply));
             const auto reconnected = std::make_shared<engine::SingleConsumerEvent>();
             const boost::signals2::scoped_connection observer{holder->signal_state_change.connect(
-                [weak_holder = std::weak_ptr{holder},
-                 kind,
-                 previous,
-                 reconnected](storages::redis::impl::Redis::State state) {
+                [weak_holder = std::weak_ptr{holder}, kind, previous, reconnected](
+                    storages::redis::impl::ConnectionKind changed_kind,
+                    storages::redis::impl::Redis::State state
+                ) {
                     const auto holder = weak_holder.lock();
                     if (!holder) {
                         return;
                     }
                     const auto current = holder->GetConnection(kind);
-                    if (state == storages::redis::impl::Redis::State::kConnected && current != previous &&
-                        current->GetState() == storages::redis::impl::Redis::State::kConnected)
+                    if (changed_kind == kind && state == storages::redis::impl::Redis::State::kConnected &&
+                        current != previous && current->GetState() == storages::redis::impl::Redis::State::kConnected)
                     {
                         reconnected->Send();
                     }
@@ -1346,16 +1353,19 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
             const auto disconnected = std::make_shared<engine::SingleConsumerEvent>();
             const auto disconnect_observer = watch_disconnect(previous, disconnected);
             const auto forwarded_disconnects = std::make_shared<std::atomic<std::size_t>>(0);
-            const boost::signals2::scoped_connection observer{
-                holder->signal_state_change.connect([forwarded_disconnects](storages::redis::impl::Redis::State state) {
+            const boost::signals2::scoped_connection observer{holder->signal_state_change.connect(
+                [forwarded_disconnects](
+                    storages::redis::impl::ConnectionKind,
+                    storages::redis::impl::Redis::State state
+                ) {
                     if (state == storages::redis::impl::Redis::State::kDisconnecting ||
                         state == storages::redis::impl::Redis::State::kDisconnected ||
                         state == storages::redis::impl::Redis::State::kDisconnectError)
                     {
                         ++*forwarded_disconnects;
                     }
-                })
-            };
+                }
+            )};
             ev_thread.RunInEvLoopSync([&] {
                 holder->UpdateCredentials(storages::redis::Credentials{"", storages::redis::Password{"new-password"}});
             });

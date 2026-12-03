@@ -41,6 +41,37 @@ properties:
                     type: boolean
                     description: allows read requests and subscriptions to master instances
                     default: false
+                subscription_balancing: &subscription_balancing
+                    type: object
+                    description: Configure load sampling for Redis subscription nodes.
+                    additionalProperties: false
+                    properties:
+                        strategy:
+                            type: string
+                            description: Redis node load metric to sample
+                            default: none
+                            enum:
+                              - none
+                              - by_cpu_load
+                              - by_net_load
+                        metrics_level:
+                            type: string
+                            description: >-
+                                Full exports load and poll diagnostics. With basic or off, sampling continues
+                                without exporting these metrics.
+                            default: basic
+                            enum:
+                              - 'off'
+                              - basic
+                              - full
+                        load_poll_interval:
+                            type: string
+                            description: Positive interval between INFO requests
+                            default: 5s
+                        load_max_age:
+                            type: string
+                            description: Maximum sample age; at least twice load_poll_interval
+                            default: 15s
                 enable_subscriptions:
                     type: boolean
                     description: |
@@ -151,6 +182,7 @@ properties:
                     enum:
                       - cluster_slots
                       - cluster_shards
+                subscription_balancing: *subscription_balancing
                 per_channel_statistics:
                     type: boolean
                     description: enables statistics for each redis pub/sub channel

@@ -153,6 +153,19 @@ then the internal representation of the topology is recreated,
 the new topology is gets ready (new connections may appear in it),
 and after that the active topology is replaced.
 
+### Subscription load monitoring
+
+Set `subscription_balancing.strategy` to `by_cpu_load` or `by_net_load` in a subscription group
+to sample CPU usage or outgoing traffic on its Redis nodes. The default strategy is `none`.
+The group reuses command connections managed by its Redis topology to poll `INFO CPU` or `INFO STATS`.
+CPU usage is measured as a percentage of one CPU core and network load in KiB/s.
+Sampling leaves subscription placement and topology recovery unchanged.
+
+Set `metrics_level: full` to export the seven group-level series under `redis-pubsub.balancing`:
+`nodes.total`, `nodes.valid`, `poll-errors`, `load.min`, `load.max`, `load.average` and
+`load.max-age-seconds`. Only fresh samples contribute to load aggregates. The `basic` and `"off"`
+levels omit load diagnostics.
+
 ----------
 
 @htmlonly <div class="bottom-nav"> @endhtmlonly

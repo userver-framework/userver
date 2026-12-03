@@ -19,6 +19,7 @@
 #include <storages/redis/impl/command.hpp>
 #include <storages/redis/impl/redis.hpp>
 #include <storages/redis/impl/sentinel_impl.hpp>
+#include <storages/redis/impl/subscription_load_monitor.hpp>
 #include <storages/redis/impl/subscription_storage.hpp>
 
 #include "command_control_impl.hpp"
@@ -107,6 +108,7 @@ Sentinel::Sentinel(
       testsuite_redis_control_(testsuite_redis_control),
       is_in_cluster_mode_(creation_config.key_shard_factory.IsClusterStrategy()),
       per_channel_stats_enabled_(creation_config.per_channel_stats_enabled),
+      subscription_balancing_settings_(creation_config.subscription_balancing),
       subscriber_default_command_control_(secdist_default_subscription_command_control_)
 {
     config_default_command_control_.Set(std::make_shared<CommandControl>(secdist_default_command_control_));
@@ -139,6 +141,7 @@ Sentinel::Sentinel(
     });
     if (enable_subscriptions) {
         InitSubscriptionStorage(shards);
+        InitLoadMonitor();
     }
 }
 
@@ -210,6 +213,9 @@ std::shared_ptr<Sentinel> Sentinel::CreateSentinel(
 
 void Sentinel::Stop() noexcept {
     if (impl_) {
+        if (load_monitor_) {
+            load_monitor_->Stop();
+        }
         if (subscription_storage_) {
             subscription_storage_->Stop();
         }

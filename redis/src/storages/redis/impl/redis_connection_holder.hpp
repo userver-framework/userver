@@ -93,7 +93,7 @@ public:
     bool IsReady(ConnectionKind kind = ConnectionKind::kCommand) const noexcept;
 
     // NOLINTNEXTLINE(misc-non-private-member-variables-in-classes)
-    boost::signals2::signal<void(Redis::State)> signal_state_change;
+    boost::signals2::signal<void(ConnectionKind, Redis::State)> signal_state_change;
 
 private:
     struct ConnectionState;
@@ -105,7 +105,7 @@ private:
     /// Checks if redis connected. If not recreate connection
     void EnsureConnected();
 
-    void OnStateChanged(ConnectionState& connection, Redis::State state);
+    void OnStateChanged(ConnectionKind kind, ConnectionState& connection, Redis::State state);
 
     std::optional<CommandsBufferingSettings> commands_buffering_settings_;
     ReplicationMonitoringSettings replication_monitoring_settings_;

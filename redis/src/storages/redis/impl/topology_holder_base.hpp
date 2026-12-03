@@ -8,6 +8,7 @@
 #include <storages/redis/impl/redis.hpp>
 #include <storages/redis/impl/redis_stats.hpp>
 #include <storages/redis/impl/shard.hpp>
+#include <userver/compiler/impl/lifetime.hpp>
 #include <userver/storages/redis/health_check_param.hpp>
 
 #include <userver/storages/redis/base.hpp>
@@ -42,7 +43,8 @@ public:
     virtual void SetRetryBudgetSettings(const utils::RetryBudgetSettings& settings) = 0;
     virtual void SetConnectionInfo(const std::vector<ConnectionInfoInt>& info_array) = 0;
 
-    virtual boost::signals2::signal<void(HostPort, Redis::State)>& GetSignalNodeStateChanged() = 0;
+    virtual boost::signals2::signal<void(HostPort, ConnectionKind, Redis::State)>& GetSignalNodeStateChanged()
+        USERVER_IMPL_LIFETIME_BOUND = 0;
     virtual boost::signals2::signal<void(size_t)>& GetSignalTopologyChanged() = 0;
     virtual void UpdateCredentials(const Credentials& credentials) = 0;
     virtual Credentials GetCredentials() = 0;

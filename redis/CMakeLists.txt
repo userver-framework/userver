@@ -23,6 +23,7 @@ userver_module(
 set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/src/storages/redis/impl/redis.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/storages/redis/impl/subscription_rebalance_scheduler.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/storages/redis/impl/subscription_load_monitor.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/src/storages/redis/impl/ev_thread/thread.cpp
     PROPERTIES COMPILE_FLAGS -fno-strict-aliasing
 )

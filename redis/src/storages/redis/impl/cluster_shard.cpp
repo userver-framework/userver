@@ -355,34 +355,58 @@ ClusterShard::RedisPtr GetRedisIfAvailable(
     return ret;
 }
 
+template <typename Visitor>
+void VisitAvailableSubscriptionNodes(
+    const ClusterShard::RedisConnectionPtr& master,
+    const std::vector<ClusterShard::RedisConnectionPtr>& replicas,
+    bool with_master,
+    const CommandControlImpl& cc,
+    Visitor visit
+) {
+    const auto visit_if_available = [&](const ClusterShard::RedisConnectionPtr& holder) {
+        if (const auto redis = GetRedisIfAvailable(holder, cc)) {
+            visit(holder, redis->GetServerId());
+            return !cc.force_server_id.IsAny();
+        }
+        return false;
+    };
+    if (with_master && visit_if_available(master)) {
+        return;
+    }
+    for (const auto& replica : replicas) {
+        if (visit_if_available(replica)) {
+            return;
+        }
+    }
+}
+
 }  // namespace
 
 ClusterShard::ServersWeighted ClusterShard::GetAvailableServersWeighted(
     bool with_master,
     const CommandControl& command_control
 ) const {
-    ClusterShard::ServersWeighted ret;
-    const CommandControlImpl cc{command_control};
+    ServersWeighted weights;
+    VisitAvailableSubscriptionNodes(
+        master_,
+        replicas_,
+        with_master,
+        CommandControlImpl{command_control},
+        [&](const auto&, ServerId id) { weights.emplace(id, 1); }
+    );
+    return weights;
+}
 
-    if (with_master && master_) {
-        if (const auto redis = GetRedisIfAvailable(master_, cc)) {
-            ret.emplace(redis->GetServerId(), 1);
-            if (!cc.force_server_id.IsAny() && !ret.empty()) {
-                return ret;
-            }
-        }
-    }
-
-    for (const auto& replica_connection : replicas_) {
-        if (const auto redis = GetRedisIfAvailable(replica_connection, cc)) {
-            ret.emplace(redis->GetServerId(), 1);
-            if (!cc.force_server_id.IsAny() && !ret.empty()) {
-                return ret;
-            }
-        }
-    }
-
-    return ret;
+std::vector<ClusterShard::RedisConnectionPtr> ClusterShard::GetSubscriptionLoadNodes() const {
+    std::vector<RedisConnectionPtr> nodes;
+    VisitAvailableSubscriptionNodes(
+        master_,
+        replicas_,
+        /*with_master=*/true,
+        CommandControlImpl{{}},
+        [&](const auto& holder, ServerId) { nodes.push_back(holder); }
+    );
+    return nodes;
 }
 
 }  // namespace storages::redis::impl

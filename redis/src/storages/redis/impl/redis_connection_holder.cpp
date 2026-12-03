@@ -167,7 +167,7 @@ void RedisConnectionHolder::CreateConnection(ConnectionKind kind, ConnectionStat
                     return;
                 }
                 try {
-                    holder->OnStateChanged(*connection, state);
+                    holder->OnStateChanged(kind, *connection, state);
                 } catch (const std::exception& ex) {
                     LOG_ERROR() << "Failed to process Redis state change: " << ex;
                 }
@@ -186,7 +186,7 @@ void RedisConnectionHolder::CreateConnection(ConnectionKind kind, ConnectionStat
     connection.redis.Assign(std::move(instance));
 }
 
-void RedisConnectionHolder::OnStateChanged(ConnectionState& connection, Redis::State state) {
+void RedisConnectionHolder::OnStateChanged(ConnectionKind kind, ConnectionState& connection, Redis::State state) {
     UASSERT(ev_thread_.IsInEvThread());
     auto readiness = connection.readiness.ReadCopy();
     switch (state) {
@@ -208,7 +208,7 @@ void RedisConnectionHolder::OnStateChanged(ConnectionState& connection, Redis::S
     }
 
     connection.readiness.Assign(std::move(readiness));
-    signal_state_change(state);
+    signal_state_change(kind, state);
 }
 
 void RedisConnectionHolder::SetReplicationMonitoringSettings(ReplicationMonitoringSettings settings) {

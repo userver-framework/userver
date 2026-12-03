@@ -90,6 +90,8 @@ public:
         const CommandControl& cc
     ) const;
 
+    std::vector<ClusterShard::RedisConnectionPtr> GetAvailableSubscriptionNodes() const;
+
 private:
     ClusterShardHostInfos infos_;
     std::array<uint16_t, kClusterHashSlots> slot_to_shard_{};

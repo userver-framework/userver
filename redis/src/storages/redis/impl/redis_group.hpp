@@ -13,6 +13,7 @@
 #include <storages/redis/impl/connection_kind.hpp>
 #include <storages/redis/impl/keyshard.hpp>
 #include <storages/redis/impl/redis_connection_defaults.hpp>
+#include <storages/redis/impl/subscription_balancing.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -37,6 +38,7 @@ struct RedisGroup {
     bool enable_subscriptions{false};
     bool per_channel_stats_enabled{true};
     bool refresh_topology_on_primary_unavailable{false};
+    SubscriptionBalancingSettings subscription_balancing{};
 };
 
 RedisGroup Parse(const yaml_config::YamlConfig& value, formats::parse::To<RedisGroup>);
@@ -55,6 +57,7 @@ struct SubscribeRedisGroup {
     uint32_t max_failed_shards{0};
     uint32_t max_failed_shards_percent{0};
     std::chrono::seconds max_disconnect_time{kDefaultMaxDisconnectTime};
+    SubscriptionBalancingSettings subscription_balancing{};
 };
 
 SubscribeRedisGroup Parse(const yaml_config::YamlConfig& value, formats::parse::To<SubscribeRedisGroup>);
@@ -85,6 +88,7 @@ struct SentinelStaticConfig {
     bool per_channel_stats_enabled{true};
     std::optional<CommandControl> subscription_command_control{};
     bool refresh_topology_on_primary_unavailable{false};
+    SubscriptionBalancingSettings subscription_balancing{};
 };
 
 /// @brief Helper: build a SentinelStaticConfig from a RedisGroup.
@@ -106,7 +110,9 @@ inline SentinelStaticConfig MakeSentinelStaticConfig(
         group.enable_subscriptions ? ConnectionMode::kCommandsAndSubscriptions : ConnectionMode::kCommands,
         group.per_channel_stats_enabled
     };
+    config.subscription_balancing = group.subscription_balancing;
     if (subscribe_group) {
+        config.subscription_balancing = subscribe_group->subscription_balancing;
         config.connection_mode = ConnectionMode::kCommandsAndSubscriptions;
         config.per_channel_stats_enabled = subscribe_group->per_channel_stats_enabled;
         config.subscription_command_control.emplace()
@@ -120,7 +126,7 @@ inline SentinelStaticConfig MakeSentinelStaticConfig(
 inline SentinelStaticConfig MakeSentinelStaticConfig(const SubscribeRedisGroup& group) {
     CommandControl cc{};
     cc.allow_reads_from_master = group.allow_reads_from_master;
-    return SentinelStaticConfig{
+    auto config = SentinelStaticConfig{
         group.db,
         KeyShardFactory{group.sharding_strategy},
         cc,
@@ -132,6 +138,8 @@ inline SentinelStaticConfig MakeSentinelStaticConfig(const SubscribeRedisGroup& 
         ConnectionMode::kSubscriptions,
         group.per_channel_stats_enabled
     };
+    config.subscription_balancing = group.subscription_balancing;
+    return config;
 }
 
 }  // namespace storages::redis::impl

@@ -260,8 +260,8 @@ void SentinelTopologyHolder::SetConnectionInfo(const std::vector<ConnectionInfoI
     sentinels_->SetConnectionInfo(info_array);
 }
 
-boost::signals2::signal<void(SentinelTopologyHolder::HostPort, Redis::State)>&
-SentinelTopologyHolder::GetSignalNodeStateChanged() {
+boost::signals2::signal<void(SentinelTopologyHolder::HostPort, ConnectionKind, Redis::State)>&
+SentinelTopologyHolder::GetSignalNodeStateChanged() USERVER_IMPL_LIFETIME_BOUND {
     return signal_node_state_change_;
 }
 
@@ -336,13 +336,14 @@ void SentinelTopologyHolder::CreateInstancesAndUpdateTopology() {
         if (!node) {
             auto instance = CreateRedisInstance(host_port);
             const auto callback_token = GetCallbackToken();
-            instance->signal_state_change.connect([host_port, this, callback_token](redis::RedisState state) {
-                if (!AreCallbacksEnabled(callback_token)) {
-                    return;
-                }
-                GetSignalNodeStateChanged()(host_port, state);
-                readiness_event_.Send();
-            });
+            instance->signal_state_change
+                .connect([host_port, this, callback_token](ConnectionKind kind, redis::RedisState state) {
+                    if (!AreCallbacksEnabled(callback_token)) {
+                        return;
+                    }
+                    GetSignalNodeStateChanged()(host_port, kind, state);
+                    readiness_event_.Send();
+                });
             nodes_.Insert(host_port, instance);
         }
         for (const auto& replica : i.slaves) {
@@ -351,13 +352,14 @@ void SentinelTopologyHolder::CreateInstancesAndUpdateTopology() {
             if (!node) {
                 auto instance = CreateRedisInstance(host_port);
                 const auto callback_token = GetCallbackToken();
-                instance->signal_state_change.connect([host_port, this, callback_token](redis::RedisState state) {
-                    if (!AreCallbacksEnabled(callback_token)) {
-                        return;
-                    }
-                    GetSignalNodeStateChanged()(host_port, state);
-                    readiness_event_.Send();
-                });
+                instance->signal_state_change
+                    .connect([host_port, this, callback_token](ConnectionKind kind, redis::RedisState state) {
+                        if (!AreCallbacksEnabled(callback_token)) {
+                            return;
+                        }
+                        GetSignalNodeStateChanged()(host_port, kind, state);
+                        readiness_event_.Send();
+                    });
                 nodes_.Insert(host_port, instance);
             }
         }

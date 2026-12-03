@@ -1,9 +1,11 @@
 #include <chrono>
 #include <userver/testsuite/testsuite_support.hpp>
 #include <userver/utest/using_namespace_userver.hpp>  // IWYU pragma: keep
+#include <utility>
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -16,6 +18,7 @@
 #include <userver/formats/json/value.hpp>
 #include <userver/formats/serialize/common_containers.hpp>
 #include <userver/server/handlers/http_handler_base.hpp>
+#include <userver/server/handlers/server_monitor.hpp>
 #include <userver/server/handlers/tests_control.hpp>
 #include <userver/storages/redis/client.hpp>
 #include <userver/storages/redis/command_control.hpp>
@@ -64,6 +67,7 @@ private:
     std::array<storages::redis::SubscriptionToken, kInputChannelsCount> tokens_;
     std::array<storages::redis::SubscriptionToken, kInputChannelsCount> sharded_tokens_;
 
+    std::vector<storages::redis::SubscriptionToken> load_balanced_tokens_;
     utils::PeriodicTask publisher_task_;
 };
 
@@ -91,6 +95,23 @@ ReadStoreReturn::ReadStoreReturn(const components::ComponentConfig& config, cons
         sharded_tokens_[i] = redis_subscribe_client_->Ssubscribe(channel_name, callback);
     }
 
+    for (const auto& [suffix, db] : {
+             std::pair{"cpu", "redis-cluster-load-cpu"},
+             std::pair{"unified_net", "redis-cluster-load-unified-net"},
+             std::pair{"shared_cpu", "redis-cluster-load-shared-cpu"},
+         })
+    {
+        const auto client = context.FindComponent<components::Redis>("key-value-database").GetSubscribeClient(db);
+        for (size_t i = 0; i < kInputChannelsCount; ++i) {
+            load_balanced_tokens_.push_back(client->Subscribe(fmt::format("load_{}_channel@{}", suffix, i), callback));
+            load_balanced_tokens_.push_back(client->Ssubscribe(fmt::format("load_{}_sharded@{}", suffix, i), callback));
+        }
+        load_balanced_tokens_.push_back(client->Psubscribe(
+            fmt::format("load_{}_pattern@*", suffix),
+            [callback](const auto&, const auto& channel, const auto& data) { callback(channel, data); }
+        ));
+    }
+
     const utils::PeriodicTask::Settings settings(std::chrono::milliseconds(1000));
     publisher_task_.Start("publisher", settings, [this] {
         redis_client_->Publish(
@@ -104,6 +125,9 @@ ReadStoreReturn::ReadStoreReturn(const components::ComponentConfig& config, cons
 
 ReadStoreReturn::~ReadStoreReturn() {
     publisher_task_.Stop();
+    for (auto& token : load_balanced_tokens_) {
+        token.Unsubscribe();
+    }
     for (auto& token : tokens_) {
         token.Unsubscribe();
     }
@@ -214,6 +238,7 @@ int main(int argc, char* argv[]) {
             .Append<components::Redis>("key-value-database")
             .Append<components::TestsuiteSupport>()
             .Append<server::handlers::TestsControl>()
+            .Append<server::handlers::ServerMonitor>()
             .Append<clients::dns::Component>();
     return utils::DaemonMain(argc, argv, component_list);
 }

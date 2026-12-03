@@ -15,6 +15,7 @@ RedisGroup Parse(const yaml_config::YamlConfig& value, formats::parse::To<RedisG
     config.sharding_strategy =
         storages::redis::ToShardingStrategy(value["sharding_strategy"].As<std::string>("KeyShardTaximeterCrc32"));
     config.allow_reads_from_master = value["allow_reads_from_master"].As<bool>(false);
+    config.subscription_balancing = value["subscription_balancing"].As<SubscriptionBalancingSettings>({});
     config.enable_subscriptions = value["enable_subscriptions"].As<bool>(false);
     config.per_channel_stats_enabled = value["per_channel_statistics"].As<bool>(true);
     config.topology_update_method =
@@ -41,6 +42,7 @@ SubscribeRedisGroup Parse(const yaml_config::YamlConfig& value, formats::parse::
     config.allow_reads_from_master = value["allow_reads_from_master"].As<bool>(false);
     config.topology_update_method =
         storages::redis::ToTopologyUpdateMethod(value["topology_update_method"].As<std::string>("cluster_slots"));
+    config.subscription_balancing = value["subscription_balancing"].As<SubscriptionBalancingSettings>({});
     config.per_channel_stats_enabled = value["per_channel_statistics"].As<bool>(true);
     config.required_mode = storages::redis::Parse(
         value["required"].As<std::string>("no_wait"),

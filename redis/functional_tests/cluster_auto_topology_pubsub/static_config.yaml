@@ -15,6 +15,18 @@ components_manager:
               - config_name: redis-cluster
                 db: redis-cluster2
                 sharding_strategy: RedisCluster
+              - config_name: redis-cluster
+                db: redis-cluster-load-unified-net
+                sharding_strategy: RedisCluster
+                enable_subscriptions: true
+                subscription_balancing:
+                    strategy: by_net_load
+                    metrics_level: full
+                    load_poll_interval: 100ms
+                    load_max_age: 1s
+              - config_name: redis-cluster
+                db: redis-cluster-load-shared-cpu
+                sharding_strategy: RedisCluster
             subscribe_groups:
               - config_name: redis-cluster
                 db: redis-cluster-subscribe
@@ -22,6 +34,22 @@ components_manager:
               - config_name: redis-cluster
                 db: redis-cluster-subscribe2
                 sharding_strategy: RedisCluster
+              - config_name: redis-cluster
+                db: redis-cluster-load-cpu
+                sharding_strategy: RedisCluster
+                subscription_balancing:
+                    strategy: by_cpu_load
+                    metrics_level: full
+                    load_poll_interval: 100ms
+                    load_max_age: 1s
+              - config_name: redis-cluster
+                db: redis-cluster-load-shared-cpu
+                sharding_strategy: RedisCluster
+                subscription_balancing:
+                    strategy: by_cpu_load
+                    metrics_level: full
+                    load_poll_interval: 100ms
+                    load_max_age: 1s
             thread_pools:
                 redis_thread_pool_size: 2
                 sentinel_thread_pool_size: 1
@@ -51,6 +79,15 @@ components_manager:
             listener:
                 port: 8187
                 task_processor: main-task-processor
+            listener-monitor:
+                port: $monitor-server-port
+                port#fallback: 8086
+                task_processor: main-task-processor
+
+        handler-server-monitor:
+            path: /service/monitor
+            method: GET
+            task_processor: main-task-processor
         logging:
             fs-task-processor: fs-task-processor
             loggers:

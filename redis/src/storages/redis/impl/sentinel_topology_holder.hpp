@@ -6,6 +6,7 @@
 #include <storages/redis/impl/connection_kind.hpp>
 #include <storages/redis/impl/shard.hpp>
 #include <storages/redis/impl/topology_holder_base.hpp>
+#include <userver/compiler/impl/lifetime.hpp>
 #include <userver/engine/pulse_event.hpp>
 #include <userver/rcu/rcu.hpp>
 #include <userver/storages/redis/redis_state.hpp>
@@ -70,7 +71,8 @@ public:
 
     void SetConnectionInfo(const std::vector<ConnectionInfoInt>& info_array) override;
 
-    boost::signals2::signal<void(HostPort, Redis::State)>& GetSignalNodeStateChanged() override;
+    boost::signals2::signal<void(HostPort, ConnectionKind, Redis::State)>& GetSignalNodeStateChanged()
+        USERVER_IMPL_LIFETIME_BOUND override;
 
     boost::signals2::signal<void(size_t)>& GetSignalTopologyChanged() override;
 
@@ -121,7 +123,7 @@ private:
     ReplicationMonitoringSettings monitoring_settings_;
     utils::RetryBudgetSettings retry_budget_settings_;
 
-    boost::signals2::signal<void(HostPort, Redis::State)> signal_node_state_change_;
+    boost::signals2::signal<void(HostPort, ConnectionKind, Redis::State)> signal_node_state_change_;
     boost::signals2::signal<void(size_t shards_count)> signal_topology_changed_;
     std::shared_ptr<std::atomic<bool>> update_topology_flag_{std::make_shared<std::atomic<bool>>(false)};
     std::shared_ptr<utils::ScopeGuard> update_topology_guard_;
