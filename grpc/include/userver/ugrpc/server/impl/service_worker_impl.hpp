@@ -17,6 +17,7 @@
 
 #include <userver/engine/async.hpp>
 #include <userver/engine/impl/detach.hpp>
+#include <userver/engine/impl/handoff_scope.hpp>
 #include <userver/engine/task/cancel.hpp>
 #include <userver/engine/task/current_task.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
@@ -155,6 +156,8 @@ public:
                 intrusive_ptr_release(&call);
             });
 
+            // The EventEngine callback returns soon, so its worker can run the handler next.
+            const engine::impl::HandoffScope handoff_scope;
             auto process_call_task = engine::AsyncNoTracing(
                 method_data_.service_data.internals.task_processor,
                 [this, &call, overloaded_guard = std::move(overloaded_guard)]() mutable {
