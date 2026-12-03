@@ -1,6 +1,7 @@
 #include <storages/mongo/features.hpp>
 #include <storages/mongo/util_mongotest.hpp>
 
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <optional>
@@ -17,6 +18,8 @@
 #include <storages/mongo/cdriver/pool_impl.hpp>
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/dynamic_config/storage_mock.hpp>
+#include <userver/engine/deadline.hpp>
+#include <userver/engine/sleep.hpp>
 #include <userver/engine/task/cancel.hpp>
 #include <userver/utils/algo.hpp>
 #include <userver/utils/resource_scopes.hpp>
@@ -26,6 +29,7 @@
 #include <userver/storages/mongo/exception.hpp>
 #include <userver/storages/mongo/mongo_error.hpp>
 #include <userver/storages/mongo/operators.hpp>
+#include <userver/storages/mongo/options.hpp>
 #include <userver/storages/mongo/transaction.hpp>
 #include <userver/utest/utest.hpp>
 
@@ -147,6 +151,18 @@ void ExpectUnknownCommitResult(storages::mongo::Transaction& transaction) {
     );
 }
 
+bool WaitUntilVisibleWithMajorityReadConcern(const Collection& collection, const bson::Document& filter) {
+    constexpr auto kReplicationPollInterval = std::chrono::milliseconds{10};
+    const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+    while (!deadline.IsReached()) {
+        if (collection.FindOne(filter, options::ReadConcern::kMajority)) {
+            return true;
+        }
+        engine::SleepFor(kReplicationPollInterval);
+    }
+    return false;
+}
+
 }  // namespace
 
 UTEST_F(MongoTransaction, ConnectionStringChangesDatabaseBeforeTransactionStarts) {
@@ -247,14 +263,18 @@ UTEST_F(MongoTransaction, CommitCanBeRetriedAfterWriteConcernFailure) {
 
     const PausedMongoSecondary secondary;
     auto pool = MakePool(database_name, {});
-    // Pausing one secondary makes this acknowledgement count time out at commit.
+    // The first commit requires every replica, including the paused secondary.
     pool.SetConnectionString(secondary.MakeCommitTimeoutUri(database_name));
     auto transaction = pool.BeginTransaction();
     auto collection = transaction.GetCollection(collection_name);
     collection.UpdateOne(bson::MakeDoc("_id", 1), bson::MakeDoc(operators::kInc, bson::MakeDoc("value", 1)));
 
     ExpectUnknownCommitResult(transaction);
-    UEXPECT_NO_THROW(transaction.Commit());
+
+    const auto updated = bson::MakeDoc("_id", 1, "value", 1);
+    ASSERT_TRUE(WaitUntilVisibleWithMajorityReadConcern(regular_collection, updated)
+    ) << "The update did not become visible with majority read concern";
+    UASSERT_NO_THROW(transaction.Commit());
     EXPECT_EQ(transaction.GetState(), Transaction::State::kCommitted);
 
     const auto document = regular_collection.FindOne(bson::MakeDoc("_id", 1));

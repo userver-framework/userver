@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 import pytest_userver.utils.sync as sync
 import redis
@@ -105,19 +107,22 @@ async def test_publisher(
     service_client, redis_store, redis_standalone_store, redis_cluster_store, redis_type, redis_group_mode
 ):
     store = {'sentinel': redis_store, 'standalone': redis_standalone_store, 'cluster': redis_cluster_store}[redis_type]
-    assert await _validate_pubsub(store, service_client, 'ready', redis_type)
-    p = store.pubsub()
-    p.subscribe('output-channel')
-    path = '/publisher' if redis_type == 'sentinel' else f'/{redis_type}-publisher'
-    response = await service_client.get(f'{path}?message=hello')
-    assert response.status == 200
-    assert response.json() == {'value': 'hello', 'shared_sentinel': redis_group_mode != 'separate'}
+    channel = f'output-channel-{uuid.uuid4().hex}'
+    with store.pubsub() as pubsub:
+        pubsub.subscribe(channel)
 
-    def get_message(p):
-        for i in range(15):
-            message = p.get_message(timeout=1.0)
-            if message and message['type'] == 'message':
-                return message['data'].decode()
-        return None
+        async def _receive(message_type):
+            message = pubsub.get_message()
+            if message is None or message['type'] != message_type:
+                raise sync.NotReady()
+            return message['data']
 
-    assert get_message(p) == 'hello'
+        subscription_count = await sync.wait_until(lambda: _receive('subscribe'))
+        assert subscription_count == 1
+
+        path = '/publisher' if redis_type == 'sentinel' else f'/{redis_type}-publisher'
+        response = await service_client.get(path, params={'channel': channel, 'message': 'hello'})
+        assert response.status == 200
+        assert response.json() == {'value': 'hello', 'shared_sentinel': redis_group_mode != 'separate'}
+        payload = await sync.wait_until(lambda: _receive('message'))
+        assert payload == b'hello'

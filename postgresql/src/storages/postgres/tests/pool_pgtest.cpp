@@ -1,10 +1,13 @@
 #include <storages/postgres/tests/util_pgtest.hpp>
 
+#include <chrono>
+#include <cstddef>
 #include <vector>
 
 #include <userver/utest/utest.hpp>
 
 #include <userver/engine/async.hpp>
+#include <userver/engine/deadline.hpp>
 #include <userver/engine/mutex.hpp>
 #include <userver/engine/sleep.hpp>
 
@@ -27,6 +30,8 @@ namespace storages::postgres::detail {
 class ConnectionPoolTestHelper final {
 public:
     static void MaintainConnections(ConnectionPool& pool) { pool.MaintainConnections(); }
+
+    static void StopMaintainTask(ConnectionPool& pool) { pool.StopMaintainTask(); }
 
     static std::size_t GetCancelLimit(ConnectionPool& pool) { return pool.cancel_limit_.GetMaxSizeApprox(); }
 };
@@ -103,6 +108,18 @@ void WaitForPoolSize(const std::shared_ptr<pg::detail::ConnectionPool>& pool, st
     }
 
     FAIL() << "Timed out waiting for pool size " << expected_size;
+}
+
+void WaitForFailedConnectionAttempts(const pg::detail::ConnectionPool& pool, std::size_t expected_attempts) {
+    constexpr auto kStep = std::chrono::milliseconds{20};
+    const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+    while (!deadline.IsReached()) {
+        const auto& stats = pool.GetStatistics().connection;
+        if (stats.active == 0 && stats.error_total.Load() >= expected_attempts) {
+            return;
+        }
+        engine::SleepFor(kStep);
+    }
 }
 
 pg::Rate TriggerCleanupWithExpiredInheritedDeadline(const std::shared_ptr<pg::detail::ConnectionPool>& pool) {
@@ -315,6 +332,7 @@ UTEST_P(PostgrePool, PoolInitialSizeExceedMaxSize) {
 }
 
 UTEST_P(PostgrePool, PoolServerUnavailable) {
+    constexpr auto kExpectedAttempts = 2;
     std::shared_ptr<pg::detail::ConnectionPool> pool;
     UASSERT_NO_THROW(
         pool = pg::detail::ConnectionPool::Create(
@@ -334,11 +352,16 @@ UTEST_P(PostgrePool, PoolServerUnavailable) {
             std::make_shared<utils::statistics::MetricsStorage>()
         )
     );
+    // Count only the warm-up attempt and the attempt started by Acquire.
+    pg::detail::ConnectionPoolTestHelper::StopMaintainTask(*pool);
     UEXPECT_THROW(const pg::detail::ConnectionPtr conn = pool->Acquire(MakeDeadline()), pg::PoolError) << "Empty pool";
-    const auto& stats = pool->GetStatistics();
-    EXPECT_EQ(stats.connection.open_total.Load(), 2);
-    EXPECT_EQ(0, stats.connection.active);
-    EXPECT_EQ(stats.connection.error_total.Load(), 2);
+
+    WaitForFailedConnectionAttempts(*pool, kExpectedAttempts);
+
+    const auto& stats = pool->GetStatistics().connection;
+    EXPECT_EQ(stats.open_total.Load(), kExpectedAttempts);
+    EXPECT_EQ(stats.active, 0);
+    EXPECT_EQ(stats.error_total.Load(), kExpectedAttempts);
 }
 
 UTEST_P(PostgrePool, PoolTransaction) {

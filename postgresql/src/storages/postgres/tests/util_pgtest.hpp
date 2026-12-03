@@ -9,6 +9,7 @@
 
 #include <userver/concurrent/background_task_storage_fwd.hpp>
 #include <userver/engine/async.hpp>
+#include <userver/engine/io/socket.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/logging/logger.hpp>
 
@@ -68,9 +69,10 @@ protected:
 
     static storages::postgres::Dsn GetDsnFromEnv();
     static storages::postgres::DsnList GetDsnListFromEnv();
-    static storages::postgres::Dsn GetUnavailableDsn();
     static engine::TaskProcessor& GetTaskProcessor();
     static concurrent::BackgroundTaskStorageCore& GetTaskStorage();
+
+    storages::postgres::Dsn GetUnavailableDsn();
 
     static storages::postgres::detail::ConnectionPtr MakeConnection(
         const storages::postgres::Dsn& dsn,
@@ -80,6 +82,9 @@ protected:
 
     static void CheckConnection(const storages::postgres::detail::ConnectionPtr& conn);
     static void FinalizeConnection(storages::postgres::detail::ConnectionPtr conn);
+
+private:
+    engine::io::Socket unavailable_socket_;
 };
 
 class PostgreConnectionBaseFixture : public PostgreSQLBase {

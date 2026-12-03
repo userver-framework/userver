@@ -22,6 +22,7 @@
 #include <userver/storages/redis/command_options.hpp>
 #include <userver/storages/redis/component.hpp>
 #include <userver/storages/redis/subscribe_client.hpp>
+#include <userver/storages/redis/wait_connected_mode.hpp>
 #include <userver/storages/secdist/component.hpp>
 #include <userver/storages/secdist/provider_component.hpp>
 #include <userver/utils/daemon_run.hpp>
@@ -160,7 +161,11 @@ private:
 Publisher::Publisher(const components::ComponentConfig& config, const components::ComponentContext& context)
     : server::handlers::HttpHandlerBase(config, context),
       redis_client_{
-          context.FindComponent<components::Redis>("key-value-database").GetClient(config["db"].As<std::string>())
+          context.FindComponent<components::Redis>("key-value-database")
+              .GetClient(
+                  config["db"].As<std::string>(),
+                  {.mode = storages::redis::WaitConnectedMode::kMaster, .throw_on_fail = true}
+              )
       }
 {
     const auto& subscribe_client =
@@ -173,12 +178,13 @@ Publisher::Publisher(const components::ComponentConfig& config, const components
 
 std::string Publisher::HandleRequestThrow(const server::http::HttpRequest& request, server::request::RequestContext&)
     const {
+    const auto& channel = request.GetArg("channel");
     const auto& message = request.GetArg("message");
-    redis_client_->Set("pubsub-command-key", message, {}).Get();
+    redis_client_->Set(channel, message, {}).Get();
     storages::redis::CommandControl cc;
     cc.force_request_to_master = true;
-    const auto stored = redis_client_->Get("pubsub-command-key", cc).Get();
-    redis_client_->Publish("output-channel", message, {});
+    const auto stored = redis_client_->Get(channel, cc).Get();
+    redis_client_->Publish(channel, message, {});
     formats::json::ValueBuilder result;
     result["value"] = stored.value();
     result["shared_sentinel"] = shared_sentinel_;
