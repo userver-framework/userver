@@ -2,8 +2,6 @@
 
 #include <fmt/format.h>
 
-#include <boost/algorithm/string/trim.hpp>
-
 #include <userver/formats/bson/exception.hpp>
 #include <userver/logging/log_helper.hpp>
 #include <userver/utils/datetime.hpp>
@@ -97,7 +95,7 @@ Decimal128::Decimal128(const bson_decimal128_t& decimal)
 std::string Decimal128::ToString() const {
     std::string result(BSON_DECIMAL128_STRING, '\0');
     bson_decimal128_to_string(&decimal_, result.data());
-    boost::algorithm::trim_right_if(result, [](char c) { return !c; });
+    result.resize(result.find_last_not_of('\0') + 1);
     return result;
 }
 

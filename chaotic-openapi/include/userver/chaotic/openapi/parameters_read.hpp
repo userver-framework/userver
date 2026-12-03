@@ -2,6 +2,10 @@
 
 #include <concepts>
 #include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -10,7 +14,7 @@
 #include <userver/server/handlers/exceptions.hpp>
 #include <userver/server/http/http_request.hpp>
 #include <userver/utils/from_string.hpp>
-#include <userver/utils/function_ref.hpp>
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -104,21 +108,18 @@ struct ParameterParser<TrivialParameterBase<RawType, UserType>> {
     }
 };
 
-namespace impl {
-
-void SplitByDelimiter(std::string_view str, char delimiter, utils::function_ref<void(std::string)>);
-
-}
-
 template <In kIn, char Delimiter, typename RawType, typename UserType>
 struct ParameterParser<ArrayParameterBase<kIn, Delimiter, RawType, UserType>> {
     static auto Parse(std::string&& str_value) {
-        openapi::ParameterParser<TrivialParameterBase<RawType, UserType>> parser;
-
         std::vector<UserType> result;
-        impl::SplitByDelimiter(str_value, Delimiter, [&result, &parser](std::string str) {
-            result.emplace_back(parser.Parse(std::move(str)));
-        });
+        openapi::ParameterParser<TrivialParameterBase<RawType, UserType>> parser;
+        constexpr char kDelimiter = Delimiter;
+        const auto parts = utils::text::SplitIntoStringViewVector(str_value, std::string_view{&kDelimiter, 1});
+
+        result.reserve(parts.size());
+        for (const auto part : parts) {
+            result.emplace_back(parser.Parse(std::string{part}));
+        }
         return result;
     }
 };

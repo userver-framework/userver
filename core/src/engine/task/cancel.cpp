@@ -4,7 +4,6 @@
 #include <utility>
 
 #include <fmt/format.h>
-#include <boost/algorithm/string/replace.hpp>
 
 #include <userver/engine/exception.hpp>
 #include <userver/engine/sleep.hpp>

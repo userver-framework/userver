@@ -2,8 +2,7 @@
 
 #include <algorithm>
 #include <string>
-
-#include <boost/algorithm/string/predicate.hpp>
+#include <string_view>
 
 #include <engine/io/impl/buffer.hpp>
 
@@ -43,11 +42,11 @@ TEST(Buffer, Smoke) {
     buffer.ReportWritten(kSmallString.size());
     EXPECT_EQ(2 * kSmallString.size(), buffer.AvailableReadBytes());
     EXPECT_EQ(initial_size - 2 * kSmallString.size(), buffer.AvailableWriteBytes());
-    EXPECT_TRUE(boost::starts_with(buffer.ReadPtr(), kSmallString));
+    EXPECT_TRUE(std::string_view(buffer.ReadPtr(), buffer.AvailableReadBytes()).starts_with(kSmallString));
 
     buffer.ReportRead(kSmallString.size());
     EXPECT_EQ(kSmallString.size(), buffer.AvailableReadBytes());
-    EXPECT_TRUE(boost::starts_with(buffer.ReadPtr(), kSmallString));
+    EXPECT_TRUE(std::string_view(buffer.ReadPtr(), buffer.AvailableReadBytes()).starts_with(kSmallString));
 
     EXPECT_LT(buffer.AvailableWriteBytes(), kLargeString.size());
     buffer.Reserve(kLargeString.size());
@@ -55,10 +54,10 @@ TEST(Buffer, Smoke) {
     std::ranges::copy(kLargeString, buffer.WritePtr());
     buffer.ReportWritten(kLargeString.size());
     EXPECT_EQ(kSmallString.size() + kLargeString.size(), buffer.AvailableReadBytes());
-    EXPECT_TRUE(boost::starts_with(buffer.ReadPtr(), kSmallString));
+    EXPECT_TRUE(std::string_view(buffer.ReadPtr(), buffer.AvailableReadBytes()).starts_with(kSmallString));
     buffer.ReportRead(kSmallString.size());
     EXPECT_EQ(kLargeString.size(), buffer.AvailableReadBytes());
-    EXPECT_TRUE(boost::starts_with(buffer.ReadPtr(), kLargeString));
+    EXPECT_TRUE(std::string_view(buffer.ReadPtr(), buffer.AvailableReadBytes()).starts_with(kLargeString));
     buffer.ReportRead(kLargeString.size());
     EXPECT_EQ(0, buffer.AvailableReadBytes());
 }

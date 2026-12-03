@@ -2,8 +2,6 @@
 
 #include <array>
 
-#include <boost/algorithm/string/predicate.hpp>
-
 #include <userver/logging/log.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/str_icase.hpp>
@@ -242,7 +240,7 @@ bool ProcessMultipartFormDataHeader(std::string_view name, std::string_view valu
 
 bool ParseMultipartFormDataHeaders(std::string_view& body, FormDataArgInfo& arg_info, std::string_view crlf) {
     while (!body.empty()) {
-        if (boost::starts_with(body, crlf)) {
+        if (body.starts_with(crlf)) {
             break;
         }
 

@@ -5,14 +5,13 @@
 #include <optional>
 #include <string_view>
 
-#include <boost/algorithm/string/trim.hpp>
-
 #include <storages/postgres/io/pg_type_parsers.hpp>
 #include <userver/storages/postgres/exceptions.hpp>
 #include <userver/storages/postgres/io/field_buffer.hpp>
 #include <userver/storages/postgres/io/integral_types.hpp>
 #include <userver/storages/postgres/io/user_types.hpp>
 
+#include <userver/utils/assert.hpp>
 #include <userver/utils/str_icase.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -260,7 +259,8 @@ std::string NumericData::ToString() const {
             WriteDigit(res, dig, false);
         }
         // Truncate trailing zeros
-        boost::trim_right_if(res, [](auto c) { return c == '0'; });
+        UASSERT(!res.empty());
+        res.resize(res.find_last_not_of('0') + 1);
     }
     return res;
 }
@@ -364,7 +364,10 @@ void NumericData::Parse(USERVER_NAMESPACE::utils::zstring_view str) {
     ConvertDecimalToBinary(fractional_part, padding_offset, digits);
     dscale = dec_scale;
     // Trim trailing zeros
-    boost::trim_right_if(digits, [](auto c) { return c == 0; });
+    digits.erase(
+        std::find_if(digits.rbegin(), digits.rend(), [](Digit digit) { return digit != 0; }).base(),
+        digits.end()
+    );
     ndigits = digits.size();
 }
 
@@ -464,7 +467,9 @@ void NumericData::FromInt64(IntegralRepresentation rep) {
     IntegralToBinary(fractional_part, fractional_digits, digits);
 
     // Trim zero binary digits
-    boost::trim_if(digits, [](auto c) { return c == 0; });
+    const auto is_nonzero = [](Digit digit) { return digit != 0; };
+    digits.erase(std::find_if(digits.rbegin(), digits.rend(), is_nonzero).base(), digits.end());
+    digits.erase(digits.begin(), std::ranges::find_if(digits, is_nonzero));
     ndigits = digits.size();
 }
 

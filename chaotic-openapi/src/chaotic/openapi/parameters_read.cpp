@@ -2,26 +2,9 @@
 
 #include <stdexcept>
 
-#include <boost/algorithm/string/split.hpp>
-
 USERVER_NAMESPACE_BEGIN
 
 namespace chaotic::openapi {
-
-namespace impl {
-
-void SplitByDelimiter(std::string_view str, char delimiter, utils::function_ref<void(std::string)> func) {
-    for (auto it = boost::algorithm::make_split_iterator(str, boost::token_finder([delimiter](char c) {
-                                                             return c == delimiter;
-                                                         }));
-         it != decltype(it){};
-         ++it)
-    {
-        func(std::string{it->begin(), it->end()});
-    }
-}
-
-}  // namespace impl
 
 std::string ParseParameter(std::string&& str_value, parse::To<std::string>) { return std::move(str_value); }
 

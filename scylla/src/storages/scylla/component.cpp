@@ -1,7 +1,5 @@
 #include <userver/storages/scylla/component.hpp>
 
-#include <boost/algorithm/string/predicate.hpp>
-
 #include <userver/clients/dns/resolver_utils.hpp>
 #include <userver/components/component.hpp>
 #include <userver/components/statistics_storage.hpp>
@@ -71,9 +69,7 @@ Scylla::Scylla(const ComponentConfig& config, const ComponentContext& context)
     }
 
     auto section_name = config.Name();
-    if (boost::algorithm::starts_with(section_name, kStandardScyllaPrefix) &&
-        section_name.size() != kStandardScyllaPrefix.size())
-    {
+    if (section_name.starts_with(kStandardScyllaPrefix) && section_name.size() != kStandardScyllaPrefix.size()) {
         section_name = section_name.substr(kStandardScyllaPrefix.size());
     }
 

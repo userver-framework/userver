@@ -1,6 +1,6 @@
 #include <userver/ugrpc/server/impl/status_utils.hpp>
 
-#include <boost/algorithm/string.hpp>
+#include <string>
 
 #include <userver/ugrpc/impl/status_utils.hpp>
 
@@ -24,9 +24,11 @@ void TrimStatusErrorMessage(grpc::Status& status) {
         ((error_message.front() == kForbiddenBoundaryHttp2Whitespace) ||
          (error_message.back() == kForbiddenBoundaryHttp2Whitespace)))
     {
+        const auto first = error_message.find_first_not_of(kForbiddenBoundaryHttp2Whitespace);
+        const auto last = error_message.find_last_not_of(kForbiddenBoundaryHttp2Whitespace);
         status = grpc::Status{
             status.error_code(),
-            boost::trim_copy_if(error_message, [](auto c) { return c == kForbiddenBoundaryHttp2Whitespace; }),
+            first == std::string::npos ? std::string{} : error_message.substr(first, last - first + 1),
             status.error_details(),
         };
     }

@@ -1,7 +1,5 @@
 #include <userver/server/handlers/dynamic_debug_log.hpp>
 
-#include <boost/algorithm/string/split.hpp>
-
 #include <logging/dynamic_debug.hpp>
 #include <logging/split_location.hpp>
 #include <userver/components/component.hpp>

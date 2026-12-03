@@ -2,7 +2,7 @@
 
 #include <stdexcept>
 
-#include <boost/algorithm/string/split.hpp>
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -15,9 +15,7 @@ constexpr char kWildcardStart = '{';
 constexpr char kWildcardFinish = '}';
 
 std::vector<std::string> SplitBySlash(const std::string& path) {
-    std::vector<std::string> path_vec;
-    boost::split(path_vec, path, [](char c) { return c == '/'; });
-    return path_vec;
+    return utils::text::Split(path, "/", utils::text::SplitFlags::kNone);
 }
 
 std::string ExtractWildcardName(const std::string& str) {

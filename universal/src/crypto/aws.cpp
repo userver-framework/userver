@@ -4,27 +4,19 @@
 #include <chrono>
 #include <map>
 #include <stdexcept>
+#include <utility>
 
 #include <fmt/format.h>
 
 #include <userver/crypto/hash.hpp>
 #include <userver/http/common_headers.hpp>
 #include <userver/utils/datetime_light.hpp>
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
 namespace crypto::aws {
 namespace {
-
-std::string ToLowerAscii(std::string_view value) {
-    std::string result{value};
-    for (auto& c : result) {
-        if (c >= 'A' && c <= 'Z') {
-            c = static_cast<char>(c - 'A' + 'a');
-        }
-    }
-    return result;
-}
 
 std::string TrimAndCollapseSpaces(std::string_view value) {
     std::string result;
@@ -142,7 +134,11 @@ void SignRequestV4(USERVER_NAMESPACE::http::headers::HeaderMap& headers, const S
 
     std::map<std::string, std::string> headers_to_sign;
     for (const auto& [name, value] : headers) {
-        headers_to_sign[ToLowerAscii(name)] = TrimAndCollapseSpaces(value);
+        std::string canonical_name{name};
+        if (utils::text::IsAscii(name)) {
+            utils::text::AsciiToLower(canonical_name);
+        }
+        headers_to_sign[std::move(canonical_name)] = TrimAndCollapseSpaces(value);
     }
     headers_to_sign["host"] = host;
     headers_to_sign["x-amz-date"] = scope.amz_date;

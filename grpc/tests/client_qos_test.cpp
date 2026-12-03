@@ -1,7 +1,6 @@
+#include <algorithm>
 #include <chrono>
 #include <string_view>
-
-#include <boost/algorithm/cxx11/any_of.hpp>
 
 #include <userver/dynamic_config/storage_mock.hpp>
 #include <userver/engine/deadline.hpp>
@@ -285,7 +284,7 @@ UTEST_F(ClientQosValidationTest, InvalidRpcPathsProduceDetailedWarningsAndAlert)
     ASSERT_EQ(warnings.size(), 3);
 
     const auto contains_reason = [&warnings](std::string_view reason) {
-        return boost::algorithm::any_of(warnings, [reason](const auto& w) {
+        return std::ranges::any_of(warnings, [reason](const auto& w) {
             return w.GetText().find(reason) != std::string::npos;
         });
     };

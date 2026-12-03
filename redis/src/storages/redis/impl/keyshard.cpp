@@ -3,13 +3,12 @@
 
 #include <algorithm>
 #include <cassert>
-#include <vector>
 
-#include <boost/algorithm/string/split.hpp>
 #include <boost/crc.hpp>
 
 #include <userver/logging/log.hpp>
 #include <userver/utils/assert.hpp>
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -117,12 +116,11 @@ std::optional<std::string> KeyShardGpsStorageDriver::Parse(const std::string& s)
     // TODO: this copies geotracks implementation
     // need use sime single function for this, but unsure how to get dependencies
     // right
-    std::vector<std::string> parts;
-    boost::algorithm::split(parts, s, [](char c) { return c == '/'; });
+    const auto parts = utils::text::SplitIntoStringViewVector(s, "/");
     if (parts.size() != 5) {
         return std::nullopt;
     }
-    return parts[2];  // data/db/driver_id/data/bucket
+    return std::string{parts[2]};  // data/db/driver_id/data/bucket
 }
 
 std::unique_ptr<KeyShard> KeyShardFactory::operator()(size_t nshards) const {

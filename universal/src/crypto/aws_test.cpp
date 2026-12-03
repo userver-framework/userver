@@ -69,6 +69,20 @@ TEST(CryptoAwsSignRequestV4, AuthGetObject) {
     );
 }
 
+TEST(CryptoAwsSignRequestV4, AuthPreservesEntireNonAsciiHeaderName) {
+    auto headers = MakeHeaders();
+    headers.insert_or_assign("X-Amz-Meta-\xc3\x89", "data");
+
+    crypto::aws::SignRequestV4(headers, MakeSignRequest("GET", "/test.txt"));
+
+    EXPECT_EQ(
+        headers[http::headers::kAuthorization],
+        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, "
+        "SignedHeaders=X-Amz-Meta-\xc3\x89;host;x-amz-content-sha256;x-amz-date, "
+        "Signature=da92ac468b21e831a0cedfd7b2858eb9366737837e0a9b231eb1708b48c0fc5d"
+    );
+}
+
 TEST(CryptoAwsSignRequestV4, AuthPutObject) {
     auto headers = MakeHeaders();
     headers[http::headers::kDate] = "Fri, 24 May 2013 00:00:00 GMT";

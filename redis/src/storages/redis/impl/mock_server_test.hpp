@@ -22,6 +22,7 @@
 #include <storages/redis/impl/redis.hpp>
 #include <userver/storages/redis/base.hpp>
 #include <userver/storages/redis/reply.hpp>
+#include <userver/utils/str_icase.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -160,7 +161,7 @@ private:
 
     const std::string description_;
     engine::Mutex mutex_;
-    std::unordered_map<std::string, HandlerNode> handlers_;
+    std::unordered_map<std::string, HandlerNode, utils::StrIcaseHash, utils::StrIcaseEqual> handlers_;
     HandlerPtr ping_handler_;
 };
 

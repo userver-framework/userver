@@ -2,10 +2,10 @@
 
 #include <gmock/gmock.h>
 #include <llhttp.h>
-#include <boost/algorithm/string/split.hpp>
 
 #include <userver/logging/log.hpp>
 #include <userver/utest/utest.hpp>
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -142,9 +142,7 @@ int HttpConnection::DoOnMessageComplete() {
         http_request_.path.resize(qm_pos);
 
         if (!query.empty()) {
-            std::vector<std::string> query_values;
-            boost::split(query_values, query, [](char c) { return c == '&'; });
-            for (const auto& value : query_values) {
+            for (const auto value : utils::text::SplitIntoStringViewVector(query, "&")) {
                 auto eq_pos = value.find('=');
                 EXPECT_THAT(value, testing::HasSubstr("=")) << "Bad query: " << query;
                 if (eq_pos != std::string::npos) {

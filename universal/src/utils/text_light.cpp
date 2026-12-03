@@ -107,6 +107,15 @@ std::string RemoveQuotes(std::string_view str) {
 
 bool IsAscii(char ch) noexcept { return static_cast<unsigned char>(ch) <= 127; }
 
+void AsciiToLower(std::string& str) noexcept {
+    UASSERT(IsAscii(str));
+    for (auto& ch : str) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+}
+
 bool IsAsciiSpace(char ch) noexcept {
     switch (ch) {
         case ' ':

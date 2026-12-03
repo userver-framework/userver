@@ -1,24 +1,40 @@
 #include <userver/s3api/authenticators/utils.hpp>
 
+#include <algorithm>
 #include <map>
 #include <optional>
-#include <set>
 #include <sstream>
-
-#include <algorithm>
-
-#include <boost/algorithm/string.hpp>
+#include <string_view>
 
 #include <userver/clients/http/request.hpp>
 #include <userver/crypto/hash.hpp>
 #include <userver/utils/datetime_light.hpp>
-#include <userver/utils/str_icase.hpp>
+#include <userver/utils/text_light.hpp>
+#include <userver/utils/trivial_map.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
 namespace s3api::authenticators {
 
 namespace {
+
+constexpr utils::TrivialSet kSignedSubresources = [](auto selector) {
+    return selector()
+        .Case("acl")
+        .Case("lifecycle")
+        .Case("location")
+        .Case("logging")
+        .Case("notification")
+        .Case("partNumber")
+        .Case("policy")
+        .Case("requestPayment")
+        .Case("uploadId")
+        .Case("uploads")
+        .Case("versionId")
+        .Case("versioning")
+        .Case("versions")
+        .Case("website");
+};
 
 std::string RemoveExcessiveSpaces(std::string value) {
     std::ranges::replace(value, '\n', ' ');
@@ -76,10 +92,11 @@ std::string MakeStringToSign(
 
         std::ranges::copy_if(request.headers, std::back_inserter(canonical_headers), [](const auto& header) {
             static constexpr std::string_view kAmzHeader = "x-amz-";
-            auto header_start = std::string_view{header.first}.substr(0, kAmzHeader.size());
-            return utils::StrIcaseEqual{}(header_start, kAmzHeader);
+            return utils::text::ICaseStartsWith(header.first, kAmzHeader) && utils::text::IsAscii(header.first);
         });
-        std::ranges::for_each(canonical_headers, [](auto& header) { boost::to_lower(header.first); });
+        for (auto& header : canonical_headers) {
+            utils::text::AsciiToLower(header.first);
+        }
         std::ranges::sort(canonical_headers, [](const auto& header1, const auto& header2) {
             return header1.first < header2.first;
         });
@@ -96,44 +113,24 @@ std::string MakeStringToSign(
             signature << '/' + request.bucket;
         }
 
-        auto actual_subresources = std::set<std::string>{
-            "acl",
-            "lifecycle",
-            "location",
-            "logging",
-            "notification",
-            "partNumber",
-            "policy",
-            "requestPayment",
-            "uploadId",
-            "uploads",
-            "versionId",
-            "versioning",
-            "versions",
-            "website"
-        };
-
         // query
         {
             signature << '/' + request.req.substr(0, request.req.find('?'));
         }
 
         if (auto pos = request.req.find('?'); pos != std::string::npos) {
-            std::vector<std::string> subresources_strings;
-            auto query = request.req.substr(pos + 1);
-            boost::split(subresources_strings, query, [](char c) { return c == '&'; });
+            const auto query = std::string_view{request.req}.substr(pos + 1);
+            std::map<std::string_view, std::optional<std::string_view>> subresources;
+            for (const auto subresource : utils::text::SplitIntoStringViewVector(query, "&")) {
+                const auto eq_pos = subresource.find('=');
+                const auto name = subresource.substr(0, eq_pos);
 
-            std::map<std::string, std::optional<std::string>> subresources;
-            for (auto&& subresource : subresources_strings) {
-                std::optional<std::string> parameter_value = std::nullopt;
-
-                if (auto eq_pos = subresource.find('='); eq_pos != std::string::npos) {
-                    parameter_value.emplace(subresource.substr(eq_pos + 1));
-                    subresource.resize(eq_pos);
-                }
-
-                if (actual_subresources.count(subresource) != 0) {
-                    subresources.emplace(std::move(subresource), std::move(parameter_value));
+                if (kSignedSubresources.Contains(name)) {
+                    std::optional<std::string_view> parameter_value;
+                    if (eq_pos != std::string_view::npos) {
+                        parameter_value = subresource.substr(eq_pos + 1);
+                    }
+                    subresources.emplace(name, parameter_value);
                 }
             }
 

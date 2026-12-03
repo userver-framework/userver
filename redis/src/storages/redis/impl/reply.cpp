@@ -4,7 +4,6 @@
 #include <string>
 
 #include <hiredis/hiredis.h>
-#include <boost/algorithm/string/predicate.hpp>
 
 #include <userver/storages/redis/exception.hpp>
 #include <userver/tracing/span.hpp>
@@ -189,10 +188,10 @@ bool ReplyData::IsUnusableInstanceError() const {
     if (IsError()) {
         const auto& msg = GetError();
 
-        if (boost::starts_with(msg.c_str(), "MASTERDOWN ")) {
+        if (msg.starts_with("MASTERDOWN ")) {
             return true;
         }
-        if (boost::starts_with(msg.c_str(), "LOADING ")) {
+        if (msg.starts_with("LOADING ")) {
             return true;
         }
     }
@@ -204,7 +203,7 @@ bool ReplyData::IsReadonlyError() const {
     if (IsError()) {
         const auto& msg = GetError();
 
-        if (boost::starts_with(msg.c_str(), "READONLY ")) {
+        if (msg.starts_with("READONLY ")) {
             return true;
         }
     }
@@ -216,7 +215,7 @@ bool ReplyData::IsUnknownCommandError() const {
     if (IsError()) {
         const auto& msg = GetError();
 
-        if (boost::starts_with(msg.c_str(), "ERR unknown command ")) {
+        if (msg.starts_with("ERR unknown command ")) {
             return true;
         }
     }

@@ -5,7 +5,6 @@
 #include <utility>
 
 #include <fmt/format.h>
-#include <boost/algorithm/string.hpp>
 #include <pugixml.hpp>
 
 #include <userver/http/common_headers.hpp>
@@ -13,6 +12,7 @@
 #include <userver/logging/log.hpp>
 #include <userver/utils/algo.hpp>
 #include <userver/utils/exception.hpp>
+#include <userver/utils/text_light.hpp>
 
 #include <userver/s3api/authenticators/access_key.hpp>
 
@@ -38,7 +38,7 @@ void SaveMeta(clients::http::Headers& headers, const ClientImpl::Meta& meta) {
 
 void ReadMeta(const clients::http::Headers& headers, ClientImpl::Meta& meta) {
     for (const auto& [header, value] : headers) {
-        if (boost::istarts_with(header, kMeta)) {
+        if (utils::text::ICaseStartsWith(header, kMeta)) {
             meta[header.substr(kMeta.length())] = value;
         }
     }

@@ -1,3 +1,8 @@
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
 #include <userver/utest/utest.hpp>
 
 #include <userver/chaotic/io/userver/decimal64/decimal.hpp>
@@ -10,6 +15,29 @@ USERVER_NAMESPACE_BEGIN
 namespace co = chaotic::openapi;
 
 static constexpr co::Name kName{"foo"};
+
+namespace {
+
+struct IndexedArrayItem {
+    std::string value;
+    std::size_t index;
+
+    bool operator==(const IndexedArrayItem&) const = default;
+};
+
+}  // namespace
+
+namespace chaotic::openapi {
+
+template <>
+struct ParameterParser<TrivialParameterBase<std::string, IndexedArrayItem>> {
+    IndexedArrayItem Parse(std::string&& value) { return {std::move(value), next_index_++}; }
+
+private:
+    std::size_t next_index_{0};
+};
+
+}  // namespace chaotic::openapi
 
 UTEST(OpenapiParametersRead, SourceHttpRequest) {
     auto request =
@@ -71,6 +99,39 @@ UTEST(OpenapiParametersRead, TypeArrayOfString) {
         co::ReadParameter<co::ArrayParameter<co::In::kQuery, kName, ',', std::string>>(*request)
     };
     EXPECT_EQ(foo, (std::vector<std::string>{"bar", "baz"}));
+}
+
+UTEST(OpenapiParametersRead, TypeArrayOfStringKeepsEmptyElements) {
+    const auto request = server::http::HttpRequestBuilder().AddRequestArg("foo", ",one,,two,").Build();
+
+    const auto parts = co::ReadParameter<co::ArrayParameter<co::In::kQuery, kName, ',', std::string>>(*request);
+
+    EXPECT_EQ(parts, (std::vector<std::string>{"", "one", "", "two", ""}));
+}
+
+UTEST(OpenapiParametersRead, TypeArrayOfStringWithEmptyQueryValue) {
+    const auto request = server::http::HttpRequestBuilder().AddRequestArg("foo", "").Build();
+
+    const auto parts = co::ReadParameter<co::ArrayParameter<co::In::kQuery, kName, ',', std::string>>(*request);
+
+    EXPECT_EQ(parts, (std::vector<std::string>{""}));
+}
+
+UTEST(OpenapiParametersRead, TypeArrayOfStringWithNullDelimiter) {
+    const auto request = server::http::HttpRequestBuilder().AddRequestArg("foo", std::string{"a\0\0b", 4}).Build();
+
+    const auto parts = co::ReadParameter<co::ArrayParameter<co::In::kQuery, kName, '\0', std::string>>(*request);
+
+    EXPECT_EQ(parts, (std::vector<std::string>{"a", "", "b"}));
+}
+
+UTEST(OpenapiParametersRead, ReusesStatefulParserForArrayElements) {
+    using Parameter = co::ArrayParameter<co::In::kQuery, kName, ',', std::string, IndexedArrayItem>;
+    const auto request = server::http::HttpRequestBuilder().AddRequestArg("foo", "first,second").Build();
+
+    const auto parts = co::ReadParameter<Parameter>(*request);
+
+    EXPECT_EQ(parts, (std::vector<IndexedArrayItem>{{"first", 0}, {"second", 1}}));
 }
 
 UTEST(OpenapiParametersRead, TypeArrayOfUser) {

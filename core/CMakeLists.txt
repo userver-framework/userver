@@ -104,11 +104,7 @@ if(TARGET Boost::endian)
     target_link_libraries(${PROJECT_NAME} PUBLIC Boost::endian Boost::lockfree)
 endif()
 if(BOOST_CPM)
-    target_link_libraries(
-        ${PROJECT_NAME}
-        PUBLIC Boost::algorithm
-        PRIVATE Boost::exception
-    )
+    target_link_libraries(${PROJECT_NAME} PRIVATE Boost::exception)
 endif()
 
 list(

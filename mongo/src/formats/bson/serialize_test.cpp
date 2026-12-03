@@ -6,11 +6,11 @@
 #include <string>
 
 #include <fmt/format.h>
-#include <boost/algorithm/string/replace.hpp>
 
 #include <userver/formats/bson.hpp>
 #include <userver/formats/json.hpp>
 #include <userver/utest/utest.hpp>
+#include <userver/utils/regex.hpp>
 
 #include <formats/common/roundtrip_test.hpp>
 
@@ -132,10 +132,9 @@ TEST(Serialize, ToRelaxedJson) {
 }
 
 TEST(Serialize, ToLegacyJson) {
-    auto str = formats::bson::ToLegacyJsonString(kDoc).ToString();
     // legacy json uses non-standard tokens for special double values
-    boost::algorithm::replace_all(str, "inf", "0");
-    auto json = formats::json::FromString(str);
+    const auto str = formats::bson::ToLegacyJsonString(kDoc).ToString();
+    auto json = formats::json::FromString(utils::regex_replace(str, utils::regex{"inf"}, "0"));
 
     ASSERT_TRUE(json["string"].IsString());
     EXPECT_EQ("test", json["string"].As<std::string>());

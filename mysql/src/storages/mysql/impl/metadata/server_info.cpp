@@ -1,6 +1,8 @@
 #include <storages/mysql/impl/metadata/server_info.hpp>
 
-#include <boost/algorithm/string/find.hpp>
+#include <string_view>
+
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -8,12 +10,20 @@ namespace storages::mysql::impl::metadata {
 
 namespace {
 
-ServerInfo::Type ParseServerType(const std::string& server_type_str) {
+ServerInfo::Type ParseServerType(std::string_view server_type_str) {
     using Type = ServerInfo::Type;
-    if (boost::algorithm::ifind_first(server_type_str, "mysql")) {
+    const auto contains = [server_type_str](std::string_view name) {
+        for (auto suffix = server_type_str; suffix.size() >= name.size(); suffix.remove_prefix(1)) {
+            if (utils::text::ICaseStartsWith(suffix, name)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    if (contains("mysql")) {
         return Type::kMySQL;
     }
-    if (boost::algorithm::ifind_first(server_type_str, "mariadb")) {
+    if (contains("mariadb")) {
         return Type::kMariaDB;
     }
 

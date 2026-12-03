@@ -1,6 +1,7 @@
 #include <userver/engine/io/buffered.hpp>
 
-#include <boost/algorithm/string/trim.hpp>
+#include <algorithm>
+#include <cstdio>
 
 #include <engine/io/impl/buffer.hpp>
 #include <userver/engine/io/exception.hpp>
@@ -59,7 +60,7 @@ std::string BufferedReader::ReadLine(Deadline deadline) {
         Getc(deadline);
     }
     auto result = ReadUntil(kPred, deadline);
-    boost::algorithm::trim_right_if(result, kPred);
+    result.erase(std::find_if_not(result.rbegin(), result.rend(), kPred).base(), result.end());
     return result;
 }
 

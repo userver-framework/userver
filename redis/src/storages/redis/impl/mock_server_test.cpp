@@ -5,7 +5,6 @@
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <boost/algorithm/string.hpp>
 
 #include <userver/engine/task/cancel.hpp>
 #include <userver/utest/assert_macros.hpp>
@@ -341,7 +340,7 @@ void MockRedisServer::OnCommand(ConnectionPtr connection, const storages::redis:
         args.push_back(array[i].GetString());
     }
 
-    auto handler_it = handlers_.find(boost::algorithm::to_lower_copy(command));
+    auto handler_it = handlers_.find(command);
     if (handler_it == handlers_.end()) {
         EXPECT_TRUE(false) << fmt::format("Unknown for {} command {} {}", description_, command, fmt::join(args, " "));
         return;
@@ -359,7 +358,7 @@ void MockRedisServer::RegisterHandlerFunc(
     HandlerFunc handler
 ) {
     const std::lock_guard lock{mutex_};
-    AddHandlerFunc(handlers_[boost::algorithm::to_lower_copy(cmd)], args_prefix, std::move(handler));
+    AddHandlerFunc(handlers_[std::move(cmd)], args_prefix, std::move(handler));
 }
 
 void MockRedisServer::AddHandlerFunc(HandlerNode& root, const std::vector<std::string>& args, HandlerFunc handler) {

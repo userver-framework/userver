@@ -1,7 +1,5 @@
 #include <userver/storages/mongo/component.hpp>
 
-#include <boost/algorithm/string/predicate.hpp>
-
 #include <userver/clients/dns/resolver_utils.hpp>
 #include <userver/components/component.hpp>
 #include <userver/components/statistics_storage.hpp>
@@ -60,9 +58,7 @@ Mongo::Mongo(const ComponentConfig& config, const ComponentContext& context)
     }
 
     auto section_name = config.Name();
-    if (boost::algorithm::starts_with(section_name, kStandardMongoPrefix) &&
-        section_name.size() != kStandardMongoPrefix.size())
-    {
+    if (section_name.starts_with(kStandardMongoPrefix) && section_name.size() != kStandardMongoPrefix.size()) {
         section_name = section_name.substr(kStandardMongoPrefix.size());
     }
     utils::statistics::RegisterWriterScope(

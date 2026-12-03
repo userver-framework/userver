@@ -3,6 +3,7 @@
 
 #include <climits>
 #include <cstdint>
+#include <string>
 
 #include <userver/utest/assert_macros.hpp>
 #include <userver/utils/encoding/hex.hpp>
@@ -228,6 +229,25 @@ TEST(TestIsAscii, IsAscii) {
 
     EXPECT_FALSE(utils::text::IsAscii("\xa0\xa1"));
 }
+
+TEST(Text, AsciiToLowerConvertsUppercaseLetters) {
+    std::string value = "ABCDEFGHIJKLMNOPQRSTUVWXYZ-abc_09";
+    utils::text::AsciiToLower(value);
+    EXPECT_EQ(value, "abcdefghijklmnopqrstuvwxyz-abc_09");
+}
+
+TEST(Text, AsciiToLowerHandlesNullBytes) {
+    std::string value{"A\0Z", 3};
+    utils::text::AsciiToLower(value);
+    EXPECT_EQ(value, (std::string{"a\0z", 3}));
+}
+
+#ifndef NDEBUG
+TEST(AsciiToLowerDeathTest, RejectsNonAscii) {
+    std::string value = "\xc3\x84";
+    UEXPECT_DEATH(utils::text::AsciiToLower(value), testing::HasSubstr("IsAscii(str)"));
+}
+#endif
 
 TEST(TestIsUtf8, IsUtf8) {
     EXPECT_TRUE(utils::text::IsUtf8("hello world"));

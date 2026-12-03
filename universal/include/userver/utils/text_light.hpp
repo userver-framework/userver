@@ -86,6 +86,9 @@ bool IsAsciiSpace(char ch) noexcept;
 /// Checks if text contains only ASCII characters
 bool IsAscii(std::string_view text) noexcept;
 
+/// Converts uppercase letters to lowercase in place. The string must contain only ASCII bytes.
+void AsciiToLower(std::string& str) noexcept;
+
 /// @brief UTF8 text utilities
 namespace utf8 {
 

@@ -5,8 +5,6 @@
 
 #include <userver/utest/utest.hpp>
 
-#include <boost/algorithm/string/split.hpp>
-
 #include <logging/logging_test.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/condition_variable.hpp>
@@ -21,6 +19,7 @@
 #include <userver/tracing/span.hpp>
 #include <userver/utils/periodic_task.hpp>
 #include <userver/utils/resource_scopes.hpp>
+#include <userver/utils/text_light.hpp>
 
 using namespace std::chrono_literals;
 
@@ -639,11 +638,9 @@ UTEST_F(PeriodicTaskLog, ErrorLog) {
 
     EXPECT_TRUE(simple.WaitFor(period * n * kSlowRatio, [&simple]() { return simple.GetCount() > 0; }));
 
-    std::vector<std::string> log_strings;
     const auto log = GetStreamString();
     int error_msg = 0;
-    boost::split(log_strings, log, [](char c) { return c == '\n'; });
-    for (const auto& str : log_strings) {
+    for (const auto str : utils::text::SplitIntoStringViewVector(log, "\n")) {
         if (str.find("error_msg") != std::string::npos) {
             error_msg++;
             EXPECT_THAT(str, testing::HasSubstr("span_id="));

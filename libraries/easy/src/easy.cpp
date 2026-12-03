@@ -6,7 +6,6 @@
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <boost/algorithm/string/replace.hpp>
 #include <boost/program_options.hpp>
 
 #include <userver/clients/dns/component.hpp>
@@ -20,6 +19,7 @@
 #include <userver/storages/postgres/component.hpp>
 #include <userver/testsuite/testsuite_support.hpp>
 #include <userver/utils/daemon_run.hpp>
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -199,10 +199,13 @@ void HttpBase::AddComponentConfig(std::string_view name, std::string_view config
     if (config.empty()) {
         static_config_ += " {}\n";
     } else {
-        if (config.back() == '\n') {
-            config = std::string_view{config.data(), config.size() - 1};
+        if (config.ends_with('\n')) {
+            config.remove_suffix(1);
         }
-        static_config_ += boost::algorithm::replace_all_copy("\n" + std::string{config}, "\n", "\n            ");
+        for (const auto line : utils::text::SplitIntoStringViewVector(config, "\n")) {
+            static_config_ += "\n            ";
+            static_config_ += line;
+        }
         static_config_ += '\n';
     }
 }

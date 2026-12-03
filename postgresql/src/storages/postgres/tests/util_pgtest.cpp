@@ -1,11 +1,10 @@
 #include <storages/postgres/tests/util_pgtest.hpp>
 
-#include <boost/algorithm/string.hpp>
-
 #include <userver/concurrent/background_task_storage.hpp>
 #include <userver/engine/io/exception.hpp>
 #include <userver/engine/io/sockaddr.hpp>
 #include <userver/utils/statistics/metrics_storage.hpp>
+#include <userver/utils/text_light.hpp>
 
 #include <storages/postgres/default_command_controls.hpp>
 #include <storages/postgres/detail/connection.hpp>
@@ -98,11 +97,8 @@ pg::DsnList PostgreSQLBase::GetDsnListFromEnv() {
         return {pg::Dsn{"postgresql://"}};
     }
 
-    std::vector<std::string> conn_list;
-    boost::split(conn_list, conn_list_env, [](char c) { return c == ';'; }, boost::token_compress_on);
-
     pg::DsnList dsn_list;
-    for (auto conn : conn_list) {
+    for (auto& conn : utils::text::Split(conn_list_env, ";")) {
         dsn_list.insert(dsn_list.end(), pg::Dsn{std::move(conn)});
     }
     return dsn_list;

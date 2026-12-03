@@ -1,12 +1,10 @@
 #include <userver/clients/http/client.hpp>
 
 #include <set>
+#include <string_view>
 
 #include <fmt/format.h>
 #include <gmock/gmock.h>
-
-#include <boost/algorithm/string/split.hpp>
-#include <boost/algorithm/string/trim.hpp>
 
 #include <clients/http/client_utils_test.hpp>
 #include <clients/http/testsuite.hpp>
@@ -35,6 +33,7 @@
 #include <userver/utest/http_client.hpp>
 #include <userver/utest/simple_server.hpp>
 #include <userver/utest/utest.hpp>
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -346,9 +345,8 @@ std::string TryGetHeader(const HttpRequest& request, std::string_view header) {
     auto values_begin_pos = request.find(':', first_pos + header.length()) + 1;
     auto values_end_pos = request.find('\r', values_begin_pos);
 
-    std::string header_value(request.data() + values_begin_pos, values_end_pos - values_begin_pos);
-    boost::trim(header_value);
-    return header_value;
+    const auto header_value = std::string_view{request}.substr(values_begin_pos, values_end_pos - values_begin_pos);
+    return utils::text::Trim(header_value);
 }
 
 std::string AssertHeader(const HttpRequest& request, std::string_view header) {
@@ -445,13 +443,10 @@ struct CheckCookie {
             return kOkResponse;
         }
 
-        auto value = request.substr(value_start, value_end - value_start);
-        std::vector<std::string> received_cookies;
-        boost::split(received_cookies, value, [](char c) { return c == ';'; });
-
+        const auto value = std::string_view{request}.substr(value_start, value_end - value_start);
         auto unseen_cookies = expected_cookies;
-        for (auto cookie : received_cookies) {
-            boost::trim(cookie);
+        for (const auto cookie_value : utils::text::SplitIntoStringViewVector(value, ";")) {
+            const auto cookie = utils::text::Trim(cookie_value);
             EXPECT_TRUE(unseen_cookies.erase(cookie)) << "Unexpected cookie '" << cookie << "' in request: " << request;
         }
         EXPECT_TRUE(unseen_cookies.empty()) << "Not all cookies received";

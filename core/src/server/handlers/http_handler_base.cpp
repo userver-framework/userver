@@ -1,9 +1,9 @@
 #include <userver/server/handlers/http_handler_base.hpp>
 
+#include <string_view>
 #include <utility>
 
 #include <fmt/format.h>
-#include <boost/algorithm/string/split.hpp>
 #include <boost/container/small_vector.hpp>
 
 #include <server/handlers/http_handler_base_statistics.hpp>
@@ -57,12 +57,10 @@ const std::string kHostname = hostinfo::blocking::GetRealHostName();
 
 std::vector<http::HttpMethod> InitAllowedMethods(const HandlerConfig& config) {
     std::vector<http::HttpMethod> allowed_methods;
-    std::vector<std::string> methods;
-    boost::split(methods, config.method, [](char c) { return c == ','; });
-    for (const auto& method_str : methods) {
+    for (const auto method_str : utils::text::SplitIntoStringViewVector(config.method, ",")) {
         auto method = http::HttpMethodFromString(method_str);
         if (!http::IsHandlerMethod(method)) {
-            throw std::runtime_error(method_str + " is not supported in method list");
+            throw std::runtime_error(fmt::format("{} is not supported in method list", method_str));
         }
         allowed_methods.push_back(method);
     }
