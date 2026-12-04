@@ -15,6 +15,7 @@
 #include <userver/clients/http/error.hpp>
 #include <userver/clients/http/expected_status_codes.hpp>
 #include <userver/clients/http/form.hpp>
+#include <userver/clients/http/local_stats.hpp>
 #include <userver/clients/http/request.hpp>
 #include <userver/clients/http/response_future.hpp>
 #include <userver/concurrent/queue.hpp>
@@ -60,6 +61,8 @@ public:
         const tracing::TracingManagerBase& tracing_manager
     );
     ~RequestState();
+
+    [[noreturn]] static void ThrowInvalidHeader(const RequestState* state, const LocalStats& stats = {});
 
     using Queue = concurrent::StringStreamQueue;
 

@@ -34,6 +34,7 @@
 #include <clients/http/statistics.hpp>
 #include <clients/http/testsuite.hpp>
 #include <crypto/helpers.hpp>
+#include <curl-ev/easy.hpp>
 #include <engine/ev/watcher/timer_watcher.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -135,6 +136,21 @@ curl::easy::proxyauth_t ProxyAuthTypeToNative(ProxyAuthType value) {
 
 bool IsUserAgentHeader(std::string_view header_name) {
     return utils::StrIcaseEqual{}(header_name, USERVER_NAMESPACE::http::headers::kUserAgent);
+}
+
+void CheckHeaderPart(const RequestState* state, std::string_view value) {
+    if (!curl::IsValidHeaderPart(value)) {
+        RequestState::ThrowInvalidHeader(state);
+    }
+}
+
+template <class Range>
+void CheckHeaders(const RequestState* state, const Range& headers) {
+    // Validate the entire input before changing the reusable request.
+    for (const auto& [name, value] : headers) {
+        CheckHeaderPart(state, name);
+        CheckHeaderPart(state, value);
+    }
 }
 
 void SetUserAgent(curl::easy& easy, utils::zstring_view value) { easy.set_user_agent(value); }
@@ -451,6 +467,7 @@ Request& Request::form(Form&& form) & {
 Request Request::form(Form&& form) && { return std::move(this->form(std::move(form))); }
 
 Request& Request::headers(const Headers& headers) & {
+    CheckHeaders(pimpl_.get(), headers);
     if (alternative_) {
         for (const auto& [name, value] : headers) {
             alternative_->AddHeader(name, value);
@@ -463,6 +480,7 @@ Request& Request::headers(const Headers& headers) & {
 Request Request::headers(const Headers& headers) && { return std::move(this->headers(headers)); }
 
 Request& Request::headers(const std::initializer_list<std::pair<utils::zstring_view, utils::zstring_view>>& headers) & {
+    CheckHeaders(pimpl_.get(), headers);
     if (alternative_) {
         for (const auto& [name, value] : headers) {
             alternative_->AddHeader(name, value);
@@ -499,6 +517,7 @@ Request Request::http_auth_type(
 }
 
 Request& Request::proxy_headers(const Headers& headers) & {
+    CheckHeaders(pimpl_.get(), headers);
     if (alternative_) {
         alternative_->SetProxyHeaders(headers);
         return *this;
@@ -510,6 +529,7 @@ Request Request::proxy_headers(const Headers& headers) && { return std::move(thi
 
 Request& Request::proxy_headers(const std::initializer_list<
                                 std::pair<utils::zstring_view, utils::zstring_view>>& headers) & {
+    CheckHeaders(pimpl_.get(), headers);
     if (alternative_) {
         alternative_->SetProxyHeaders(headers);
         return *this;
@@ -523,6 +543,7 @@ Request Request::proxy_headers(const std::initializer_list<std::pair<utils::zstr
 }
 
 Request& Request::user_agent(utils::zstring_view value) & {
+    CheckHeaderPart(pimpl_.get(), value);
     if (alternative_) {
         alternative_->SetUserAgent(value);
         return *this;
@@ -553,6 +574,7 @@ Request& Request::proxy_auth_type(ProxyAuthType value) & {
 Request Request::proxy_auth_type(ProxyAuthType value) && { return std::move(this->proxy_auth_type(value)); }
 
 Request& Request::cookies(const Cookies& cookies) & {
+    CheckHeaders(pimpl_.get(), cookies);
     if (alternative_) {
         alternative_->SetCookies(cookies);
         return *this;
@@ -563,6 +585,7 @@ Request& Request::cookies(const Cookies& cookies) & {
 Request Request::cookies(const Cookies& cookies) && { return std::move(this->cookies(cookies)); }
 
 Request& Request::cookies(const std::unordered_map<std::string, std::string>& cookies) & {
+    CheckHeaders(pimpl_.get(), cookies);
     if (alternative_) {
         alternative_->SetCookies(cookies);
         return *this;

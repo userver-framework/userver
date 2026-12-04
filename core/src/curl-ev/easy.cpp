@@ -467,12 +467,6 @@ std::optional<std::string_view> easy::FindHeaderByName(std::string_view name) co
     return FindHeaderByNameImpl(headers_, name);
 }
 
-void easy::add_header(const char* header) {
-    std::error_code ec;
-    add_header(header, ec);
-    throw_error(ec, "add_header");
-}
-
 void easy::add_header(const char* header, std::error_code& ec) {
     if (!headers_) {
         headers_ = std::make_shared<string_list>();
@@ -482,10 +476,6 @@ void easy::add_header(const char* header, std::error_code& ec) {
     ec = std::error_code{static_cast<
         errc::EasyErrorCode>(native::curl_easy_setopt(handle_, native::CURLOPT_HTTPHEADER, headers_->native_handle()))};
 }
-
-void easy::add_header(const std::string& header) { add_header(header.c_str()); }
-
-void easy::add_header(const std::string& header, std::error_code& ec) { add_header(header.c_str(), ec); }
 
 void easy::set_headers(std::shared_ptr<string_list> headers) {
     std::error_code ec;

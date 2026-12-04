@@ -27,17 +27,16 @@ async def _validate_pubsub(redis_db, service_client, msg, redis_type):
         assert response.status == 200
         data = response.json()['data']
 
-        if data:
-            assert msg in data
-            await service_client.delete(url)
-            return True
+        # A previous publish may still be delivered after the buffer was cleared.
+        if msg not in data:
+            raise sync.NotReady()
 
-        raise sync.NotReady()
+        await service_client.delete(url)
 
     try:
         await sync.wait_until(check_ready)
         return True
-    except AssertionError:
+    except TimeoutError:
         return False
 
 

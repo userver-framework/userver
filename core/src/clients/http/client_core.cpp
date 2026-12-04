@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <limits>
+#include <stdexcept>
 
 #include <moodycamel/concurrentqueue.h>
 
@@ -19,6 +20,7 @@
 #include <clients/http/easy_wrapper.hpp>
 #include <clients/http/statistics.hpp>
 #include <clients/http/testsuite.hpp>
+#include <curl-ev/easy.hpp>
 #include <curl-ev/multi.hpp>
 #include <curl-ev/ratelimit.hpp>
 #include <engine/ev/thread_pool.hpp>
@@ -267,7 +269,12 @@ void ClientCore::SetConfig(const impl::Config& config) {
         ->SetPerHostLimits(config.throttle.per_host_connect_limit, config.throttle.per_host_connect_rate);
 }
 
-void ClientCore::ResetUserAgent(std::optional<std::string> user_agent) { user_agent_ = std::move(user_agent); }
+void ClientCore::ResetUserAgent(std::optional<std::string> user_agent) {
+    if (user_agent && !curl::IsValidHeaderPart(*user_agent)) {
+        throw std::invalid_argument("Invalid User-Agent header value: remove CR, LF and NUL");
+    }
+    user_agent_ = std::move(user_agent);
+}
 
 }  // namespace clients::http
 

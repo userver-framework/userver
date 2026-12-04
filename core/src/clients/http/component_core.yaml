@@ -27,8 +27,9 @@ properties:
         default: 100
     user-agent:
         type: string
-        description: User-Agent HTTP header to show on all requests, result of utils::GetUserverIdentifier() if empty
-        default: ''
+        description: |
+            User-Agent header for outgoing requests. An omitted option uses the userver identifier.
+            An empty string disables the header.
     testsuite-enabled:
         type: boolean
         description: enable testsuite testing support

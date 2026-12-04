@@ -205,7 +205,10 @@ public:
     /// @overload
     Request form(Form&& form) &&;
 
-    /// Set headers for request
+    /// Set headers for the request.
+    ///
+    /// @throws clients::http::BadArgumentException if a header name or value contains CR, LF or NUL.
+    /// In that case, all request headers keep their previous values.
     Request& headers(const Headers& headers) &;
     /// @overload
     Request headers(const Headers& headers) &&;
@@ -229,7 +232,10 @@ public:
         utils::zstring_view password
     ) &&;
 
-    /// Set proxy headers for request
+    /// Set proxy headers for the request.
+    ///
+    /// @throws clients::http::BadArgumentException if a header name or value contains CR, LF or NUL.
+    /// In that case, all proxy headers keep their previous values.
     Request& proxy_headers(const Headers& headers) &;
     /// @overload
     Request proxy_headers(const Headers& headers) &&;
@@ -239,6 +245,8 @@ public:
     Request proxy_headers(const std::initializer_list<std::pair<utils::zstring_view, utils::zstring_view>>& headers) &&;
 
     /// Sets the User-Agent header
+    ///
+    /// @throws clients::http::BadArgumentException if the value contains CR, LF or NUL
     Request& user_agent(utils::zstring_view value) &;
     /// @overload
     Request user_agent(utils::zstring_view value) &&;
@@ -257,13 +265,15 @@ public:
     Request proxy_auth_type(ProxyAuthType value) &&;
 
     /// Cookies for request as HashDos-safe map
+    ///
+    /// @throws clients::http::BadArgumentException if a cookie name or value contains CR, LF or NUL
     Request& cookies(const Cookies& cookies) &;
-    /// Cookies for request as HashDos-safe map
+    /// @overload
     Request cookies(const Cookies& cookies) &&;
 
-    /// Cookies for request as map
+    /// @overload
     Request& cookies(const std::unordered_map<std::string, std::string>& cookies) &;
-    /// Cookies for request as map
+    /// @overload
     Request cookies(const std::unordered_map<std::string, std::string>& cookies) &&;
 
     /// Follow redirects or not. Default: follow. Only redirects to `http://` and `https://` URLs are followed.
@@ -367,6 +377,8 @@ public:
     Request SetIncompleteTlsConnectionCloseExpected(bool expect) &&;
 
     /// Override log URL. Useful for "there's a secret in the query".
+    /// The default backend includes the configured log URL in header validation errors.
+    /// Without a configured log URL, or with an alternative backend, these errors omit the request URL.
     /// @warning The query might be logged by other intermediate HTTP agents (nginx, L7 balancer, etc.).
     Request& SetLoggedUrl(std::string url) &;
     /// @overload

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
 #include <ranges>
 #include <string_view>
 
@@ -13,9 +14,10 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 
+#include <curl-ev/easy.hpp>
 #include <curl-ev/error_code.hpp>
 #include <curl-ev/url.hpp>
-#include <userver/baggage/baggage.hpp>
+#include <userver/baggage/baggage_manager.hpp>
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/clients/http/connect_to.hpp>
 #include <userver/clients/http/websocket_response.hpp>
@@ -111,20 +113,6 @@ std::size_t RfindNotSpace(std::string_view str) noexcept { return str.find_last_
 std::string_view SkipSpaceTab(std::string_view str) noexcept {
     const auto pos = str.find_first_not_of(" \t");
     return str.substr(pos == std::string_view::npos ? str.size() : pos);
-}
-
-// TODO: very low-level, do it in another place
-void SetBaggageHeader(curl::easy& e) {
-    const auto* baggage = baggage::kInheritedBaggage.GetOptional();
-    if (baggage != nullptr) {
-        LOG_DEBUG() << fmt::format("Send baggage: {}", baggage->ToString());
-        e.add_header(
-            USERVER_NAMESPACE::http::headers::kXBaggage,
-            baggage->ToString(),
-            curl::easy::EmptyHeaderAction::kDoNotSend,
-            curl::easy::DuplicateHeaderAction::kReplace
-        );
-    }
 }
 
 std::exception_ptr PrepareDeadlinePassedException(std::string_view url, LocalStats stats) {
@@ -813,6 +801,16 @@ void RequestState::data(std::string data) {
     easy().set_post_fields(std::move(data));
 }
 
+void RequestState::ThrowInvalidHeader(const RequestState* state, const LocalStats& stats) {
+    throw BadArgumentException(
+        curl::errc::EasyErrorCode::kBadFunctionArgument,
+        "CR, LF or NUL in a request header",
+        state && state->log_url_ ? std::string_view{*state->log_url_} : "<redacted>",
+        stats,
+        ErrorKind::kClient
+    );
+}
+
 const std::string& RequestState::GetLoggedOriginalUrl() const noexcept {
     // We may want to use original_url if effective_url is not available yet.
     return log_url_ ? *log_url_ : easy().get_original_url();
@@ -1144,8 +1142,6 @@ void RequestState::ThrowDeadlineExpiredException() {
 }
 
 void RequestState::ResetDataForNewRequest() {
-    SetBaggageHeader(easy());
-
     response_ = std::make_shared<Response>();
     response_->SetExpectedStatusCodes(expected_status_codes_);
     response_->SetStatusCode(Status::kInvalid);
@@ -1250,15 +1246,22 @@ void RequestState::StartNewSpan(utils::impl::SourceLocation location) {
             USERVER_NAMESPACE::http::ExtractHostname(easy().get_original_url())
         );
     }
-    span_storage_.emplace(std::move(span_name), location);
+    const auto read_baggage_header = []() -> std::optional<std::string> {
+        const auto* baggage = baggage::BaggageManager::TryGetBaggage();
+        return baggage ? std::optional{baggage->ToString()} : std::nullopt;
+    };
+    auto baggage_header = read_baggage_header();
+    const bool initially_invalid_baggage = baggage_header && !curl::IsValidHeaderPart(*baggage_header);
 
+    span_storage_.emplace(std::move(span_name), location);
     auto& span = span_storage_->Get();
 
-    auto request_editable_instance = GetEditableRequestInstance();
-
-    tracing_manager_->FillRequestWithTracingContext(span, request_editable_instance);
-    middlewares_pipeline_.HookCreateSpan(*this, span);
-    span.AddTag(tracing::kUrlFull, GetLoggedOriginalUrl());
+    if (!initially_invalid_baggage) {
+        auto request_editable_instance = GetEditableRequestInstance();
+        tracing_manager_->FillRequestWithTracingContext(span, request_editable_instance);
+        middlewares_pipeline_.HookCreateSpan(*this, span);
+        baggage_header = read_baggage_header();
+    }
     span.AddTag(
         tracing::kServerAddress,
         std::string{USERVER_NAMESPACE::http::ExtractHostname(easy().get_original_url())}
@@ -1269,8 +1272,33 @@ void RequestState::StartNewSpan(utils::impl::SourceLocation location) {
     }
     span.AddTag(tracing::kMaxAttempts, retry_.retries);
 
+    if (initially_invalid_baggage || (baggage_header && !curl::IsValidHeaderPart(*baggage_header))) {
+        if (auto* stream = std::get_if<StreamData>(&data_)) {
+            std::move(stream->queue_producer).Reset();
+        }
+        span.AddTag(tracing::kUrlFull, log_url_.value_or("<redacted>"));
+        span.AddTag(tracing::kErrorFlag, true);
+        if (initially_invalid_baggage) {
+            span_storage_.reset();
+        } else {
+            FinishSpan();
+        }
+        ThrowInvalidHeader(this);
+    }
+
     // Span is local to a Request, it is not related to current coroutine
     span.DetachFromCoroStack();
+
+    if (baggage_header) {
+        LOG_DEBUG() << fmt::format("Send baggage: {}", *baggage_header);
+        easy().add_header(
+            USERVER_NAMESPACE::http::headers::kXBaggage,
+            *baggage_header,
+            curl::easy::EmptyHeaderAction::kDoNotSend,
+            curl::easy::DuplicateHeaderAction::kReplace
+        );
+    }
+    span.AddTag(tracing::kUrlFull, GetLoggedOriginalUrl());
 }
 
 void RequestState::FinishSpan() {

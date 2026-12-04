@@ -1586,6 +1586,7 @@
   "core/src/clients/http/middlewares/yandex_tracing/middleware.hpp":"taxi/uservices/userver/core/src/clients/http/middlewares/yandex_tracing/middleware.hpp",
   "core/src/clients/http/request.cpp":"taxi/uservices/userver/core/src/clients/http/request.cpp",
   "core/src/clients/http/request_backend.cpp":"taxi/uservices/userver/core/src/clients/http/request_backend.cpp",
+  "core/src/clients/http/request_header_validation_test.cpp":"taxi/uservices/userver/core/src/clients/http/request_header_validation_test.cpp",
   "core/src/clients/http/request_state.cpp":"taxi/uservices/userver/core/src/clients/http/request_state.cpp",
   "core/src/clients/http/request_state.hpp":"taxi/uservices/userver/core/src/clients/http/request_state.hpp",
   "core/src/clients/http/response.cpp":"taxi/uservices/userver/core/src/clients/http/response.cpp",

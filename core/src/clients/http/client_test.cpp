@@ -9,9 +9,11 @@
 #include <clients/http/client_utils_test.hpp>
 #include <clients/http/testsuite.hpp>
 #include <engine/task/task_processor.hpp>
+#include <userver/baggage/baggage.hpp>
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/clients/http/client_core.hpp>
 #include <userver/clients/http/connect_to.hpp>
+#include <userver/clients/http/error.hpp>
 #include <userver/clients/http/middlewares/base.hpp>
 #include <userver/clients/http/streamed_response.hpp>
 #include <userver/concurrent/queue.hpp>
@@ -31,6 +33,7 @@
 #include <userver/utils/userver_info.hpp>
 
 #include <userver/utest/http_client.hpp>
+#include <userver/utest/log_capture_fixture.hpp>
 #include <userver/utest/simple_server.hpp>
 #include <userver/utest/utest.hpp>
 #include <userver/utils/text_light.hpp>
@@ -70,6 +73,7 @@ constexpr std::string_view kTestHeader = "X-Test-Header";
 constexpr std::string_view kTestHeaderMixedCase = "x-TEST-headeR";
 
 constexpr char kTestUserAgent[] = "correct/2.0 (user agent) taxi_userver/000f";
+constexpr char kPrivateUrlMarker[] = "private-marker";
 
 // Certificate for testing was generated via the following command:
 //   `openssl req -x509 -sha256 -nodes -newkey rsa:1024 -keyout priv.key -out
@@ -661,6 +665,49 @@ UTEST(HttpClient, PostEcho) {
 
         EXPECT_EQ(*cb.responses_200, 2);
     }
+}
+
+UTEST(HttpClient, HeaderValidationErrorUsesOnlyExplicitLoggedUrl) {
+    const auto http_client = utest::CreateHttpClient();
+    auto request = http_client->CreateRequest().get(fmt::format("http://localhost/?query={}", kPrivateUrlMarker));
+    const auto private_url_absent = testing::Not(testing::HasSubstr(kPrivateUrlMarker));
+
+    EXPECT_THAT(
+        [&] { request.user_agent("invalid\n"); },
+        testing::ThrowsMessage<
+            clients::http::BadArgumentException>(testing::AllOf(testing::HasSubstr("<redacted>"), private_url_absent))
+    );
+
+    constexpr char kLoggedUrl[] = "http://localhost/safe";
+    request.SetLoggedUrl(kLoggedUrl);
+    EXPECT_THAT(
+        [&] { request.user_agent("invalid\n"); },
+        testing::ThrowsMessage<
+            clients::http::BadArgumentException>(testing::AllOf(testing::HasSubstr(kLoggedUrl), private_url_absent))
+    );
+}
+
+using HttpClientLogging = utest::LogCaptureFixture<>;
+
+UTEST_F(HttpClientLogging, RejectedBaggageSpanUsesOnlyExplicitLoggedUrl) {
+    const auto http_client = utest::CreateHttpClient();
+    auto request = http_client->CreateRequest().get(fmt::format("http://localhost/?query={}", kPrivateUrlMarker));
+    baggage::kInheritedBaggage.Set(baggage::Baggage{std::string{"key=value"} + '\0', {"key"}});
+
+    const auto check_span = [&](std::string_view expected_url) {
+        GetLogCapture().Clear();
+        UASSERT_THROW((void)request.async_perform(), clients::http::BadArgumentException);
+        const auto span = utest::GetSingleLog(GetLogCapture().Filter([](const utest::LogRecord& log) {
+            return log.GetTagOptional("stopwatch_name") == "GET localhost";
+        }));
+        EXPECT_EQ(span.GetTag("url.full"), expected_url);
+        EXPECT_THAT(span.GetLogRaw(), testing::Not(testing::HasSubstr(kPrivateUrlMarker)));
+    };
+
+    check_span("<redacted>");
+    constexpr char kLoggedUrl[] = "http://localhost/safe";
+    request.SetLoggedUrl(kLoggedUrl);
+    check_span(kLoggedUrl);
 }
 
 UTEST(HttpClient, StatsOnTimeout) {

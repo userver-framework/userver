@@ -30,6 +30,14 @@ def break_logger_config(boot_log_path):
     return patch_config
 
 
+@pytest.fixture(scope='session')
+def invalid_http_client_user_agent():
+    def patch_config(config_yaml, _config_vars) -> None:
+        config_yaml['components_manager']['components']['http-client-core']['user-agent'] = 'test-client\n'
+
+    return patch_config
+
+
 @pytest.fixture
 def assert_service_boot_fails(
     service_binary,
@@ -71,6 +79,13 @@ def read_boot_log(path: str) -> list[dict[str, str | int]]:
         except BaseException:
             pytest.fail('Invalid JSON string in bool log: {line}')
     return logs
+
+
+@pytest.mark.uservice_oneshot(config_hooks=['invalid_http_client_user_agent'])
+async def test_invalid_http_client_user_agent_fails_at_startup(assert_service_boot_fails):
+    stderr = bytearray()
+    await assert_service_boot_fails(stderr_handler=stderr.extend)
+    assert b'Invalid User-Agent' in stderr
 
 
 @pytest.mark.uservice_oneshot(config_hooks=['enable_boot_logger'])

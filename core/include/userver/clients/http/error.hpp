@@ -41,6 +41,16 @@ private:
 class BaseCodeException : public BaseException {
 public:
     BaseCodeException(std::error_code ec, std::string_view message, std::string_view url, const LocalStats& stats);
+
+    /// Constructs an exception with an explicit @ref clients::http::ErrorKind.
+    BaseCodeException(
+        std::error_code ec,
+        std::string_view message,
+        std::string_view url,
+        const LocalStats& stats,
+        ErrorKind error_kind
+    );
+
     ~BaseCodeException() override = default;
 
     const std::error_code& error_code() const noexcept { return ec_; }

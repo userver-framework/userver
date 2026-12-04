@@ -68,7 +68,17 @@ BaseCodeException::BaseCodeException(
     std::string_view url,
     const LocalStats& stats
 )
-    : BaseException(fmt::format("{}, curl error: {}, url: {}", message, ec.message(), url), stats, ErrorKind::kNetwork),
+    : BaseCodeException(ec, message, url, stats, ErrorKind::kNetwork)
+{}
+
+BaseCodeException::BaseCodeException(
+    std::error_code ec,
+    std::string_view message,
+    std::string_view url,
+    const LocalStats& stats,
+    ErrorKind error_kind
+)
+    : BaseException(fmt::format("{}, curl error: {}, url: {}", message, ec.message(), url), stats, error_kind),
       ec_(ec)
 {}
 
