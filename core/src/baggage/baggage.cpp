@@ -222,7 +222,7 @@ void Baggage::CreateResultHeader() {
 
 void Baggage::FillEntries() {
     entries_.reserve(kEntitiesLimit);
-    for (size_t header_pos = 0; header_pos != std::string::npos && entries_.size() < kEntitiesLimit;) {
+    for (size_t header_pos = 0; header_pos != std::string::npos;) {
         std::string_view entry{header_value_};
         entry.remove_prefix(header_pos);
         header_pos = header_value_.find(',', header_pos);
@@ -230,6 +230,13 @@ void Baggage::FillEntries() {
             entry.remove_suffix(header_value_.size() - header_pos);
         }
         if (!entry.empty()) {
+            if (entries_.size() >= kEntitiesLimit) {
+                // The rest of the header is left unparsed, so it was never checked
+                // against allowed_keys_ and must not be passed on as is.
+                LOG_LIMITED_WARNING() << fmt::format("Exceeded the limit of entries: {}", kEntitiesLimit);
+                is_valid_header_ = false;
+                break;
+            }
             auto parsed_entry = TryMakeBaggageEntry(entry);
             if (parsed_entry) {
                 entries_.emplace_back(std::move(*parsed_entry));

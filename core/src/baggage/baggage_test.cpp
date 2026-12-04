@@ -1,5 +1,8 @@
 #include <userver/utest/utest.hpp>
 
+#include <cstddef>
+#include <string>
+
 #include <userver/baggage/baggage.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -151,6 +154,24 @@ UTEST(Baggage, WithoutCommas) {
         "\nEntry: key1 value1"
         "\n\tProperty: property"
     );
+}
+
+// Entries that do not fit the entries limit stay unparsed, so they are never
+// checked against the allowed keys and must not reach the header to pass on.
+UTEST(Baggage, EntriesAfterLimitAreDropped) {
+    constexpr std::size_t kEntriesLimit = 64;
+
+    std::string header;
+    for (std::size_t i = 0; i < kEntriesLimit; ++i) {
+        header += "key1=value1,";
+    }
+    const std::string expected_header = header.substr(0, header.size() - 1);
+    header += "key6=value6";
+
+    auto baggage = baggage::TryMakeBaggage(std::move(header), kAllowedKeys);
+
+    ASSERT_EQ(baggage->GetEntries().size(), kEntriesLimit);
+    ASSERT_EQ(baggage->ToString(), expected_header);
 }
 
 // Check HasEntry, GetEntry, HasProperty and GetProperty
