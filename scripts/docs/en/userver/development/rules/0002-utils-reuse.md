@@ -1,11 +1,15 @@
-# Reuse existing utils functions
+# Search for existing APIs before implementing
 
-The paths below are relative to the userver repository root.
+Before implementing new functionality, search source code and documentation in
+userver and the module's dependencies for a public API that already provides it.
+Search by capability and underlying technology, since the API may use a
+different name. For general-purpose helpers, start with
+`universal/include/userver/utils/` and `core/include/userver/utils/`, relative
+to the userver repository root.
 
-Avoid duplicating logic. For added or changed helpers and repeated logic, look for
-suitable public `userver::utils` functions in `universal/include/userver/utils/`,
-`core/include/userver/utils/`, then the module's dependencies. Read candidates'
-declarations, implementations, and tests; similar names do not imply equivalence.
+Read candidates' declarations, implementations, and tests to verify their
+contracts. Reuse a suitable API, or briefly state where you searched and what
+was missing.
 
 Suggest reuse only when it preserves semantics and simplifies code. Check
 missing-value and error handling, constness, ownership, lifetime, copies,

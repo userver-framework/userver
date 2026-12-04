@@ -1,5 +1,9 @@
 # Follow local code formatting conventions
 
+Declare component names, including handler names, as
+`static constexpr std::string_view kName = "component-name";`. Include
+`<string_view>` directly in the file that declares `kName`.
+
 Separate `USERVER_NAMESPACE_BEGIN` and `USERVER_NAMESPACE_END` from adjacent code,
 leave a blank line after a namespace opening, and separate member function
 declarations with a blank line, except for the special member functions below.
