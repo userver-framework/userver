@@ -277,7 +277,9 @@ std::size_t HttpResponseImpl::SetBodyStreamed(
     header.clear();
     header.shrink_to_fit();  // free memory before time-consuming operation
 
-    if (is_body_forbidden) {
+    // RFC 9112, 6.3: a response to a HEAD request is terminated by the empty line after the
+    // header fields, so a peer would read the chunks that follow as the next response.
+    if (is_head_request_ || is_body_forbidden) {
         return sent_bytes;
     }
 
