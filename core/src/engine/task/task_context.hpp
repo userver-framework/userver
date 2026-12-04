@@ -130,7 +130,10 @@ public:
     // whether user code finished executing, coroutine may still be running
     bool IsFinished() const noexcept;
 
-    std::atomic<bool>& BlockingWaitFinishFlag() noexcept;
+    enum class BlockingWaitState : std::uint8_t { kIdle, kWaiting, kNotified };
+
+    // Shared by all threads that call BlockingWait on this task.
+    std::atomic<BlockingWaitState>& GetBlockingWaitState() noexcept { return blocking_wait_state_; }
 
     // wait for this to become finished
     // should only be called from other context
@@ -280,7 +283,7 @@ private:
 
     std::atomic<Task::State> state_{Task::State::kNew};
     std::atomic<TaskCancellationReason> cancellation_reason_{TaskCancellationReason::kNone};
-    std::atomic<bool> blocking_wait_finish_flag_{false};
+    std::atomic<BlockingWaitState> blocking_wait_state_{BlockingWaitState::kIdle};
     FastPimplGenericWaitList finish_awaiters_;
 
     ContextTimer deadline_timer_;
