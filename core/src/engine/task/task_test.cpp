@@ -8,6 +8,7 @@
 
 #include <userver/engine/async.hpp>
 #include <userver/engine/condition_variable.hpp>
+#include <userver/engine/deadline.hpp>
 #include <userver/engine/exception.hpp>
 #include <userver/engine/run_standalone.hpp>
 #include <userver/engine/single_consumer_event.hpp>
@@ -57,27 +58,30 @@ UTEST(Task, BlockingWait) {
 }
 
 UTEST(Task, ConcurrentBlockingWaitOnSharedTask) {
-    engine::SingleUseEvent allow_finish;
-    const auto task = utils::TaskBuilder{}.NoTracing().Background().BuildShared([&allow_finish] {
-        allow_finish.WaitNonCancellable();
-    });
+    const auto deadline = engine::Deadline::FromDuration(200ms);
+    do {
+        engine::SingleUseEvent allow_finish;
+        const auto task = utils::TaskBuilder{}.NoTracing().Background().BuildShared([&allow_finish] {
+            allow_finish.WaitNonCancellable();
+        });
 
-    std::array<engine::SingleUseEvent, 2> started;
-    const auto wait = [&task, &started](std::size_t i) {
-        started[i].Send();
-        task.BlockingWait();
-        EXPECT_TRUE(task.IsFinished());
-    };
-    std::thread first{wait, 0};
-    std::thread second{wait, 1};
-    for (auto& event : started) {
-        event.WaitNonCancellable();
-    }
+        std::array<engine::SingleUseEvent, 2> started;
+        const auto wait = [&task, &started](std::size_t i) {
+            started[i].Send();
+            task.BlockingWait();
+            EXPECT_TRUE(task.IsFinished());
+        };
+        std::thread first{wait, 0};
+        std::thread second{wait, 1};
+        for (auto& event : started) {
+            event.WaitNonCancellable();
+        }
 
-    allow_finish.Send();
-    task.Wait();
-    first.join();
-    second.join();
+        allow_finish.Send();
+        task.Wait();
+        first.join();
+        second.join();
+    } while (!deadline.IsReached());
 }
 
 UTEST(Task, BlockingWaitAlreadyFinished) {
