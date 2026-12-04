@@ -1,13 +1,6 @@
-# Writing tests
-
-These rules apply to unit tests (gtest, `UTEST`) and functional tests (testsuite)
-when writing tests and reviewing them. For the tooling see
-@ref scripts/docs/en/userver/testing.md and
-@ref scripts/docs/en/userver/functional_testing.md.
+# Tests
 
 ## What to test
-
-Structure the test as setup, act, assert.
 
 New functionality and bug fixes must have tests.
 
@@ -35,6 +28,8 @@ of tests that:
 
 ## One behavior per test
 
+Structure the test as setup, act, assert.
+
 Each test checks one behavior, and its name states that behavior. A test that
 walks through the happy path of several behaviors is fine as long as every failure
 gives a clear message. Split a test that checks independent scenarios; a name that
@@ -42,10 +37,8 @@ joins several of them signals this. A condition and its expected result describe
 one scenario and may both appear in the name.
 Add comments only when names and code structure cannot convey the behavior.
 
-Before writing a test, find the closest existing test of the same component
-(for example, a failure test next to which the new one belongs) and put the new test
-next to it, reusing its fixtures and helpers. Do not construct objects under
-test with long positional argument lists; reuse or add a factory helper.
+Do not construct objects under test with long positional argument lists;
+reuse or add a factory helper.
 
 ## Test anti-patterns
 
@@ -57,9 +50,3 @@ test with long positional argument lists; reuse or add a factory helper.
 - Assertion Roulette: many assertions without context make a failure hard to diagnose.
 - Fragile Test: assertions on details outside the contract, such as exact log
   text or unspecified ordering.
-
-----------
-
-@htmlonly <div class="bottom-nav"> @endhtmlonly
-⇦ @ref scripts/docs/en/userver/development/code_review.md | @ref scripts/docs/en/userver/driver_guide.md ⇨
-@htmlonly </div> @endhtmlonly

@@ -2,12 +2,15 @@
 
 ## Quality requirements
 
-Read and follow [the code review rules](scripts/docs/en/userver/development/code_review.md)
-when implementing changes and reviewing PRs. For tests, also follow
-[the test writing rules](scripts/docs/en/userver/development/writing_tests.md).
+Read and apply every rule in
+[scripts/docs/en/userver/development/rules/](scripts/docs/en/userver/development/rules/)
+when implementing changes and reviewing PRs. Check each rule against the task;
+Browse the skills in
+[scripts/docs/en/userver/development/skills/](scripts/docs/en/userver/development/skills/)
+and read the relevant `SKILL.md` files before starting the task.
 
 Before reporting implementation work as complete, review the entire diff
-against these rules, fix introduced violations, and rerun relevant checks.
+by skill [code-review](scripts/docs/en/userver/development/skills/code-review/SKILL.md), fix introduced violations, and rerun relevant checks.
 
 ## Scope and version control
 
