@@ -166,7 +166,7 @@ __attribute__((noinline)) static void TestMultipleCoroutines(int tasks_cnt = 11,
                         "tasks_list_by_id = gdb.execute(f'utask list -i {task_id}', to_string=True)\n"
                         "assert_matches(current_task_regex, tasks_list_by_id)\n"
 
-                        "tasks_list_by_name = gdb.execute(f'utask list -n {task_name}', to_string=True)\n"
+                        "tasks_list_by_name = gdb.execute(f'utask list -n ^{task_name}$', to_string=True)\n"
                         "assert_matches(current_task_regex, tasks_list_by_name)\n"
 
                         "tasks_list_by_backtrace = gdb.execute(f'utask list -b engine::WaitAllChecked', "

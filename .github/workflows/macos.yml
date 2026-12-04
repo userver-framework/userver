@@ -22,6 +22,7 @@ jobs:
         runs-on: macos-latest
 
         env:
+            # Build librdkafka against the same OpenSSL 3 as gRPC.
             CMAKE_FLAGS: >-
                 -GNinja
                 -DCMAKE_BUILD_TYPE=Debug
@@ -37,6 +38,7 @@ jobs:
                 -DUSERVER_FORCE_DOWNLOAD_ABSEIL=1
                 -DUSERVER_FORCE_DOWNLOAD_PROTOBUF=1
                 -DUSERVER_FORCE_DOWNLOAD_GRPC=1
+                -DUSERVER_FORCE_DOWNLOAD_KAFKA=1
                 -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@3
 
         steps:

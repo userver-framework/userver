@@ -18,6 +18,7 @@ set(BOOST_INCLUDE_LIBRARIES
     stacktrace
     uuid
     lockfree
+    smart_ptr
     endian
     assert
     predef
