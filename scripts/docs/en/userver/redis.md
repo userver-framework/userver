@@ -166,6 +166,22 @@ Set `metrics_level: full` to export the seven group-level series under `redis-pu
 `load.max-age-seconds`. Only fresh samples contribute to load aggregates. The `basic` and `"off"`
 levels omit load diagnostics.
 
+Migration thresholds take effect once the Redis client uses the subscription planner. To choose
+them, use per-node Redis monitoring graphs for the selected metric (main-thread CPU usage or
+outgoing traffic). For each pool of nodes that can host a subscription, compare each node's load
+with the mean for that pool. At a stable placement, look for the largest percentage deviation
+above or below the mean. The client metrics above aggregate all pools in the subscription group.
+
+A single high-traffic subscription can account for a large share of a node's load. For example,
+ten subscriptions with equal traffic on three otherwise idle nodes are closest to balance at
+`4 / 3 / 3`. The busiest node is still 20% above the mean, and moving one subscription to a quieter
+node just changes which node is busiest. Choose a `target_load_deviation_percent` that this placement
+can reach. Set `deviation_threshold_percent` above the largest deviation you normally see there.
+
+The first load-balancing cycle at or after `release_timeout` closes the expired session for that pool.
+If the pool still meets the start conditions, a new session can start on the following load-balancing
+cycle. Recovery-only passes preserve the session even after the timeout expires.
+
 ----------
 
 @htmlonly <div class="bottom-nav"> @endhtmlonly

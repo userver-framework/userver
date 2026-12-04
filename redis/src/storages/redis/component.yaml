@@ -43,12 +43,14 @@ properties:
                     default: false
                 subscription_balancing: &subscription_balancing
                     type: object
-                    description: Configure load sampling for Redis subscription nodes.
+                    description: >-
+                        Samples load for subscription groups. Migration settings take effect once the client uses the subscription
+                        planner.
                     additionalProperties: false
                     properties:
                         strategy:
                             type: string
-                            description: Redis node load metric to sample
+                            description: Load metric used for subscription migration
                             default: none
                             enum:
                               - none
@@ -68,10 +70,74 @@ properties:
                             type: string
                             description: Positive interval between INFO requests
                             default: 5s
+                        rebalance_interval:
+                            type: string
+                            description: >-
+                                Minimum interval between load balancing cycles and minimum time a subscription stays
+                                on its node before a load-based move. Recovery can start as soon as the node becomes
+                                unavailable. Defaults to the greater of 30s and load_poll_interval.
+                            default: 30s
                         load_max_age:
                             type: string
                             description: Maximum sample age; at least twice load_poll_interval
                             default: 15s
+                        min_load:
+                            type: number
+                            description: |
+                                Skip load migrations when the maximum smoothed node load in the pool is below this threshold.
+                                KiB/s of outgoing traffic for by_net_load, percent of one CPU core for by_cpu_load.
+                                Zero preserves balancing at any load. Recovery after node failure is unaffected.
+                            default: 0
+                            minimum: 0
+                        deviation_threshold_percent:
+                            type: number
+                            description: |
+                                Start a balancing session when the maximum absolute deviation from the pool average
+                                reaches this percent and exceeds the target. Must be finite and at least the target.
+                                With a few high-traffic subscriptions, choose a threshold above the deviation observed
+                                at the best attainable placement to avoid repeatedly starting sessions.
+                            default: 10
+                            minimum: 0
+                        release_timeout:
+                            type: string
+                            description: Maximum balancing session duration; positive, not extended by moves or missing samples
+                            default: 20m
+                        target_load_deviation_percent:
+                            type: number
+                            description: |
+                                Target deviation from the pool average, in percent; must be finite and strictly between 0 and 100.
+                                Receivers must be below (1 - deviation / 100) times the average,
+                                sources must exceed (1 + deviation / 100) times the average.
+                            default: 2
+                            minimum: 0
+                            maximum: 100
+                        migration_probability:
+                            type: number
+                            description: Maximum migration probability; exponentially reduced near the upper load threshold
+                            default: 0.5
+                            minimum: 0
+                            maximum: 1
+                        max_migrations_per_cycle:
+                            type: integer
+                            description: >-
+                                Maximum number of load-based moves across all pools per cycle. Recovery after node loss
+                                proceeds independently of this budget. The budget scales exponentially with the largest
+                                excess load among sources with a subscription past its cooldown and an eligible receiver.
+                            default: 300
+                            minimum: 1
+                            maximum: 2147483647
+                        migration_limit_half_excess_percent:
+                            type: number
+                            description: Excess above the upper load boundary, in percentage points of the pool average, giving
+                                half the shared budget range; must be positive
+                            default: 150
+                            minimum: 0
+                        migration_probability_half_excess_percent:
+                            type: number
+                            description: Source excess above the upper load boundary, in percentage points of the pool average,
+                                giving half the maximum probability; must be positive
+                            default: 150
+                            minimum: 0
                 enable_subscriptions:
                     type: boolean
                     description: |
