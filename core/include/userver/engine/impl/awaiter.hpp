@@ -21,6 +21,8 @@ public:
     Awaiter& operator=(const Awaiter&) = delete;
     Awaiter& operator=(Awaiter&&) = delete;
 
+    bool IsTaskContext() const noexcept { return type_ == StaticType::kTaskContext; }
+
     TaskContext& CastToTaskContext() noexcept;
 
 protected:

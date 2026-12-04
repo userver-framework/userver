@@ -8,7 +8,7 @@ USERVER_NAMESPACE_BEGIN
 namespace engine::impl {
 
 TaskContext& Awaiter::CastToTaskContext() noexcept {
-    UASSERT(type_ == StaticType::kTaskContext);
+    UASSERT(IsTaskContext());
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-static-cast-downcast)
     return static_cast<TaskContext&>(*this);
 }
