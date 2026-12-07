@@ -67,7 +67,7 @@ void Buffer::Reserve(size_t num_bytes) {
     if (num_bytes + AvailableReadBytes() > data_.size()) {
         Reallocate(num_bytes + AvailableReadBytes());
     }
-    if (num_bytes > AvailableReadBytes() + AvailableWriteBytes()) {
+    if (num_bytes > AvailableWriteBytes()) {
         Rebase();
     }
 }
