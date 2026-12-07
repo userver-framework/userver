@@ -1,7 +1,11 @@
 #include <userver/utils/strong_typedef.hpp>
 
 #include <compare>
+#include <cstddef>
+#include <functional>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <variant>
 
@@ -10,6 +14,19 @@
 #include <userver/logging/log.hpp>
 
 #include <gtest/gtest.h>
+
+namespace {
+
+struct LvalueHashKey {};
+
+}  // namespace
+
+template <>
+struct std::hash<LvalueHashKey> {
+    std::size_t operator()(const LvalueHashKey&) const& { return 0; }
+
+    std::size_t operator()(const LvalueHashKey&) && = delete;
+};
 
 USERVER_NAMESPACE_BEGIN
 
@@ -35,6 +52,16 @@ using MySpecialVector = utils::StrongTypedef<class MySpecialVectorTag, std::vect
 struct EmptyStruct {
     static constexpr bool kOk = true;
 };
+
+using Unhashable = utils::StrongTypedef<class UnhashableTag, EmptyStruct>;
+using OptionalUnhashable = std::optional<Unhashable>;
+using OptionalInt = std::optional<MySpecialInt>;
+using LvalueHashStrong = utils::StrongTypedef<class LvalueHashTag, LvalueHashKey>;
+
+static_assert(!std::is_invocable_r_v<std::size_t, std::hash<Unhashable>, const Unhashable&>);
+static_assert(!std::is_invocable_r_v<std::size_t, std::hash<OptionalUnhashable>, const OptionalUnhashable&>);
+static_assert(std::is_invocable_r_v<std::size_t, std::hash<OptionalInt>, const OptionalInt&>);
+static_assert(std::is_invocable_r_v<std::size_t, const std::hash<LvalueHashStrong>&, const LvalueHashStrong&>);
 
 }  // namespace
 
