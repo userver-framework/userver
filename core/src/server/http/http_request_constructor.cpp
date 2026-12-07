@@ -12,8 +12,6 @@
 #include <userver/utils/encoding/hex.hpp>
 #include <userver/utils/exception.hpp>
 
-#include "multipart_form_data_parser.hpp"
-
 USERVER_NAMESPACE_BEGIN
 
 namespace server::http {
@@ -219,17 +217,6 @@ void HttpRequestConstructor::FinalizeImpl() {
         return;
     }
 
-    // TODO: split logic
-    const auto& content_type = request.GetHeader(USERVER_NAMESPACE::http::headers::kContentType);
-    if (IsMultipartFormDataContentType(content_type)) {
-        utils::impl::TransparentMap<std::string, std::vector<FormDataArg>, utils::StrCaseHash> form_data_args;
-        if (!ParseMultipartFormData(content_type, request.RequestBody(), form_data_args)) {
-            SetStatus(Status::kParseMultipartFormDataError);
-        } else {
-            builder_.SetFormDataArgs(std::move(form_data_args));
-        }
-    }
-
     const auto& host = request.GetHeader(USERVER_NAMESPACE::http::headers::kHost);
     if (host.empty()) {
         LOG_LIMITED_WARNING() << "\"Host\" header in request is empty or absent";
@@ -349,11 +336,6 @@ void HttpRequestConstructor::CheckStatus() {
         case Status::kParseCookiesError:
             builder_.SetResponseStatus(HttpStatus::kBadRequest);
             builder_.GetHttpResponse().SetData("invalid cookies");
-            GetHttpResponseImpl(builder_.GetHttpResponse()).SetReady();
-            break;
-        case Status::kParseMultipartFormDataError:
-            builder_.SetResponseStatus(HttpStatus::kBadRequest);
-            builder_.GetHttpResponse().SetData("invalid body of multipart/form-data request");
             GetHttpResponseImpl(builder_.GetHttpResponse()).SetReady();
             break;
     }

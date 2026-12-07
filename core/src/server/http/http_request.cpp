@@ -3,15 +3,18 @@
 #include <server/handlers/http_handler_base_statistics.hpp>
 #include <server/http/http_request_impl.hpp>
 #include <server/http/http_response_impl.hpp>
+#include <server/http/multipart_form_data_parser.hpp>
 #include <userver/engine/io/socket.hpp>
 #include <userver/engine/task/task.hpp>
 #include <userver/http/common_headers.hpp>
 #include <userver/http/parser/http_request_parse_args.hpp>
 #include <userver/logging/impl/logger_base.hpp>
 #include <userver/logging/logger.hpp>
+#include <userver/server/handlers/exceptions.hpp>
 #include <userver/utils/algo.hpp>
 #include <userver/utils/datetime.hpp>
 #include <userver/utils/encoding/tskv.hpp>
+#include <userver/utils/str_icase.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -150,10 +153,34 @@ std::vector<std::string> HttpRequest::ArgNames() const {
     return res;
 }
 
+void HttpRequest::ParseMultipartFormData() {
+    if (pimpl_->multipart_state != Impl::MultipartState::kNotParsed) {
+        return;
+    }
+    const auto& content_type = GetHeader(USERVER_NAMESPACE::http::headers::kContentType);
+    if (!IsMultipartFormDataContentType(content_type)) {
+        pimpl_->multipart_state = Impl::MultipartState::kNotMultipart;
+        return;
+    }
+    if (IsBodyCompressed()) {
+        throw handlers::ClientError{
+            handlers::HandlerErrorCode::kUnsupportedMediaType,
+            handlers::InternalMessage{"Decode the request body before parsing multipart/form-data"},
+        };
+    }
+
+    FormDataArgs fields{impl::kZeroAllocationBucketCount, pimpl_->request_args.hash_function()};
+    if (!http::ParseMultipartFormData(content_type, RequestBody(), fields)) {
+        throw handlers::RequestParseError{handlers::ExternalBody{"invalid body of multipart/form-data request"}};
+    }
+    pimpl_->form_data_args = std::move(fields);
+    pimpl_->multipart_state = Impl::MultipartState::kParsed;
+}
+
 const FormDataArg& HttpRequest::GetFormDataArg(std::string_view arg_name) const {
     static const FormDataArg kEmptyFormDataArg{};
 
-    const auto* ptr = utils::FindOrNullptr(pimpl_->form_data_args, arg_name);
+    const auto* ptr = utils::FindOrNullptr(pimpl_->GetFormDataArgs(), arg_name);
     if (!ptr) {
         return kEmptyFormDataArg;
     }
@@ -163,7 +190,7 @@ const FormDataArg& HttpRequest::GetFormDataArg(std::string_view arg_name) const 
 const std::vector<FormDataArg>& HttpRequest::GetFormDataArgVector(std::string_view arg_name) const {
     static const std::vector<FormDataArg> kEmptyFormDataArgVector{};
 
-    const auto* ptr = utils::FindOrNullptr(pimpl_->form_data_args, arg_name);
+    const auto* ptr = utils::FindOrNullptr(pimpl_->GetFormDataArgs(), arg_name);
     if (!ptr) {
         return kEmptyFormDataArgVector;
     }
@@ -171,16 +198,17 @@ const std::vector<FormDataArg>& HttpRequest::GetFormDataArgVector(std::string_vi
 }
 
 bool HttpRequest::HasFormDataArg(std::string_view arg_name) const {
-    const auto* ptr = utils::FindOrNullptr(pimpl_->form_data_args, arg_name);
+    const auto* ptr = utils::FindOrNullptr(pimpl_->GetFormDataArgs(), arg_name);
     return !!ptr;
 }
 
-size_t HttpRequest::FormDataArgCount() const { return pimpl_->form_data_args.size(); }
+size_t HttpRequest::FormDataArgCount() const { return pimpl_->GetFormDataArgs().size(); }
 
 std::vector<std::string> HttpRequest::FormDataArgNames() const {
     std::vector<std::string> res;
-    res.reserve(pimpl_->form_data_args.size());
-    for (const auto& [name, _] : pimpl_->form_data_args) {
+    const auto& fields = pimpl_->GetFormDataArgs();
+    res.reserve(fields.size());
+    for (const auto& [name, _] : fields) {
         res.push_back(name);
     }
     return res;
@@ -259,9 +287,15 @@ const HttpRequest::CookiesMap& HttpRequest::RequestCookies() const { return pimp
 
 const std::string& HttpRequest::RequestBody() const { return pimpl_->request_body; }
 
-std::string HttpRequest::ExtractRequestBody() { return std::move(pimpl_->request_body); }
+std::string HttpRequest::ExtractRequestBody() {
+    pimpl_->CheckBodyMutable();
+    return std::move(pimpl_->request_body);
+}
 
-void HttpRequest::SetRequestBody(std::string body) { pimpl_->request_body = std::move(body); }
+void HttpRequest::SetRequestBody(std::string body) {
+    pimpl_->CheckBodyMutable();
+    pimpl_->request_body = std::move(body);
+}
 
 void HttpRequest::ParseArgsFromBody() {
 #ifndef NDEBUG
@@ -286,7 +320,7 @@ void HttpRequest::SetResponseStatus(HttpStatus status) const { pimpl_->response.
 
 bool HttpRequest::IsBodyCompressed() const {
     const auto& encoding = GetHeader(USERVER_NAMESPACE::http::headers::kContentEncoding);
-    return !encoding.empty() && encoding != "identity";
+    return !encoding.empty() && !utils::StrIcaseEqual{}(encoding, "identity");
 }
 
 HttpResponse& HttpRequest::GetHttpResponse() const noexcept { return pimpl_->response; }

@@ -17,7 +17,7 @@ public:
 private:
     void HandleRequest(http::HttpRequest& request, request::RequestContext& context) const override;
 
-    void ParseRequestData(const http::HttpRequest& request, request::RequestContext& context) const;
+    bool ParseRequestData(http::HttpRequest& request, request::RequestContext& context) const;
 
     void LogRequest(const http::HttpRequest& request, request::RequestContext& context) const;
 

@@ -154,6 +154,21 @@ public:
         return USERVER_NAMESPACE::http::MakeUrl(GetRequestPath(), args);
     }
 
+    /// @brief Make multipart fields available for the current request body.
+    /// The handler adapter calls this before @ref server::handlers::HttpHandlerBase::ParseRequestData.
+    /// Middleware that reads multipart fields earlier must call this method after
+    /// decoding and transforming the body. Place that middleware downstream of
+    /// the exception handler to translate parse errors into HTTP responses.
+    /// Call this before sharing the request with concurrent readers.
+    ///
+    /// The parsed fields borrow the body until request destruction. After a
+    /// successful multipart parse, repeated calls are a no-op and attempts to
+    /// replace or extract the body trigger @ref UINVARIANT. Other content types
+    /// yield an empty set of fields and leave the body mutable.
+    /// @throws server::handlers::RequestParseError for malformed multipart data.
+    /// @throws server::handlers::ClientError if the multipart body is still encoded.
+    void ParseMultipartFormData();
+
     /// @return First argument value with name arg_name from multipart/form-data
     /// request or an empty FormDataArg if no such argument.
     const FormDataArg& GetFormDataArg(std::string_view arg_name) const;
@@ -240,11 +255,15 @@ public:
     /// @return HTTP body.
     const std::string& RequestBody() const;
 
+    /// @pre The body has not been fixed by @ref server::http::HttpRequest::ParseMultipartFormData.
     /// @return moved out HTTP body. `this` is modified.
     std::string ExtractRequestBody();
 
-    /// @cond
+    /// @brief Replace the current HTTP body.
+    /// @pre The body has not been fixed by @ref server::http::HttpRequest::ParseMultipartFormData.
     void SetRequestBody(std::string body);
+
+    /// @cond
     void ParseArgsFromBody();
     bool IsFinal() const noexcept;
     /// @endcond

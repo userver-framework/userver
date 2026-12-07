@@ -3,6 +3,8 @@
 #include <userver/server/http/http_request.hpp>
 
 #include <server/http/http_response_impl.hpp>
+#include <server/http/multipart_form_data_parser.hpp>
+#include <userver/utils/assert.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -29,6 +31,28 @@ struct HttpRequest::Impl {
           response(http_request, data_accounter, start_time, cookies.hash_function())
     {}
 
+    enum class MultipartState : std::uint8_t {
+        kNotParsed,
+        kNotMultipart,
+        kParsed,
+    };
+
+    const FormDataArgs& GetFormDataArgs() const {
+        UINVARIANT(
+            multipart_state != MultipartState::kNotParsed,
+            "To read multipart fields in middleware, call ParseMultipartFormData() there before the first getter. "
+            "The handler adapter prepares multipart fields automatically for handlers."
+        );
+        return form_data_args;
+    }
+
+    void CheckBodyMutable() const {
+        UINVARIANT(
+            multipart_state != MultipartState::kParsed,
+            "Cannot change the request body after parsing multipart fields"
+        );
+    }
+
     const std::chrono::steady_clock::time_point start_time;
 
     HttpMethod method{HttpMethod::kUnknown};
@@ -38,12 +62,13 @@ struct HttpRequest::Impl {
     std::string request_path;
     std::string request_body;
     utils::impl::TransparentMap<std::string, std::vector<std::string>, utils::StrCaseHash> request_args;
-    utils::impl::TransparentMap<std::string, std::vector<FormDataArg>, utils::StrCaseHash> form_data_args;
+    FormDataArgs form_data_args;
     std::vector<std::string> path_args;
     utils::impl::TransparentMap<std::string, size_t, utils::StrCaseHash> path_args_by_name_index;
     HeadersMap headers;
     CookiesMap cookies;
     bool is_final{false};
+    MultipartState multipart_state{MultipartState::kNotParsed};
 #ifndef NDEBUG
     mutable bool args_referenced{false};
 #endif

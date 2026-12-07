@@ -47,10 +47,6 @@ public:
     /// @cond
     HttpRequestBuilder& SetIsFinal(bool is_final);
 
-    HttpRequestBuilder& SetFormDataArgs(
-        utils::impl::TransparentMap<std::string, std::vector<FormDataArg>, utils::StrCaseHash>&& form_data_args
-    );
-
     HttpRequestBuilder& SetHttpHandler(const handlers::HttpHandlerBase& handler);
 
     HttpRequestBuilder& SetTaskProcessor(engine::TaskProcessor& task_processor);
