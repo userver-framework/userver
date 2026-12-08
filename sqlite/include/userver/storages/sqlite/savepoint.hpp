@@ -155,7 +155,7 @@ CursorResultSet<T> Savepoint::GetCursor(std::size_t batch_size, const Query& que
     AccountQueryExecute();
     try {
         auto params_binder = impl::BindHelper::UpdateParamsBindings(query, *connection_, args...);
-        return CursorResultSet<T>{DoExecute(params_binder, connection_), batch_size};
+        return CursorResultSet<T>{DoExecute(params_binder), batch_size};
     } catch (const std::exception& err) {
         AccountQueryFailed();
         throw;
