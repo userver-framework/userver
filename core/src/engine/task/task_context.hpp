@@ -75,7 +75,7 @@ public:
     using TaskPipe = coro::Pool::TaskPipe;
     using TaskId = uint64_t;
 
-    enum class YieldReason { kNone, kTaskWaiting, kTaskComplete };
+    enum class YieldReason : std::uint8_t { kNone, kTaskWaiting, kTaskComplete };
 
     /// Wakeup sources in descending priority order
     enum class WakeupSource : uint32_t {
@@ -278,30 +278,29 @@ private:
     bool within_sleep_{false};
     EhGlobals eh_globals_;
 
-    utils::impl::WrappedCallBase* payload_;
-    std::exception_ptr exception_;
-
-    std::atomic<Task::State> state_{Task::State::kNew};
-    std::atomic<TaskCancellationReason> cancellation_reason_{TaskCancellationReason::kNone};
-    std::atomic<BlockingWaitState> blocking_wait_state_{BlockingWaitState::kIdle};
-    FastPimplGenericWaitList finish_awaiters_;
-
-    ContextTimer deadline_timer_;
     engine::Deadline cancel_deadline_;
 
     // {} if not defined
     std::chrono::steady_clock::time_point task_queue_wait_timepoint_;
+    std::atomic<Task::State> state_{Task::State::kNew};
+    std::atomic<TaskCancellationReason> cancellation_reason_{TaskCancellationReason::kNone};
+    std::atomic<BlockingWaitState> blocking_wait_state_{BlockingWaitState::kIdle};
+    YieldReason yield_reason_{YieldReason::kNone};
+    Task::State pending_final_state_{Task::State::kInvalid};
+    AtomicSleepState sleep_state_{SleepState{SleepFlags::kSleeping, Epoch{0}}};
+    FastPimplGenericWaitList finish_awaiters_;
+
+    ContextTimer deadline_timer_;
+
+    utils::impl::WrappedCallBase* payload_;
+    std::exception_ptr exception_;
 
     // Storage driven by the trace/profiler plugins.
     ProfilerExecutionData profiler_execution_data_;
     TraceStateTransitionData trace_state_transition_data_;
 
-    AtomicSleepState sleep_state_{SleepState{SleepFlags::kSleeping, Epoch{0}}};
-
     CountedCoroutinePtr coro_;
     TaskPipe* task_pipe_{nullptr};
-    YieldReason yield_reason_{YieldReason::kNone};
-    Task::State pending_final_state_{Task::State::kInvalid};
 
     std::optional<task_local::Storage> local_storage_{};
 

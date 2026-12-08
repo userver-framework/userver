@@ -130,9 +130,9 @@ TaskContext::TaskContext(
       task_processor_(task_processor),
       task_counter_token_(task_processor_.GetTaskCounter()),
       is_critical_(importance == Task::Importance::kCritical),
-      payload_(&payload),
+      cancel_deadline_(deadline),
       finish_awaiters_(wait_type),
-      cancel_deadline_(deadline)
+      payload_(&payload)
 {
     UASSERT(payload_);
 
@@ -287,7 +287,7 @@ void TaskContext::FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noe
         new_flags |= SleepFlags::kWakeupByCancelRequest;
     }
 
-    // Synchronization point for relaxed SetState()
+    // After we publish kSleeping, another worker may immediately start the next step.
     auto prev_sleep_state = sleep_state_.FetchOrFlags<std::memory_order_seq_cst>(new_flags);
 
     UASSERT(!(prev_sleep_state.flags & SleepFlags::kSleeping));
@@ -296,7 +296,7 @@ void TaskContext::FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noe
     }
 
     if (prev_sleep_state.flags || (new_flags & SleepFlags::kWakeupByCancelRequest)) {
-        // A wakeup was already pending at publication. Only this worker can enqueue the task.
+        // A wakeup is already pending (e.g. the task woke itself), so this worker owns the rerun.
         task_processor_.AllowHandoffForCurrentStep();
         task_processor_.Schedule(std::move(self));
     }
@@ -422,9 +422,8 @@ void TaskContext::ArmCancellationTimer() noexcept {
 }
 
 bool TaskContext::ShouldSchedule(SleepState::Flags prev_flags, WakeupSource source) noexcept {
-    /* ShouldSchedule() returns true only for the first Wakeup(). All Wakeup()s
-     * are serialized due to seq_cst modifications of sleep_state_.
-     */
+    // The seq_cst updates to sleep_state_ elect a single wakeup per sleep. Only the next Sleep clears its flags.
+    // After completion, kSleeping is either clear or still paired with the wakeup source that ran the last step.
 
     if (!(prev_flags & SleepFlags::kSleeping)) {
         return false;
@@ -487,9 +486,6 @@ std::optional<SleepState> TaskContext::SetSleepStateWakeupSourceForEpoch(WakeupS
 }
 
 bool TaskContext::ClaimWakeup(WakeupSource source, Epoch epoch) noexcept {
-    if (IsFinished()) {
-        return false;
-    }
     const auto previous = SetSleepStateWakeupSourceForEpoch(source, epoch);
     return previous && ShouldSchedule(previous->flags, source);
 }
@@ -506,13 +502,7 @@ void TaskContext::Wakeup(boost::intrusive_ptr<TaskContext>&& self, WakeupSource 
     UASSERT(source != WakeupSource::kDeadlineTimer);
     UASSERT(source != WakeupSource::kBootstrap);
 
-    if (self->IsFinished()) {
-        return;
-    }
-
-    // Set flag regardless of kSleeping - missing kSleeping usually means one of the following:
-    // * the task is somewhere between Sleep() and setting kSleeping in DoStep().
-    // * the task is already awaken, but DisableWakeups() is not yet finished (and not all timers/watchers are stopped).
+    // Record early wakeups even before FinishSuspending publishes kSleeping.
     const auto
         prev_sleep_state = self->sleep_state_.FetchOrFlags<std::memory_order_seq_cst>(static_cast<SleepFlags>(source));
     if (ShouldSchedule(prev_sleep_state.flags, source)) {

@@ -4,6 +4,7 @@
 #include <utility>
 
 #include <engine/impl/non_cancellable_awaiter.hpp>
+#include <engine/impl/task_context_accessor.hpp>
 #include <engine/task/sleep_state.hpp>
 #include <engine/task/task_context.hpp>
 #include <userver/engine/async.hpp>
@@ -119,6 +120,17 @@ UTEST(TaskContext, WaitListWakeupRace) {
 
     WaitListRaceSimulator awaitable;
     EXPECT_EQ(context.Sleep(awaitable, engine::Deadline{}), engine::impl::TaskContext::WakeupSource::kNotify);
+}
+
+UTEST_MT(TaskContext, LateNotificationDoesNotRequeueCompletedTask, kWorkerThreads) {
+    auto task = engine::AsyncNoTracing([] { engine::InterruptibleSleepUntil(engine::Deadline::Passed()); });
+    task.Wait();
+
+    auto context = engine::impl::TaskContextAccessor::GetContext(task);
+    const auto epoch = context->GetEpoch();
+    engine::impl::TaskContext::Wakeup(std::move(context), engine::impl::TaskContext::WakeupSource::kNotify, epoch);
+
+    EXPECT_EQ(task.GetState(), engine::Task::State::kCompleted);
 }
 
 USERVER_NAMESPACE_END

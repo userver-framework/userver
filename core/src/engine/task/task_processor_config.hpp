@@ -30,7 +30,7 @@ struct TaskProcessorConfig {
     std::size_t worker_threads{6};
     std::string thread_name;
     OsScheduling os_scheduling{OsScheduling::kNormal};
-    std::uint32_t completion_handoff_max_streak{3};
+    std::uint32_t handoff_max_streak{3};
     int spinning_iterations{1000};
     TaskQueueType task_processor_queue{TaskQueueType::kGlobalTaskQueue};
 

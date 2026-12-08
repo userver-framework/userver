@@ -62,6 +62,7 @@ struct WorkerHandoffState final {
     // Owns one intrusive reference when non-null. Storing an intrusive_ptr here would make the compiler
     // emit a TLS initialization guard to register its non-trivial destructor.
     TaskContext* lifo_slot{nullptr};
+    std::uint32_t streak{0};
     // Completion notifications and wakeups during suspension run on the worker stack.
     bool is_handoff_allowed_for_current_step{false};
 };
@@ -464,10 +465,8 @@ void TaskProcessor::FinalizeWorkerThread() noexcept {
 }
 
 void TaskProcessor::ProcessTasks() noexcept {
-    std::uint32_t handoff_streak = 0;
-
     while (true) {
-        auto context = TryTakeHandoffTask(handoff_streak);
+        auto context = TryTakeHandoffTask();
         if (!context) {
             context = std::visit([](auto&& arg) { return arg.PopBlocking(); }, task_queue_);
             if (!context) {
@@ -494,12 +493,14 @@ void TaskProcessor::ProcessTasks() noexcept {
 }
 
 bool TaskProcessor::TryPutHandoffTask(boost::intrusive_ptr<impl::TaskContext>& context) noexcept {
-    if (config_.completion_handoff_max_streak == 0) {
+    const auto max_streak = config_.handoff_max_streak;
+    if (max_streak == 0) {
         return false;
     }
 
     auto& handoff_state = compiler::impl::GetThreadLocal([]() noexcept -> auto& { return worker_handoff_state; });
-    if (handoff_state.processor != this || !handoff_state.IsHandoffAllowed() || !handoff_state.CanBypassQueue(*context))
+    if (handoff_state.processor != this || handoff_state.streak >= max_streak || !handoff_state.IsHandoffAllowed() ||
+        !handoff_state.CanBypassQueue(*context))
     {
         return false;
     }
@@ -511,23 +512,17 @@ bool TaskProcessor::TryPutHandoffTask(boost::intrusive_ptr<impl::TaskContext>& c
     return true;
 }
 
-boost::intrusive_ptr<impl::TaskContext> TaskProcessor::TryTakeHandoffTask(std::uint32_t& handoff_streak) noexcept {
+boost::intrusive_ptr<impl::TaskContext> TaskProcessor::TryTakeHandoffTask() noexcept {
     auto& handoff_state = worker_handoff_state;
     if (!handoff_state.lifo_slot) {
-        handoff_streak = 0;
+        handoff_state.streak = 0;
         return {};
     }
 
     boost::intrusive_ptr<impl::TaskContext> context{std::exchange(handoff_state.lifo_slot, nullptr), /*add_ref=*/false};
-    if (handoff_streak < config_.completion_handoff_max_streak) [[likely]] {
-        ++handoff_streak;
-        context->SetQueueWaitTimepoint({});
-        return context;
-    }
-
-    handoff_streak = 0;
-    PushToQueue(std::move(context));
-    return {};
+    ++handoff_state.streak;
+    context->SetQueueWaitTimepoint({});
+    return context;
 }
 
 void TaskProcessor::CheckShutdown(impl::TaskContext& context) const noexcept {

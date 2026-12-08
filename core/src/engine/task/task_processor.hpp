@@ -134,7 +134,7 @@ private:
     inline bool TryPutHandoffTask(boost::intrusive_ptr<impl::TaskContext>& context) noexcept;
 
     [[gnu::always_inline]]
-    inline boost::intrusive_ptr<impl::TaskContext> TryTakeHandoffTask(std::uint32_t& handoff_streak) noexcept;
+    static inline boost::intrusive_ptr<impl::TaskContext> TryTakeHandoffTask() noexcept;
 
     void PushToQueue(boost::intrusive_ptr<impl::TaskContext>&& context) noexcept;
 

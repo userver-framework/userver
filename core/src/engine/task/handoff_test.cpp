@@ -40,7 +40,7 @@ void RunOnSingleWorker(engine::TaskQueueType queue, std::uint32_t handoff_limit,
     engine::TaskProcessorConfig config;
     config.worker_threads = 1;
     config.task_processor_queue = queue;
-    config.completion_handoff_max_streak = handoff_limit;
+    config.handoff_max_streak = handoff_limit;
     engine::TaskProcessor processor{config, engine::impl::MakeTaskProcessorPools({})};
     engine::impl::RunOnTaskProcessorSync(processor, test);
 }
@@ -122,7 +122,7 @@ TEST_P(CompletionHandoffTest, ZeroLimitMakesScopedTaskAvailableToAnotherWorker) 
     engine::TaskProcessorConfig config;
     config.worker_threads = 2;
     config.task_processor_queue = GetParam();
-    config.completion_handoff_max_streak = 0;
+    config.handoff_max_streak = 0;
     engine::TaskProcessor processor{config, engine::impl::MakeTaskProcessorPools({})};
     engine::impl::RunOnTaskProcessorSync(processor, [] {
         std::promise<void> started;
@@ -130,6 +130,23 @@ TEST_P(CompletionHandoffTest, ZeroLimitMakesScopedTaskAvailableToAnotherWorker) 
         auto child = engine::AsyncNoTracing([&started] { started.set_value(); });
         // Keep this worker occupied so only the other worker can start the child.
         EXPECT_EQ(started.get_future().wait_for(utest::kMaxTestWaitTime), std::future_status::ready);
+        child.Get();
+    });
+}
+
+TEST(CompletionHandoffOrder, ExhaustedStreakQueuesScopedTaskImmediately) {
+    RunOnSingleWorker(engine::TaskQueueType::kGlobalTaskQueue, 1, [] {
+        const engine::impl::HandoffScope scope;
+        auto child = engine::AsyncNoTracing([] {
+            engine::TaskWithResult<void> scoped;
+            {
+                const engine::impl::HandoffScope child_scope;
+                scoped = engine::AsyncNoTracing([] {});
+            }
+            auto observer = engine::AsyncNoTracing([&scoped] { return scoped.IsFinished(); });
+            EXPECT_TRUE(observer.Get());
+            scoped.Get();
+        });
         child.Get();
     });
 }
