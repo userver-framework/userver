@@ -1,5 +1,6 @@
 #include <userver/http/url.hpp>
 
+#include <algorithm>
 #include <array>
 
 #include <userver/logging/log.hpp>
@@ -19,6 +20,41 @@ constexpr char kQuerySeparator = '?';
 constexpr char kFragmentSeparator = '#';
 // The authority (host part) ends at the first of these characters, RFC 3986
 constexpr std::string_view kAuthorityTerminators = "/?#";
+
+// For a URL with a scheme, the first authority terminator is the first slash in "://".
+bool HasScheme(std::string_view url, std::size_t first_terminator) {
+    return first_terminator != std::string_view::npos && first_terminator > 0 &&
+           url.substr(first_terminator - 1).starts_with(kSchemaSeparator);
+}
+
+struct UrlPrefix {
+    std::string_view scheme;
+    std::string_view authority;
+    std::string_view suffix;
+};
+
+UrlPrefix SplitUrlPrefix(std::string_view url) {
+    auto authority_end = url.find_first_of(kAuthorityTerminators);
+    std::string_view scheme;
+    if (HasScheme(url, authority_end)) {
+        const auto scheme_end = authority_end - 1;
+        scheme = url.substr(0, scheme_end);
+        url.remove_prefix(scheme_end + kSchemaSeparator.size());
+        authority_end = url.find_first_of(kAuthorityTerminators);
+    }
+    const auto authority = url.substr(0, authority_end);
+    return {.scheme = scheme, .authority = authority, .suffix = url.substr(authority.size())};
+}
+
+std::string_view ExtractHostnameFromAuthority(std::string_view authority) {
+    if (const auto userinfo_pos = authority.rfind('@'); userinfo_pos != std::string_view::npos) {
+        authority.remove_prefix(userinfo_pos + 1);
+    }
+    if (const auto bracket_close_pos = authority.find(']'); bracket_close_pos != std::string_view::npos) {
+        return authority.substr(0, bracket_close_pos + 1);  // IPv6 address
+    }
+    return authority.substr(0, authority.find(':'));
+}
 
 // RFC 3986 unreserved characters plus some additional characters that are safe
 // in path segments for S3 and similar APIs
@@ -316,29 +352,13 @@ std::string_view ExtractMetaTypeFromUrlView(std::string_view url) {
 std::string ExtractMetaTypeFromUrl(std::string_view url) { return std::string{ExtractMetaTypeFromUrlView(url)}; }
 
 std::string_view ExtractPathView(std::string_view url) {
-    const auto pos = url.find(kSchemaSeparator);
-    // Cut scheme
-    auto tmp = (pos == std::string::npos) ? url : url.substr(pos + kSchemaSeparator.size());
-
-    const auto slash_pos = tmp.find('/');
-    if (slash_pos == std::string::npos) {
+    const auto suffix = SplitUrlPrefix(url).suffix;
+    if (!suffix.starts_with('/')) {
         return {};
     }
-    tmp = tmp.substr(slash_pos);
-
-    auto query_pos = tmp.find(kQuerySeparator);
-    const auto fragment_pos = tmp.find(kFragmentSeparator);
-
-    // Handle case when fragment placed right after path
-    if (fragment_pos != std::string::npos) {
-        tmp = tmp.substr(0, fragment_pos);
-        query_pos = tmp.find(kQuerySeparator);
-    }
-
-    if (query_pos != std::string::npos) {
-        tmp = tmp.substr(0, query_pos);
-    }
-    return tmp;
+    // Single-character searches are faster on long paths than find_first_of.
+    const auto path_end = std::min(suffix.find(kQuerySeparator), suffix.find(kFragmentSeparator));
+    return suffix.substr(0, path_end);
 }
 
 std::string ExtractPath(std::string_view url) { return std::string{ExtractPathView(url)}; }
@@ -354,59 +374,30 @@ std::string ExtractPathOnly(std::string_view url) {
 }
 
 std::string_view ExtractHostnameView(std::string_view url) {
-    // Drop "schema://": it is a scheme only before the first `/`, `?` or `#`,
-    // otherwise it belongs to a path, a query or a fragment
-    const auto pos = url.find(kSchemaSeparator);
-    const bool has_scheme = pos != std::string::npos && pos < url.find_first_of(kAuthorityTerminators);
-    auto tmp = has_scheme ? url.substr(pos + kSchemaSeparator.size()) : url;
-
-    // Drop path, query and fragment: the authority ends at the first of them
-    const auto authority_end = tmp.find_first_of(kAuthorityTerminators);
-    if (authority_end != std::string::npos) {
-        tmp = tmp.substr(0, authority_end);
-    }
-
-    const auto userinfo_pos = tmp.rfind('@');
-    if (userinfo_pos != std::string::npos) {
-        tmp = tmp.substr(userinfo_pos + 1);
-    }
-
-    const auto bracket_close_pos = tmp.find(']');
-    if (bracket_close_pos != std::string::npos) {
-        // IPv6 address
-        tmp = tmp.substr(0, bracket_close_pos + 1);
-    } else {
-        // DNS name or IPv4 address
-        const auto port_pos = tmp.find(':');
-        if (port_pos != std::string::npos) {
-            tmp = tmp.substr(0, port_pos);
-        }
-    }
-
-    return tmp;
+    return ExtractHostnameFromAuthority(SplitUrlPrefix(url).authority);
 }
 
 std::string ExtractHostname(std::string_view url) { return std::string{ExtractHostnameView(url)}; }
 
 std::string_view ExtractSchemeView(std::string_view url) {
-    const auto pos = url.find(kSchemaSeparator);
-    return (pos == std::string::npos) ? "" : url.substr(0, pos);
+    const auto first_terminator = url.find_first_of(kAuthorityTerminators);
+    return HasScheme(url, first_terminator) ? url.substr(0, first_terminator - 1) : std::string_view{};
 }
 
 std::string ExtractScheme(std::string_view url) { return std::string{ExtractSchemeView(url)}; }
 
 std::string_view ExtractQueryView(std::string_view url) {
-    auto query_start = url.find(kQuerySeparator);
-    if (query_start == std::string::npos || query_start + 1 >= url.size()) {
+    const auto query_start = url.find(kQuerySeparator);
+    if (query_start == std::string_view::npos || query_start + 1 >= url.size()) {
         return {};
     }
-
-    ++query_start;
-
-    const auto fragment_start = url.find(kFragmentSeparator);
-    const auto query_end = (fragment_start == std::string::npos) ? url.size() : fragment_start;
-
-    return url.substr(query_start, query_end - query_start);
+    const auto fragment_pos = url.find(kFragmentSeparator);
+    if (fragment_pos < query_start) {
+        return {};
+    }
+    const auto query_begin = query_start + 1;
+    const auto query_end = std::min(fragment_pos, url.size());
+    return url.substr(query_begin, query_end - query_begin);
 }
 
 std::string ExtractQuery(std::string_view url) { return std::string{ExtractQueryView(url)}; }
@@ -419,12 +410,22 @@ std::string_view ExtractFragmentView(std::string_view url) {
 std::string ExtractFragment(std::string_view url) { return std::string{ExtractFragmentView(url)}; }
 
 DecomposedUrlView DecomposeUrlIntoViews(std::string_view url) {
-    DecomposedUrlView result;
-    result.scheme = ExtractSchemeView(url);
-    result.host = ExtractHostnameView(url);
-    result.path = ExtractPathView(url);
-    result.query = ExtractQueryView(url);
-    result.fragment = ExtractFragmentView(url);
+    const auto [scheme, authority, suffix] = SplitUrlPrefix(url);
+    const auto query_pos = suffix.find(kQuerySeparator);
+    const auto fragment_pos = suffix.find(kFragmentSeparator);
+    DecomposedUrlView result{};
+    result.scheme = scheme;
+    result.host = ExtractHostnameFromAuthority(authority);
+    if (suffix.starts_with('/')) {
+        result.path = suffix.substr(0, std::min(query_pos, fragment_pos));
+    }
+    if (query_pos < fragment_pos) {
+        const auto query_end = std::min(fragment_pos, suffix.size());
+        result.query = suffix.substr(query_pos + 1, query_end - query_pos - 1);
+    }
+    if (fragment_pos != std::string_view::npos) {
+        result.fragment = suffix.substr(fragment_pos + 1);
+    }
     return result;
 }
 

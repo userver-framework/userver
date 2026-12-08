@@ -186,10 +186,9 @@ std::optional<std::string> MakeUrlWithPathArgs(
 std::string ExtractMetaTypeFromUrl(std::string_view url);
 std::string_view ExtractMetaTypeFromUrlView(std::string_view url);
 
-// TODO: rename to ExtractPathAndQuery()
 /// @brief Returns HTTP path part of a URL
 /// @param url Full URL to extract from
-/// @returns Path component of the URL
+/// @returns Path component without query or fragment, or an empty string if no path is present
 /// @snippet universal/src/http/url_test.cpp  ExtractPathOnly example
 std::string ExtractPath(std::string_view url);
 std::string_view ExtractPathView(std::string_view url);
@@ -216,7 +215,7 @@ std::string_view ExtractSchemeView(std::string_view url);
 
 /// @brief Returns query part of a URL
 /// @param url Full URL to extract from
-/// @returns Query component of the URL
+/// @returns Query component before the first `#`, or an empty string if no query is present
 /// @snippet universal/src/http/url_test.cpp  ExtractQuery example
 std::string ExtractQuery(std::string_view url);
 std::string_view ExtractQueryView(std::string_view url);
@@ -230,6 +229,7 @@ std::string_view ExtractFragmentView(std::string_view url);
 
 /// @brief Returns decomposed URL as a struct,
 /// broken into main parts: scheme, host, path, query, and fragment
+/// @note A `?` inside the fragment does not start a query.
 DecomposedUrlView DecomposeUrlIntoViews(std::string_view url);
 
 namespace impl {

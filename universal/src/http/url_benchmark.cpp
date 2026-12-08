@@ -1,5 +1,7 @@
 #include <benchmark/benchmark.h>
 
+#include <string>
+
 #include <userver/http/url.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -79,5 +81,43 @@ void MakeUrlWithPathArgsTemplateComplexity(benchmark::State& state) {
     }
 }
 BENCHMARK(MakeUrlWithPathArgsTemplateComplexity)->Range(1, 256);
+
+namespace {
+
+void DecomposeUrl(benchmark::State& state) {
+    std::string url = state.range(1) ? "https://example.com" : "example.com";
+    url += '/';
+    url.append(state.range(0), 'a');
+    url += "?page=1&sort=name#results";
+    for ([[maybe_unused]] auto _ : state) {
+        auto result = http::DecomposeUrlIntoViews(url);
+        benchmark::DoNotOptimize(result);
+    }
+}
+BENCHMARK(DecomposeUrl)->Args({16, 1})->Args({16, 0})->Args({4096, 1})->Args({4096, 0});
+
+void ExtractUrlPath(benchmark::State& state) {
+    std::string url = "https://example.com/";
+    url.append(state.range(0), 'a');
+    url += "?page=1&sort=name#results";
+    for ([[maybe_unused]] auto _ : state) {
+        auto result = http::ExtractPathView(url);
+        benchmark::DoNotOptimize(result);
+    }
+}
+BENCHMARK(ExtractUrlPath)->Arg(16)->Arg(256)->Arg(4096);
+
+void ExtractUrlQuery(benchmark::State& state) {
+    std::string url = "https://example.com/";
+    url.append(state.range(0), 'a');
+    url += "?page=1&sort=name#results";
+    for ([[maybe_unused]] auto _ : state) {
+        auto result = http::ExtractQueryView(url);
+        benchmark::DoNotOptimize(result);
+    }
+}
+BENCHMARK(ExtractUrlQuery)->Arg(16)->Arg(256)->Arg(4096);
+
+}  // namespace
 
 USERVER_NAMESPACE_END

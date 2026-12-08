@@ -361,6 +361,13 @@ TEST(ExtractPathView, Basic) {
     EXPECT_EQ("/aaa/bbb", http::ExtractPathView("http://service.com/aaa/bbb#abc?q=1&w=2#1231"));
 }
 
+TEST(ExtractPathView, IgnoresSlashesInQueryAndFragment) {
+    EXPECT_EQ("", http::ExtractPathView("https://example.com?next=/orders"));
+    EXPECT_EQ("", http::ExtractPathView("example.com#/orders"));
+    EXPECT_EQ("/v1", http::ExtractPathView("example.com/v1?next=https://other.example/orders"));
+    EXPECT_EQ("/v1/https://other.example", http::ExtractPathView("example.com/v1/https://other.example"));
+}
+
 TEST(ExtractHostnameView, Basic) {
     EXPECT_EQ("service.com", http::ExtractHostnameView("http://service.com"));
     EXPECT_EQ("service.com", http::ExtractHostnameView("http://service.com/"));
@@ -405,6 +412,12 @@ TEST(ExtractSchemeView, Basic) {
     EXPECT_EQ("", http::ExtractSchemeView("service.com"));
 }
 
+TEST(ExtractSchemeView, IgnoresSchemeDelimiterInsidePathQueryAndFragment) {
+    EXPECT_EQ("", http::ExtractSchemeView("example.com/v1/https://other.example/orders"));
+    EXPECT_EQ("", http::ExtractSchemeView("example.com/v1?next=https://other.example/orders"));
+    EXPECT_EQ("", http::ExtractSchemeView("example.com/v1#https://other.example/orders"));
+}
+
 TEST(ExtractFragmentView, Basic) {
     EXPECT_EQ("", http::ExtractFragmentView("http://service.com/a/b/c?q=1"));
     EXPECT_EQ("abc", http::ExtractFragmentView("http://service.com/a/b/c?q=1#abc"));
@@ -418,7 +431,12 @@ TEST(ExtractQueryView, Basic) {
     EXPECT_EQ("", http::ExtractQueryView("http://service.com/a/b/c#abc"));
     EXPECT_EQ("q=1", http::ExtractQueryView("http://service.com?q=1"));
     EXPECT_EQ("q=1", http::ExtractQueryView("http://service.com/?q=1"));
-    EXPECT_EQ("q=1", http::ExtractQueryView("http://service.com/#abc?q=1"));
+}
+
+TEST(ExtractQueryView, IgnoresQuestionMarkInFragment) {
+    EXPECT_EQ("", http::ExtractQueryView("http://service.com/#abc?q=1"));
+    EXPECT_EQ("q=1", http::ExtractQueryView("http://service.com/?q=1#abc?q=2"));
+    EXPECT_EQ("", http::ExtractQueryView("http://service.com/?#abc?q=2"));
 }
 
 TEST(DecomposeUrlIntoViews, Basic) {
@@ -458,6 +476,33 @@ TEST(DecomposeUrlIntoViews, Basic) {
         EXPECT_EQ(decomposed.query, "");
         EXPECT_EQ(decomposed.fragment, "");
     }
+}
+
+TEST(DecomposeUrlIntoViews, KeepsQueryAndFragmentOutOfThePath) {
+    const auto url = http::DecomposeUrlIntoViews("https://example.com?next=/orders#section/more");
+    EXPECT_EQ(url.scheme, "https");
+    EXPECT_EQ(url.host, "example.com");
+    EXPECT_TRUE(url.path.empty());
+    EXPECT_EQ(url.query, "next=/orders");
+    EXPECT_EQ(url.fragment, "section/more");
+}
+
+TEST(DecomposeUrlIntoViews, IgnoresSchemeDelimiterInsideQuery) {
+    const auto url = http::DecomposeUrlIntoViews("example.com/v1?next=https://other.example/orders");
+    EXPECT_TRUE(url.scheme.empty());
+    EXPECT_EQ(url.host, "example.com");
+    EXPECT_EQ(url.path, "/v1");
+    EXPECT_EQ(url.query, "next=https://other.example/orders");
+    EXPECT_TRUE(url.fragment.empty());
+}
+
+TEST(DecomposeUrlIntoViews, KeepsQuestionMarkInFragmentAfterIpv6Authority) {
+    const auto url = http::DecomposeUrlIntoViews("https://user:pass@[::1]:8443/v1#section?details=1");
+    EXPECT_EQ(url.scheme, "https");
+    EXPECT_EQ(url.host, "[::1]");
+    EXPECT_EQ(url.path, "/v1");
+    EXPECT_TRUE(url.query.empty());
+    EXPECT_EQ(url.fragment, "section?details=1");
 }
 
 TEST(UrlDocs, UrlEncodeExample) {
