@@ -11,6 +11,7 @@
 
 #include <userver/engine/sleep.hpp>
 #include <userver/server/request/task_inherited_data.hpp>
+#include <userver/tracing/span.hpp>
 #include <userver/tracing/tags.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/fast_scope_guard.hpp>
@@ -26,7 +27,6 @@
 #include <userver/ugrpc/client/impl/deadline_propagation_detect.hpp>
 #include <userver/ugrpc/client/impl/middleware_hooks.hpp>
 #include <userver/ugrpc/client/impl/retry_backoff.hpp>
-#include <userver/ugrpc/client/impl/tracing.hpp>
 #include <userver/ugrpc/impl/async_method_invocation.hpp>
 #include <userver/ugrpc/impl/message_serialization.hpp>
 #include <userver/ugrpc/impl/statistics_scope.hpp>
@@ -54,7 +54,7 @@ void AccountStatistics(ugrpc::impl::RpcStatisticsScope& stats, CompletionStatus 
 
 void SetStatusForSpan(tracing::Span& span, CompletionStatus completion_status) noexcept;
 
-[[noreturn]] void ThrowSerializationError(std::string_view call_name, std::string_view reason);
+[[noreturn]] void ThrowSerializationError(tracing::Span& span, std::string_view call_name, std::string_view reason);
 
 std::string MakeAttemptScopeName(int attempt, std::string_view stage);
 
@@ -269,8 +269,7 @@ private:
     [[noreturn]] void HandleAndThrowSerializationError(std::string_view reason) {
         // Serialization failures are counted as `abandoned-error`
         state_.GetStatsScope().Flush();
-        impl::SetErrorForSpan(state_.GetSpan(), reason);
-        impl::ThrowSerializationError(state_.GetCallName(), reason);
+        impl::ThrowSerializationError(state_.GetSpan(), state_.GetCallName(), reason);
     }
 
     CompletionStatus HandleTaskCancellation() {

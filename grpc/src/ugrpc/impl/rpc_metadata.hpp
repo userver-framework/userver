@@ -1,6 +1,11 @@
 #pragma once
 
+#include <string>
+#include <string_view>
+
 #include <grpcpp/impl/codegen/config.h>
+
+#include <userver/utils/expected.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -33,6 +38,8 @@ extern const grpc::string kTestsuiteNetworkCode;
 extern const grpc::string kTestsuiteTimeoutCode;
 
 extern const grpc::string kXRequestDeadline;
+
+utils::expected<void, std::string> ValidateMetadata(std::string_view meta_key, std::string_view meta_value);
 
 }  // namespace ugrpc::impl
 

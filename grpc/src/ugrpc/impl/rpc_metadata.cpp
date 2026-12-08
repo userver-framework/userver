@@ -1,5 +1,9 @@
 #include <ugrpc/impl/rpc_metadata.hpp>
 
+#include <algorithm>
+
+#include <fmt/format.h>
+
 #include <userver/hostinfo/blocking/get_hostname.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -33,6 +37,34 @@ const grpc::string kTestsuiteNetworkCode = "network";
 const grpc::string kTestsuiteTimeoutCode = "timeout";
 
 const grpc::string kXRequestDeadline = "x-request-deadline";
+
+namespace {
+
+/*
+ *  Custom-Metadata -> Binary-Header / ASCII-Header
+ *  Binary-Header -> {Header-Name "-bin" } {binary value}
+ *  ASCII-Header -> Header-Name ASCII-Value
+ *  Header-Name -> 1*( %x30-39 / %x61-7A / "_" / "-" / ".") ; 0-9 a-z _ - .
+ *  ASCII-Value -> 1*( %x20-%x7E ) ; space and printable ASCII
+ */
+
+bool IsValidMetadataHeaderNameSymbol(char ch) {
+    return ('0' <= ch && ch <= '9') || ('a' <= ch && ch <= 'z') || '_' == ch || '-' == ch || '.' == ch;
+}
+
+bool IsValidMetadataAsciiValueSymbol(char ch) { return '\x20' <= ch && ch <= '\x7E'; }
+
+}  // namespace
+
+utils::expected<void, std::string> ValidateMetadata(std::string_view meta_key, std::string_view meta_value) {
+    if (!std::ranges::all_of(meta_key, IsValidMetadataHeaderNameSymbol)) {
+        return utils::unexpected(fmt::format("Invalid metadata key '{}'", meta_key));
+    }
+    if (!meta_key.ends_with("-bin") && !std::ranges::all_of(meta_value, IsValidMetadataAsciiValueSymbol)) {
+        return utils::unexpected(fmt::format("Invalid metadata value for key '{}'", meta_key));
+    }
+    return {};
+}
 
 }  // namespace ugrpc::impl
 

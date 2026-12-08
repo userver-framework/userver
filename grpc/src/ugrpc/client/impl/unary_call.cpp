@@ -4,7 +4,8 @@
 #include <fmt/format.h>
 
 #include <userver/ugrpc/client/exceptions.hpp>
-#include <userver/ugrpc/client/impl/tracing.hpp>
+
+#include <ugrpc/client/impl/tracing.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -59,7 +60,8 @@ void SetStatusForSpan(tracing::Span& span, CompletionStatus completion_status) n
     }
 }
 
-[[noreturn]] void ThrowSerializationError(std::string_view call_name, std::string_view reason) {
+[[noreturn]] void ThrowSerializationError(tracing::Span& span, std::string_view call_name, std::string_view reason) {
+    impl::SetErrorForSpan(span, reason);
     throw RpcSerializationError{call_name, reason};
 }
 

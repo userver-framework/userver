@@ -2,25 +2,21 @@
 
 #include <dynamic_config/variables/USERVER_GRPC_CLIENT_ENABLE_DEADLINE_PROPAGATION.hpp>
 
-#include <fmt/format.h>
-
 #include <string>
 
 #include <userver/http/url.hpp>
-#include <userver/tracing/manager.hpp>
-#include <userver/tracing/opentelemetry.hpp>
 #include <userver/tracing/tags.hpp>
 #include <userver/utils/algo.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/impl/source_location.hpp>
 
 #include <userver/ugrpc/client/impl/call_params.hpp>
-#include <userver/ugrpc/client/impl/tracing.hpp>
 #include <userver/ugrpc/client/middlewares/base.hpp>
 #include <userver/ugrpc/impl/static_service_metadata.hpp>
 #include <userver/ugrpc/impl/to_string.hpp>
 
 #include <ugrpc/client/impl/call_options_accessor.hpp>
+#include <ugrpc/client/impl/tracing.hpp>
 #include <ugrpc/impl/rpc_metadata.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -45,27 +41,6 @@ void AddServiceMethodTags(
     span.AddNonInheritableTag(tracing::kServerAddress, USERVER_NAMESPACE::http::ExtractHostname(endpoint));
     span.AddNonInheritableTag(tracing::kRpcService, std::string{service_name});
     span.AddNonInheritableTag(tracing::kRpcMethod, std::string{method_name});
-}
-
-void AddTracingMetadata(grpc::ClientContext& client_context, const tracing::Span& span) {
-    const auto span_id = span.GetSpanIdForPropagation();
-    client_context.AddMetadata(ugrpc::impl::kXYaTraceId, ugrpc::impl::ToGrpcString(span.GetTraceId()));
-    client_context.AddMetadata(ugrpc::impl::kXYaSpanId, ugrpc::impl::ToGrpcString(span_id));
-    client_context.AddMetadata(ugrpc::impl::kXYaRequestId, ugrpc::impl::ToGrpcString(span.GetLink()));
-
-    const auto flags_hex = fmt::format("{:02x}", static_cast<unsigned>(tracing::GetInheritedOtelTraceFlags()));
-    auto traceparent = tracing::opentelemetry::BuildTraceParentHeader(span.GetTraceId(), span_id, flags_hex);
-
-    if (!traceparent.has_value()) {
-        LOG_LIMITED_DEBUG("Cannot build opentelemetry traceparent header ({})", traceparent.error());
-        return;
-    }
-    client_context.AddMetadata(ugrpc::impl::kTraceParent, ugrpc::impl::ToGrpcString(traceparent.value()));
-
-    const auto tracestate = tracing::GetInheritedOtelTraceState();
-    if (!tracestate.empty()) {
-        client_context.AddMetadata(ugrpc::impl::kTraceState, ugrpc::impl::ToGrpcString(tracestate));
-    }
 }
 
 }  // namespace
