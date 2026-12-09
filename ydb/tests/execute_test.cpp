@@ -97,7 +97,10 @@ UTEST_F(YdbExecute, ExecuteDataQuery) {
 }
 
 UTEST_F(YdbExecute, SnapshotKeepsConnectionAcrossRouting) {
+    constexpr char kTargetDatabaseName[] = "snapshot_target";
     auto& client = GetTableClient();
+    const auto home_database_name = GetDatabasePath();
+    EXPECT_EQ(client.GetDatabaseName(), home_database_name);
     CreateTable("snapshot_data", false);
     client.ExecuteQuery(ydb::Query{"UPSERT INTO snapshot_data (key, value_str) VALUES ('key', 'home');"});
 
@@ -105,7 +108,7 @@ UTEST_F(YdbExecute, SnapshotKeepsConnectionAcrossRouting) {
     ydb::impl::DriverSettings driver_settings;
     driver_settings.endpoint = env->GetValue("YDB_ENDPOINT");
     driver_settings.database = std::string{GetDatabasePath()} + "/missing_snapshot_database";
-    auto driver = std::make_shared<ydb::impl::Driver>("snapshot_target", std::move(driver_settings));
+    auto driver = std::make_shared<ydb::impl::Driver>(kTargetDatabaseName, std::move(driver_settings));
     ydb::impl::TableSettings table_settings;
     table_settings.sync_start = false;
     ydb::TableClient target(table_settings, {}, dynamic_config::GetDefaultSource(), std::move(driver));
@@ -113,11 +116,18 @@ UTEST_F(YdbExecute, SnapshotKeepsConnectionAcrossRouting) {
     const utils::FastScopeGuard restore_route([&client]() noexcept { client.SwitchConnectionTo(client); });
     const ydb::Query select{"SELECT value_str FROM snapshot_data WHERE key = 'key';"};
 
+    target.SwitchConnectionTo(client);
+    EXPECT_EQ(target.GetDatabaseName(), home_database_name);
     client.SwitchConnectionTo(target);
     const auto routed = client.GetSnapshot();
+    EXPECT_EQ(client.GetDatabaseName(), kTargetDatabaseName);
+    EXPECT_EQ(home->GetDatabaseName(), home_database_name);
+    EXPECT_EQ(routed->GetDatabaseName(), kTargetDatabaseName);
     EXPECT_THROW(client.ExecuteQuery(select), ydb::YdbResponseError);
     EXPECT_EQ(home->ExecuteQuery(select).GetSingleCursor().GetFirstRow().Get<std::string>(0), "home");
     client.SwitchConnectionTo(client);
+    EXPECT_EQ(client.GetDatabaseName(), home_database_name);
+    EXPECT_EQ(routed->GetDatabaseName(), kTargetDatabaseName);
     EXPECT_EQ(client.ExecuteQuery(select).GetSingleCursor().GetFirstRow().Get<std::string>(0), "home");
     EXPECT_THROW(routed->ExecuteQuery(select), ydb::YdbResponseError);
 }
