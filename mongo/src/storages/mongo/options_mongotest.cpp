@@ -2,10 +2,13 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 
+#include <bson/bson.h>
 #include <mongoc/mongoc.h>
 
 #include <storages/mongo/cdriver/collection_impl.hpp>
+#include <storages/mongo/cdriver/request_helpers.hpp>
 #include <storages/mongo/features.hpp>
 #include <storages/mongo/util_mongotest.hpp>
 #include <userver/formats/bson.hpp>
@@ -667,6 +670,44 @@ UTEST_F(Options, Comment) {
     auto coll = GetDefaultPool().GetCollection("comment");
 
     UEXPECT_NO_THROW(coll.FindOne({}, mongo::options::Comment{"snarky comment"}));
+}
+
+UTEST_F(Options, CountCommandsSendMaxServerTime) {
+    constexpr std::chrono::milliseconds kExplicitLimit{4000};
+    constexpr std::chrono::milliseconds kDefaultLimit{5000};
+    SetDynamicConfig({{::dynamic_config::MONGO_DEFAULT_MAX_TIME_MS, kDefaultLimit}});
+
+    std::int64_t observed_max_time_ms = 0;
+    auto config = MakeTestPoolConfig();
+    config.pool_settings.max_size = 1;
+    config.pool_settings.idle_limit = 1;
+    auto pool = MakePool({}, config);
+    auto coll = pool.GetCollection("count_max_server_time");
+
+    {
+        auto client = mongo::impl::cdriver::GetCDriverPool(GetPoolImpl(pool)).Acquire();
+        auto* callbacks = mongoc_apm_callbacks_new();
+        mongoc_apm_set_command_started_cb(callbacks, [](const mongoc_apm_command_started_t* event) {
+            const std::string_view command = mongoc_apm_command_started_get_command_name(event);
+            if (command == "aggregate" || command == "count") {
+                bson_iter_t iter;
+                auto& observed = *static_cast<std::int64_t*>(mongoc_apm_command_started_get_context(event));
+                observed =
+                    bson_iter_init_find(&iter, mongoc_apm_command_started_get_command(event), "maxTimeMS")
+                        ? bson_iter_as_int64(&iter)
+                        : 0;
+            }
+        });
+        const bool installed = mongoc_client_set_apm_callbacks(client.get(), callbacks, &observed_max_time_ms);
+        mongoc_apm_callbacks_destroy(callbacks);
+        ASSERT_TRUE(installed);
+    }
+
+    coll.Count({}, mongo::options::MaxServerTime{kExplicitLimit});
+    EXPECT_EQ(kExplicitLimit.count(), observed_max_time_ms);
+
+    coll.CountApprox();
+    EXPECT_EQ(kDefaultLimit.count(), observed_max_time_ms);
 }
 
 UTEST_F(Options, MaxServerTime) {
