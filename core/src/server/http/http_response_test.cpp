@@ -12,6 +12,7 @@
 #include <userver/http/common_headers.hpp>
 #include <userver/server/http/http_request_builder.hpp>
 #include <userver/server/http/http_response.hpp>
+#include <userver/server/http/http_response_body_stream.hpp>
 #include <userver/utest/utest.hpp>
 
 #include <server/request/response_data_accounter.hpp>
@@ -380,6 +381,39 @@ UTEST_P(HttpResponseBody, ForbiddenBody) {
 }
 
 INSTANTIATE_UTEST_SUITE_P(HttpResponseForbiddenBody, HttpResponseBody, testing::Values(100, 101, 150, 199, 304, 204));
+
+UTEST(HttpResponse, NoStreamedBodyForHeadRequest) {
+    constexpr std::string_view kHeadersEnd = "\r\n\r\n";
+    constexpr std::string_view kBodyChunk = "streamed data";
+
+    const auto test_deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+
+    server::request::ResponseDataAccounter accounter;
+    auto request = server::http::HttpRequestBuilder{accounter}.SetMethod(server::http::HttpMethod::kHead).Build();
+    auto& response = server::http::GetHttpResponseImpl(*request);
+    response.SetStatus(server::http::HttpStatus::kOk);
+
+    {
+        server::http::ResponseBodyStream body_stream{response};
+        body_stream.SetEndOfHeaders();
+        body_stream.PushBodyChunk(std::string{kBodyChunk}, test_deadline);
+    }
+
+    auto [server, client] = engine::io::tests::TcpListener{}.MakeSocketPair(test_deadline);
+    auto send_task = engine::AsyncNoTracing(
+        [](auto&& response, auto&& socket) { response.SendResponse(socket); },
+        std::ref(response),
+        std::move(server)
+    );
+
+    std::vector<char> buffer(4096, '\0');
+    const auto reply_size = client.RecvAll(buffer.data(), buffer.size(), test_deadline);
+
+    const std::string_view reply{buffer.data(), reply_size};
+    const auto headers_end = reply.find(kHeadersEnd);
+    ASSERT_NE(headers_end, std::string_view::npos);
+    EXPECT_EQ(reply.substr(headers_end + kHeadersEnd.size()), "");
+}
 
 TEST(HttpResponse, GetHeaderDoesntThrow) {
     server::request::ResponseDataAccounter accounter{};
