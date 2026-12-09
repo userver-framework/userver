@@ -1,5 +1,8 @@
 #include <userver/server/http/http_request.hpp>
 
+#include <cstddef>
+#include <optional>
+
 #include <server/handlers/http_handler_base_statistics.hpp>
 #include <server/http/http_request_impl.hpp>
 #include <server/http/http_response_impl.hpp>
@@ -8,10 +11,12 @@
 #include <userver/engine/task/task.hpp>
 #include <userver/http/common_headers.hpp>
 #include <userver/http/parser/http_request_parse_args.hpp>
+#include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
 #include <userver/logging/impl/logger_base.hpp>
 #include <userver/logging/logger.hpp>
 #include <userver/server/handlers/exceptions.hpp>
 #include <userver/utils/algo.hpp>
+#include <userver/utils/assert.hpp>
 #include <userver/utils/datetime.hpp>
 #include <userver/utils/encoding/tskv.hpp>
 #include <userver/utils/str_icase.hpp>
@@ -111,7 +116,16 @@ std::chrono::duration<double> HttpRequest::GetResponseTime() const {
     return GetHttpResponseImpl(*this).GetReadyTime() - GetStartTime();
 }
 
-const std::string& HttpRequest::GetHost() const { return GetHeader(USERVER_NAMESPACE::http::headers::kHost); }
+const std::string& HttpRequest::GetHost() const {
+    if (GetHttpMajor() == 2) {
+        const auto authority = TryGetHeader(USERVER_NAMESPACE::http::headers::k2::kAuthority);
+        if (authority) {
+            return authority.value();
+        }
+    }
+
+    return GetHeader(USERVER_NAMESPACE::http::headers::kHost);
+}
 
 const engine::io::Sockaddr& HttpRequest::GetRemoteAddress() const { return pimpl_->remote_address; }
 
@@ -236,17 +250,29 @@ bool HttpRequest::HasPathArg(size_t index) const { return index < PathArgCount()
 size_t HttpRequest::PathArgCount() const { return pimpl_->path_args.size(); }
 
 const std::string& HttpRequest::GetHeader(std::string_view header_name) const {
-    auto it = pimpl_->headers.find(header_name);
+    const auto value = TryGetHeader(header_name);
+    return value ? value.value() : kEmptyString;
+}
+
+const std::string& HttpRequest::GetHeader(const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name) const {
+    const auto value = TryGetHeader(header_name);
+    return value ? value.value() : kEmptyString;
+}
+
+utils::OptionalRef<const std::string> HttpRequest::TryGetHeader(std::string_view header_name) const {
+    const auto it = pimpl_->headers.find(header_name);
     if (it == pimpl_->headers.end()) {
-        return kEmptyString;
+        return std::nullopt;
     }
     return it->second;
 }
 
-const std::string& HttpRequest::GetHeader(const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name) const {
-    auto it = pimpl_->headers.find(header_name);
+utils::OptionalRef<const std::string> HttpRequest::TryGetHeader(
+    const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name
+) const {
+    const auto it = pimpl_->headers.find(header_name);
     if (it == pimpl_->headers.end()) {
-        return kEmptyString;
+        return std::nullopt;
     }
     return it->second;
 }
@@ -373,10 +399,17 @@ void HttpRequest::SetStreamProducer(impl::Http2StreamEventProducer&& producer) {
     pimpl_->response.SetStreamProdicer(std::move(producer));
 }
 
+logging::AccessTskvLogExtra& HttpRequest::GetAccessTskvLogExtra() noexcept { return pimpl_->access_tskv_log_extra; }
+
+const logging::AccessTskvLogExtra& HttpRequest::GetAccessTskvLogExtra() const noexcept {
+    return pimpl_->access_tskv_log_extra;
+}
+
 void HttpRequest::WriteAccessLogs(
     const logging::TextLoggerPtr& logger_access,
     const logging::TextLoggerPtr& logger_access_tskv,
-    const std::string& remote_address
+    const std::string& remote_address,
+    const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry
 ) const {
     if (!logger_access && !logger_access_tskv) {
         return;
@@ -384,7 +417,7 @@ void HttpRequest::WriteAccessLogs(
 
     const auto tp = utils::datetime::WallCoarseClock::now();
     WriteAccessLog(logger_access, tp, remote_address);
-    WriteAccessTskvLog(logger_access_tskv, tp, remote_address);
+    WriteAccessTskvLog(logger_access_tskv, tp, remote_address, access_tskv_registry);
 }
 
 void HttpRequest::WriteAccessLog(
@@ -421,7 +454,8 @@ void HttpRequest::WriteAccessLog(
 void HttpRequest::WriteAccessTskvLog(
     const logging::TextLoggerPtr& logger_access_tskv,
     utils::datetime::WallCoarseClock::time_point tp,
-    const std::string& remote_address
+    const std::string& remote_address,
+    const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry
 ) const {
     if (!logger_access_tskv) {
         return;
@@ -467,6 +501,8 @@ void HttpRequest::WriteAccessTskvLog(
         GetResponseTime().count(),
         EscapeForAccessTskvLog(RequestBody())
     )};
+    item.log_line.append(pimpl_->access_tskv_log_extra.GetString(utils::impl::InternalTag{}));
+    access_tskv_registry.AppendFields(item, pimpl_->access_tskv_log_extra);
     logger_access_tskv->Log(logging::Level::kInfo, item);
 }
 

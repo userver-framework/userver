@@ -8,8 +8,10 @@
 #include <vector>
 
 #include <fmt/format.h>
+#include <gmock/gmock.h>
 
 #include <server/http/create_parser_test.hpp>
+#include <userver/http/common_headers.hpp>
 #include <userver/server/http/form_data_arg.hpp>
 #include <userver/server/http/http_request_builder.hpp>
 #include <userver/utest/assert_macros.hpp>
@@ -153,6 +155,11 @@ UTEST(HttpRequestParserParser, HeadersSimple) {
 
         EXPECT_EQ(request->HasHeader("user-agent"), true);
         EXPECT_EQ(request->GetHeader("user-agent"), "curl/7.58.0");
+
+        EXPECT_THAT(request->TryGetHeader("host"), testing::Optional(testing::Eq("localhost:11235")));
+        EXPECT_THAT(request->TryGetHeader(http::headers::kHost), testing::Optional(testing::Eq("localhost:11235")));
+        EXPECT_FALSE(request->TryGetHeader("content-type"));
+        EXPECT_FALSE(request->TryGetHeader(http::headers::kContentType));
     });
 
     parser->Parse(kHttpRequestHeadersSimple);
@@ -191,6 +198,9 @@ UTEST(HttpRequestParserParser, HeadersCaseInsensitive) {
 
         EXPECT_EQ(request->HasHeader("user-agent"), true);
         EXPECT_EQ(request->GetHeader("user-agent"), "curl/7.58.0");
+
+        EXPECT_THAT(request->TryGetHeader("HOST"), testing::Optional(testing::Eq("localhost:11235")));
+        EXPECT_THAT(request->TryGetHeader(http::headers::kUserAgent), testing::Optional(testing::Eq("curl/7.58.0")));
     });
 
     parser->Parse(kHttpRequestHeadersCaseInsensitive);

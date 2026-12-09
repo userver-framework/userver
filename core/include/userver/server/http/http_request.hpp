@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -12,12 +13,14 @@
 
 #include <userver/engine/io/sockaddr.hpp>
 #include <userver/http/url.hpp>
+#include <userver/logging/access_tskv_log_extra.hpp>
 #include <userver/server/http/form_data_arg.hpp>
 #include <userver/server/http/http_method.hpp>
 #include <userver/server/http/http_response.hpp>
 #include <userver/utils/datetime/wall_coarse_clock.hpp>
 #include <userver/utils/impl/internal_tag.hpp>
 #include <userver/utils/impl/transparent_hash.hpp>
+#include <userver/utils/optional_ref.hpp>
 #include <userver/utils/str_icase.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -30,12 +33,18 @@ namespace engine::io {
 class RwBase;
 }
 
+namespace logging::impl {
+
+class AccessTskvLogExtraRegistry;
+
+}  // namespace logging::impl
+
 /// Server parts of the HTTP protocol implementation.
 namespace server::http {
 
 namespace impl {
 class Http2StreamEventProducer;
-}
+}  // namespace impl
 
 /// @brief HTTP Request data.
 /// @note do not create HttpRequest by hand in tests,
@@ -86,7 +95,8 @@ public:
     std::chrono::duration<double> GetResponseTime() const;
     /// @endcond
 
-    /// @return Host from the URL.
+    /// @return Host from the `Host` or `:authority` (for HTTP2) header.
+    /// If `:authority` is missing in the HTTP2 request, value of `Host` header is returned.
     const std::string& GetHost() const;
 
     /// @return Request remote (peer's) address
@@ -213,6 +223,16 @@ public:
     /// @overload
     const std::string& GetHeader(const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name) const;
 
+    /// @return A reference to the header with case insensitive name header_name,
+    /// or an empty OptionalRef if no such header. A present empty value is preserved.
+    /// @note Header modifications may invalidate the reference.
+    utils::OptionalRef<const std::string> TryGetHeader(std::string_view header_name) const;
+
+    /// @overload
+    utils::OptionalRef<const std::string> TryGetHeader(
+        const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name
+    ) const;
+
     /// @return true if header with case insensitive name header_name exists,
     /// false otherwise.
     bool HasHeader(std::string_view header_name) const;
@@ -284,13 +304,20 @@ public:
     /// Get approximate time point of request handling start
     std::chrono::steady_clock::time_point GetStartTime() const;
 
+    /// @brief Additional fields for the HTTP access-tskv log.
+    [[nodiscard]] logging::AccessTskvLogExtra& GetAccessTskvLogExtra() noexcept;
+
+    /// @overload
+    [[nodiscard]] const logging::AccessTskvLogExtra& GetAccessTskvLogExtra() const noexcept;
+
     /// @cond
     void MarkAsInternalServerError() const;
 
     void WriteAccessLogs(
         const logging::TextLoggerPtr& logger_access,
         const logging::TextLoggerPtr& logger_access_tskv,
-        const std::string& remote_address
+        const std::string& remote_address,
+        const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry
     ) const;
 
     void WriteAccessLog(
@@ -302,7 +329,8 @@ public:
     void WriteAccessTskvLog(
         const logging::TextLoggerPtr& logger_access_tskv,
         utils::datetime::WallCoarseClock::time_point tp,
-        const std::string& remote_address
+        const std::string& remote_address,
+        const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry
     ) const;
 
     using UpgradeCallback = std::function<void(std::unique_ptr<engine::io::RwBase>&&, engine::io::Sockaddr&&)>;
@@ -329,7 +357,7 @@ private:
     friend class HttpRequestHandler;
 
     struct Impl;
-    utils::FastPimpl<Impl, 2096, 16> pimpl_;
+    utils::FastPimpl<Impl, 2144, 16> pimpl_;
 };
 
 }  // namespace server::http

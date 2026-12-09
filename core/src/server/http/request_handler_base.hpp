@@ -22,6 +22,7 @@ public:
 
     virtual const logging::TextLoggerPtr& LoggerAccess() const noexcept = 0;
     virtual const logging::TextLoggerPtr& LoggerAccessTskv() const noexcept = 0;
+    virtual const logging::impl::AccessTskvLogExtraRegistry& GetAccessTskvLogExtraRegistry() const = 0;
 };
 
 }  // namespace server::http

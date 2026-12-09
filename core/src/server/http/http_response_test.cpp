@@ -381,13 +381,29 @@ UTEST_P(HttpResponseBody, ForbiddenBody) {
 
 INSTANTIATE_UTEST_SUITE_P(HttpResponseForbiddenBody, HttpResponseBody, testing::Values(100, 101, 150, 199, 304, 204));
 
-TEST(HttpResponse, GetHeaderDoesntThrow) {
+TEST(HttpResponse, Headers) {
+    constexpr http::headers::PredefinedHeader kMissingHeader{"nonexistent-header"};
     server::request::ResponseDataAccounter accounter{};
     auto request = server::http::HttpRequestBuilder{accounter}.Build();
-    const auto& response = request->GetHttpResponse();
+    auto& response = server::http::GetHttpResponseImpl(*request);
+    response.SetHeader(http::headers::kContentType, "text/plain");
+    response.SetHeader(http::headers::kETag, "");
 
     const auto& header = response.GetHeader("nonexistent-header");
+    const auto present_header = response.TryGetHeader("CONTENT-TYPE");
+    const auto present_predefined_header = response.TryGetHeader(http::headers::kContentType);
+    const auto empty_header = response.TryGetHeader("etag");
+    const auto empty_predefined_header = response.TryGetHeader(http::headers::kETag);
+    const auto missing_header = response.TryGetHeader("nonexistent-header");
+    const auto missing_predefined_header = response.TryGetHeader(kMissingHeader);
+
     EXPECT_TRUE(header.empty());
+    EXPECT_THAT(present_header, testing::Optional(testing::Eq("text/plain")));
+    EXPECT_THAT(present_predefined_header, testing::Optional(testing::Eq("text/plain")));
+    EXPECT_THAT(empty_header, testing::Optional(testing::Eq("")));
+    EXPECT_THAT(empty_predefined_header, testing::Optional(testing::Eq("")));
+    EXPECT_FALSE(missing_header);
+    EXPECT_FALSE(missing_predefined_header);
 }
 
 USERVER_NAMESPACE_END

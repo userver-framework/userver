@@ -3,6 +3,7 @@
 #include <array>
 #include <charconv>
 #include <limits>
+#include <optional>
 #include <utility>
 
 #include <fmt/format.h>
@@ -287,6 +288,17 @@ HttpResponse::HeadersMapKeys HttpResponse::GetUserHeaderNames() const {
 }
 
 const std::string& HttpResponse::GetHeader(std::string_view header_name) const {
+    const auto value = TryGetHeader(header_name);
+    return value ? value.value() : impl::kEmptyString;
+}
+
+const std::string& HttpResponse::GetHeader(const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name
+) const {
+    const auto value = TryGetHeader(header_name);
+    return value ? value.value() : impl::kEmptyString;
+}
+
+utils::OptionalRef<const std::string> HttpResponse::TryGetHeader(std::string_view header_name) const {
     auto it = user_headers_.find(header_name);
     if (it != user_headers_.end()) {
         return it->second;
@@ -295,10 +307,11 @@ const std::string& HttpResponse::GetHeader(std::string_view header_name) const {
     if (it != system_headers_.end()) {
         return it->second;
     }
-    return impl::kEmptyString;
+    return std::nullopt;
 }
 
-const std::string& HttpResponse::GetHeader(const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name
+utils::OptionalRef<const std::string> HttpResponse::TryGetHeader(
+    const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name
 ) const {
     auto it = user_headers_.find(header_name);
     if (it != user_headers_.end()) {
@@ -308,7 +321,7 @@ const std::string& HttpResponse::GetHeader(const USERVER_NAMESPACE::http::header
     if (it != system_headers_.end()) {
         return it->second;
     }
-    return impl::kEmptyString;
+    return std::nullopt;
 }
 
 bool HttpResponse::HasHeader(std::string_view header_name) const {

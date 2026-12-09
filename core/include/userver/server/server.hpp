@@ -3,11 +3,14 @@
 /// @file userver/server/server.hpp
 /// @brief @copybrief server::Server
 
+#include <string_view>
+
 #include <userver/formats/json/value.hpp>
 
 #include <userver/components/component_context.hpp>
 #include <userver/engine/deadline.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
+#include <userver/logging/access_tskv_log_key.hpp>
 #include <userver/server/congestion_control/sensor.hpp>
 #include <userver/server/handlers/fallback_handlers.hpp>
 #include <userver/server/handlers/http_handler_base.hpp>
@@ -44,6 +47,11 @@ public:
     ~Server() override;
 
     const ServerConfig& GetConfig() const override;
+
+    /// @brief Resolve a field from `logger_access_tskv_extra_fields`.
+    /// An unconfigured name produces a key for which
+    /// @ref logging::AccessTskvLogKey::IsUnknown returns true.
+    logging::AccessTskvLogKey GetAccessTskvLogKey(std::string_view name) const override;
 
     std::vector<std::string> GetCommonMiddlewares() const;
 

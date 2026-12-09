@@ -15,6 +15,7 @@
 #include <userver/http/header_map.hpp>
 #include <userver/server/http/http_response_cookie.hpp>
 #include <userver/utils/impl/projecting_view.hpp>
+#include <userver/utils/optional_ref.hpp>
 #include <userver/utils/str_icase.hpp>
 
 #include "http_status.hpp"
@@ -145,6 +146,16 @@ public:
     const std::string& GetHeader(std::string_view header_name) const;
     /// @overload
     const std::string& GetHeader(const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name) const;
+
+    /// @return A reference to the header with case insensitive name header_name,
+    /// or an empty OptionalRef if no such header. A present empty value is preserved.
+    /// @note Header modifications may invalidate the reference.
+    utils::OptionalRef<const std::string> TryGetHeader(std::string_view header_name) const;
+
+    /// @overload
+    utils::OptionalRef<const std::string> TryGetHeader(
+        const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name
+    ) const;
 
     /// @return true if header with case insensitive name header_name exists,
     /// false otherwise.

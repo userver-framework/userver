@@ -31,9 +31,11 @@ namespace server::http {
 HttpRequestHandler::HttpRequestHandler(
     const components::ComponentContext& component_context,
     const ServerConfig& config,
+    const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry,
     bool is_monitor
 )
-    : is_monitor_(is_monitor),
+    : access_tskv_registry_(access_tskv_registry),
+      is_monitor_(is_monitor),
       server_name_(config.server_name),
       allow_set_response_ratelimited_by_(config.allow_set_response_ratelimited_by),
       rate_limit_(utils::TokenBucket::MakeUnbounded()),
