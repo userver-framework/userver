@@ -151,6 +151,7 @@ private:
         CommandPtr meta;
         ev_timer timer{};
         std::shared_ptr<RedisImpl> redis_impl;
+        bool awaiting_subscribe_reply = false;
         bool invoke_disabled = false;
     };
 
@@ -163,7 +164,6 @@ private:
         const Credentials& credentials,
         std::size_t database_index
     );
-    void DoDisconnect();
     void Attach();
     void Detach();
 
@@ -172,6 +172,9 @@ private:
     static void OnRedisReply(redisAsyncContext* c, void* r, void* privdata) noexcept;
     static void OnConnect(const redisAsyncContext* c, int status) noexcept;
     static void OnDisconnect(const redisAsyncContext* c, int status) noexcept;
+
+    static void OnDeferredDisconnect(struct ev_loop* loop, ev_timer* w, int revents) noexcept;
+
     static void OnTimerPing(struct ev_loop* loop, ev_timer* w, int revents) noexcept;
     static void OnTimerInfo(struct ev_loop* loop, ev_timer* w, int revents) noexcept;
     static void OnConnectTimeout(struct ev_loop* loop, ev_timer* w, int revents) noexcept;
@@ -179,6 +182,9 @@ private:
 
     void OnConnectImpl(int status);
     void OnDisconnectImpl(int status);
+
+    void FinishDeferredDisconnect() noexcept;
+
     bool InitSecureConnection();
     void InvokeCommand(
         const CommandPtr& command,
@@ -253,11 +259,13 @@ private:
     std::unordered_map<size_t, std::unique_ptr<SingleCommand>> reply_privdata_;
     std::unordered_map<const ev_timer*, size_t> reply_privdata_rev_;
     bool subscriber_ = false;
+    bool disconnect_deferred_ = false;
     bool is_ping_in_flight_ = false;
     std::atomic_bool is_syncing_ = false;
     size_t missed_ping_streak_{0};
     size_t missed_ping_streak_threshold_{kMissedPingStreakThresholdDefault};
     ev_timer connect_timer_{};
+    ev_timer disconnect_timer_{};
     ev_timer ping_timer_{};
     ev_timer info_timer_{};
     ev_timer watch_command_timer_{};
@@ -529,26 +537,42 @@ void Redis::RedisImpl::Disconnect() {
     UASSERT(ev_thread_control_.IsInEvThread());
     auto self = shared_from_this();  // prevents deleting this in FreeCommands()
     if (!SetDestroying()) {
+        // Destruction may reach the event loop before the completion timer fires.
+        if (disconnect_deferred_ && !context_) {
+            FinishDeferredDisconnect();
+        }
         return;
     }
-    DoDisconnect();
-}
-
-void Redis::RedisImpl::DoDisconnect() {
-    UASSERT(ev_thread_control_.IsInEvThread());
     Detach();
 
-    if (state_ == State::kInit || state_ == State::kConnected) {
-        redisAsyncDisconnect(context_);
+    // A command enqueue error can set err while the connection remains open.
+    if (context_ && (state_ == State::kInit || state_ == State::kConnected) &&
+        !(context_->c.flags & (REDIS_DISCONNECTING | REDIS_FREEING)))
+    {
+        const auto awaits_subscribe_reply = [](const auto& entry) { return entry.second->awaiting_subscribe_reply; };
+        // Redis may have accepted an unacknowledged subscription. Release the context
+        // without waiting for replies, even if another command triggered this disconnect.
+        if (subscriber_ && std::ranges::any_of(reply_privdata_, awaits_subscribe_reply)) {
+            // Inside a hiredis callback, the actual release is deferred until that callback returns.
+            const bool release_deferred = (context_->c.flags & REDIS_IN_CALLBACK) != 0;
+            disconnect_deferred_ = release_deferred;
+            redisAsyncFree(context_);
+            if (release_deferred) {
+                for (auto& entry : reply_privdata_) {
+                    ev_thread_control_.Stop(entry.second->timer);
+                }
+                return;
+            }
+        } else {
+            // Let hiredis finish waiting for replies to sent commands.
+            redisAsyncDisconnect(context_);
+        }
     }
 
     FreeCommands();
 
     if (state_ == State::kInit) {
-        /*
-         * redisAsyncDisconnect() above doesn't call OnDisconnect() at all
-         * as we haven't connected, we have to SetState by ourselves.
-         */
+        // Hiredis may omit the disconnect callback before the connection is established.
         SetState(State::kDisconnectError);
     }
 
@@ -725,6 +749,11 @@ void Redis::RedisImpl::OnCommandTimeoutImpl(ev_timer* w) {
         const auto redis_impl = command.redis_impl;
         const auto command_name = command.cmd;
         auto command_meta = std::move(command.meta);
+        if (command.awaiting_subscribe_reply) {
+            // Redis may already have subscribed this connection. Close it before
+            // reporting the timeout so a retry cannot inherit the abandoned subscription.
+            redis_impl->Disconnect();
+        }
         redis_impl->InvokeCommandError(command_meta, command_name, ReplyStatus::kTimeoutError, "Command timeout");
     }
 }
@@ -983,6 +1012,7 @@ void Redis::RedisImpl::FreeCommands() {
         }
     }
     reply_privdata_.clear();
+    reply_privdata_rev_.clear();
 
     if (commands_in_send_queue || commands_waiting_for_reply) {
         LOG_WARNING()
@@ -1104,6 +1134,17 @@ void Redis::RedisImpl::OnConnectImpl(int status) {
 }
 
 void Redis::RedisImpl::OnDisconnectImpl(int status) {
+    if (disconnect_deferred_) {
+        UASSERT(status == REDIS_OK);
+        context_ = nullptr;
+        // Hiredis closes the socket and frees the context after OnDisconnect returns.
+        disconnect_timer_.data = this;
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast)
+        ev_timer_init(&disconnect_timer_, OnDeferredDisconnect, 0.0, 0.0);
+        ev_thread_control_.Start(disconnect_timer_);
+        return;
+    }
+
     if (status == REDIS_ERR) {
         LOG_LIMITED_WARNING()
             << log_extra_ << "Got disconnect error from hiredis (" << context_->errstr
@@ -1114,6 +1155,29 @@ void Redis::RedisImpl::OnDisconnectImpl(int status) {
     SetState(status == REDIS_OK ? State::kDisconnected : State::kDisconnectError);
     context_ = nullptr;
     self_.reset();
+}
+
+void Redis::RedisImpl::OnDeferredDisconnect(struct ev_loop*, ev_timer* w, int) noexcept {
+    auto* impl = static_cast<RedisImpl*>(w->data);
+    impl->FinishDeferredDisconnect();
+}
+
+void Redis::RedisImpl::FinishDeferredDisconnect() noexcept {
+    UASSERT(disconnect_deferred_ && !context_);
+    ev_thread_control_.Stop(disconnect_timer_);
+    disconnect_deferred_ = false;
+    const auto self = std::move(self_);
+    try {
+        SetState(State::kDisconnected);
+    } catch (const std::exception& ex) {
+        LOG_ERROR() << "Failed to publish Redis disconnect state: " << ex << log_extra_;
+    }
+
+    try {
+        FreeCommands();
+    } catch (const std::exception& ex) {
+        LOG_ERROR() << "FinishDeferredDisconnect() failed: " << ex << log_extra_;
+    }
 }
 
 bool Redis::RedisImpl::InitSecureConnection() {
@@ -1244,6 +1308,10 @@ void Redis::RedisImpl::SelectDatabase() {
 void Redis::RedisImpl::OnRedisReply(redisAsyncContext* c, void* r, void* privdata) noexcept {
     auto* impl = static_cast<Redis::RedisImpl*>(c->data);
     UASSERT(impl != nullptr);
+    if (!r && (c->c.flags & REDIS_FREEING)) {
+        // Disconnect delivers the pending errors itself after requesting the close.
+        return;
+    }
     try {
         auto* redis_reply = static_cast<redisReply*>(r);
         if (!redis_reply && c->err == REDIS_OK) {
@@ -1277,6 +1345,7 @@ void Redis::RedisImpl::OnRedisReplyImpl(redisReply* redis_reply, void* privdata,
 
     ev_thread_control_.Stop(data->second->timer);
     pcommand = data->second.get();
+    pcommand->awaiting_subscribe_reply = false;
 
     UASSERT_MSG(
         redis_reply || (errstr && errstr[0] != '\0'),
@@ -1348,7 +1417,9 @@ void Redis::RedisImpl::ProcessCommand(const CommandPtr& command) {
             continue;
         }
 
-        const bool is_special = args.IsSubscribesCommand();
+        const bool is_subscribe = args.IsSubscribeCommand();
+        const bool is_unsubscribe = !is_subscribe && args.IsUnsubscribeCommand();
+        const bool is_special = is_subscribe || is_unsubscribe;
         if (is_special) {
             subscriber_ = true;
         }
@@ -1394,9 +1465,10 @@ void Redis::RedisImpl::ProcessCommand(const CommandPtr& command) {
             multi = false;
         }
 
-        if (!args.IsUnsubscribeCommand()) {
+        if (!is_unsubscribe) {
             auto entry = std::make_unique<SingleCommand>();
             entry->cmd = args.GetCommandName();
+            entry->awaiting_subscribe_reply = is_subscribe;
             entry->meta = command;
             entry->timer.data = this;
             entry->redis_impl = shared_from_this();

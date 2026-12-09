@@ -36,6 +36,8 @@
 #include <userver/dynamic_config/test_helpers.hpp>
 #include <userver/storages/redis/subscribe_client.hpp>
 #include <userver/storages/redis/subscription_token.hpp>
+#include <userver/utils/async.hpp>
+#include <userver/utils/scope_guard.hpp>
 
 #include <userver/utest/utest.hpp>
 
@@ -1889,6 +1891,120 @@ UTEST(Redis, TimedOutCommandReleasesCallback) {
     EXPECT_TRUE(follow_up_ok.load());
     EXPECT_TRUE(set_handler->WaitForFirstReply(kSuccessTimeout));
     EXPECT_EQ(callback_count.load(), 1);
+}
+
+class RedisServerObservingDisconnect final : public MockRedisServer {
+public:
+    RedisServerObservingDisconnect()
+        : MockRedisServer(kDbName)
+    {
+        RegisterHandlerFunc(
+            "SUBSCRIBE",
+            {std::string{storages::redis::impl::CmdWithArgs::kSubscriberPingChannelName}},
+            [](auto, const auto&) {}
+        );
+    }
+
+    ~RedisServerObservingDisconnect() override { Stop(); }
+
+    void OnDisconnected(ConnectionPtr) override { disconnected.Send(); }
+
+    engine::SingleConsumerEvent disconnected;
+};
+
+class RedisSubscribeTimeout : public ::testing::TestWithParam<const char*> {};
+
+INSTANTIATE_UTEST_SUITE_P(/**/, RedisSubscribeTimeout, ::testing::Values("SUBSCRIBE", "PSUBSCRIBE", "SSUBSCRIBE"));
+
+UTEST_P(RedisSubscribeTimeout, ClosesSubscriptionOnServer) {
+    engine::SingleConsumerEvent command_received;
+    engine::SingleConsumerEvent subscribe_received;
+    engine::SingleConsumerEvent timed_out;
+    storages::redis::impl::ThreadPools pool{1, 1};
+    storages::redis::impl::Statistics stats;
+    storages::redis::impl::Redis redis{pool.GetRedisThreadPool(), {}, kDbName, stats};
+
+    RedisServerObservingDisconnect server;
+    server.RegisterHandlerFunc("GET", {"pending"}, [&](auto, const auto&) { command_received.Send(); });
+    server.RegisterHandlerFunc(GetParam(), {"late-ack"}, [&](auto, const auto&) { subscribe_received.Send(); });
+
+    // Queue both commands before the connection starts its heartbeat.
+    ASSERT_TRUE(redis.AsyncCommand(storages::redis::impl::PrepareCommand(
+        {"GET", "pending"},
+        [](const auto&, const storages::redis::ReplyPtr&) {},
+        storages::redis::CommandControl{kSuccessTimeout, kSuccessTimeout, 1}
+    )));
+    storages::redis::CommandControl control;
+    control.timeout_single = std::chrono::milliseconds{100};
+    ASSERT_TRUE(redis.AsyncCommand(storages::redis::impl::PrepareCommand(
+        {GetParam(), "late-ack"},
+        [&](const auto&, const storages::redis::ReplyPtr& reply) {
+            EXPECT_EQ(reply->status, storages::redis::ReplyStatus::kTimeoutError);
+            EXPECT_EQ(redis.GetState(), storages::redis::RedisState::kDisconnected);
+            timed_out.Send();
+        },
+        control
+    )));
+    redis.Connect({kLocalhost}, server.GetPort(), {}, kDatabaseIndex);
+    ASSERT_TRUE(command_received.WaitForEventFor(kSuccessTimeout));
+    ASSERT_TRUE(subscribe_received.WaitForEventFor(kSuccessTimeout));
+    ASSERT_TRUE(timed_out.WaitForEventFor(kSuccessTimeout));
+    EXPECT_TRUE(server.disconnected.WaitForEventFor(kSuccessTimeout));
+}
+
+UTEST(Redis, CommandErrorClosesAnUnacknowledgedSubscription) {
+    engine::SingleConsumerEvent command_failed;
+    engine::SingleConsumerEvent subscription_failed;
+    RedisServerObservingDisconnect server;
+    bool socket_closed = false;
+    auto wait_for_disconnect = utils::SharedAsync("wait-for-redis-eof", [&] {
+        socket_closed = server.disconnected.WaitForEvent();
+    });
+    storages::redis::impl::ThreadPools pool{1, 1};
+    storages::redis::impl::Statistics stats;
+    storages::redis::impl::Redis redis{pool.GetRedisThreadPool(), {}, kDbName, stats};
+    // Let a blocked Redis callback return before destroying the driver on test failure.
+    const utils::ScopeGuard cancel_waiter([&] { wait_for_disconnect.SyncCancel(); });
+
+    server.RegisterHandlerFunc("GET", {}, [](auto, const auto&) {});
+    server.RegisterHandlerFunc("SUBSCRIBE", {"late-ack"}, [&](auto connection, const auto&) {
+        // Fail the first GET after the server has received SUBSCRIBE. The second GET remains pending.
+        server.SendReplyError(std::move(connection), "READONLY You can't write against a read only slave");
+    });
+    const storages::redis::CommandControl control{kSuccessTimeout, kSuccessTimeout, 1};
+    const auto expect_closed_socket = [&](const storages::redis::ReplyPtr& reply) {
+        SCOPED_TRACE(reply->cmd);
+        // Hiredis cannot close the socket while a callback on its own event thread is waiting for EOF.
+        wait_for_disconnect.BlockingWait();
+        EXPECT_TRUE(socket_closed);
+        EXPECT_EQ(reply->status, storages::redis::ReplyStatus::kEndOfFileError);
+        EXPECT_EQ(redis.GetState(), storages::redis::RedisState::kDisconnected);
+    };
+    ASSERT_TRUE(redis.AsyncCommand(storages::redis::impl::PrepareCommand(
+        {"GET", "trigger"},
+        [](const auto&, const storages::redis::ReplyPtr&) {},
+        control
+    )));
+    ASSERT_TRUE(redis.AsyncCommand(storages::redis::impl::PrepareCommand(
+        {"GET", "pending"},
+        [&, expect_closed_socket](const auto&, const storages::redis::ReplyPtr& reply) {
+            expect_closed_socket(reply);
+            command_failed.Send();
+        },
+        control
+    )));
+    ASSERT_TRUE(redis.AsyncCommand(storages::redis::impl::PrepareCommand(
+        {"SUBSCRIBE", "late-ack"},
+        [&, expect_closed_socket](const auto&, const storages::redis::ReplyPtr& reply) {
+            expect_closed_socket(reply);
+            subscription_failed.Send();
+        },
+        control
+    )));
+    redis.Connect({kLocalhost}, server.GetPort(), {}, kDatabaseIndex);
+    const auto deadline = engine::Deadline::FromDuration(kSuccessTimeout);
+    EXPECT_TRUE(command_failed.WaitForEventUntil(deadline));
+    EXPECT_TRUE(subscription_failed.WaitForEventUntil(deadline));
 }
 
 class RedisDisconnectingReplies : public ::testing::TestWithParam<const char*> {};
