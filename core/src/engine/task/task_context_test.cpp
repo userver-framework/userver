@@ -69,6 +69,30 @@ private:
     std::uintptr_t context_{0};
 };
 
+// Models a notifier that has taken the awaiter out of the wait list and has
+// been preempted before calling NotifyAndDispose.
+class DelayedNotification final : public engine::impl::WeakAwaitable {
+public:
+    bool IsReady() const noexcept override { return false; }
+
+    void TryAppendAwaiter(engine::impl::AwaiterPtr& awaiter, std::uintptr_t context) override {
+        awaiter_ = std::move(awaiter);
+        context_ = context;
+        registered_.Send();
+    }
+
+    engine::impl::AwaiterPtr RemoveAwaiter(engine::impl::Awaiter&, std::uintptr_t) noexcept override { return {}; }
+
+    void WaitForRegistration() { registered_.Wait(); }
+
+    void Notify() { engine::impl::NotifyAndDispose(std::move(awaiter_), context_); }
+
+private:
+    engine::SingleUseEvent registered_;
+    engine::impl::AwaiterPtr awaiter_;
+    std::uintptr_t context_{0};
+};
+
 constexpr size_t kWorkerThreads = 1;
 
 }  // namespace
@@ -131,6 +155,20 @@ UTEST_MT(TaskContext, LateNotificationDoesNotRequeueCompletedTask, kWorkerThread
     engine::impl::TaskContext::Wakeup(std::move(context), engine::impl::TaskContext::WakeupSource::kNotify, epoch);
 
     EXPECT_EQ(task.GetState(), engine::Task::State::kCompleted);
+}
+
+UTEST_MT(TaskContext, NotificationOutlivesCancelledWaiter, kWorkerThreads) {
+    DelayedNotification notification;
+    {
+        auto task = engine::AsyncNoTracing([&notification] {
+            auto& current = engine::current_task::GetCurrentTaskContext();
+            EXPECT_EQ(current.Sleep(notification, {}), engine::impl::TaskContext::WakeupSource::kCancelRequest);
+        });
+        notification.WaitForRegistration();
+        task.RequestCancel();
+        task.Get();
+    }
+    notification.Notify();
 }
 
 USERVER_NAMESPACE_END

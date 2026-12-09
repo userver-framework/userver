@@ -69,7 +69,7 @@ void SetDeadline(Deadline deadline) { GetCurrentTaskContext().SetCancelDeadline(
 void RequestCancel() { GetCurrentTaskContext().RequestCancel(TaskCancellationReason::kUserRequest); }
 
 TaskCancellationToken GetCancellationToken() {
-    return {TaskCancellationToken::FromContextTag{}, boost::intrusive_ptr{&GetCurrentTaskContext()}};
+    return {TaskCancellationToken::FromContextTag{}, GetCurrentTaskContext().AcquireLocalReference()};
 }
 
 }  // namespace current_task

@@ -10,8 +10,10 @@
 #include <engine/task/task_context.hpp>
 #include <engine/task/task_processor_config.hpp>
 #include <userver/engine/async.hpp>
+#include <userver/engine/future.hpp>
 #include <userver/engine/impl/task_context_factory.hpp>
 #include <userver/engine/impl/task_context_holder.hpp>
+#include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/engine/task/cancel.hpp>
 #include <userver/engine/task/current_task.hpp>
@@ -149,6 +151,40 @@ UTEST(TaskProcessor, CriticalTaskCancelledBeforeBootstrapQueuesOnlyOnce) {
 
     EXPECT_EQ(processor.GetTaskQueueSize(), queued_before + 1);
     EXPECT_EQ(task.Get(), 42);
+}
+
+UTEST(TaskProcessor, CancellationTokensFromCriticalTaskCancelledBeforeBootstrap) {
+    // Regression test for TaskContext reference counting when RequestCancel() wakes the task before Start().
+    // For example, acquiring a TaskCancellationToken on a 64-bit platform decrements local_references_.
+    // The atomic refcount must already include the reference that the token will release.
+    for (std::size_t token_count = 0; token_count < 16; ++token_count) {
+        SCOPED_TRACE(token_count);
+        engine::Promise<std::vector<engine::TaskCancellationToken>> tokens_promise;
+        auto tokens_future = tokens_promise.get_future();
+        engine::SingleConsumerEvent tokens_destroyed;
+        auto holder = engine::impl::MakeTask(
+            {.importance = engine::Task::Importance::kCritical},
+            [token_count, promise = std::move(tokens_promise), &tokens_destroyed]() mutable {
+                std::vector<engine::TaskCancellationToken> tokens;
+                tokens.reserve(token_count);
+                for (std::size_t i = 0; i < token_count; ++i) {
+                    tokens.push_back(engine::current_task::GetCancellationToken());
+                }
+                promise.set_value(std::move(tokens));
+                const engine::TaskCancellationBlocker blocker;
+                return tokens_destroyed.WaitForEvent();
+            }
+        );
+        auto context = std::move(holder).Extract();
+        context->RequestCancel(engine::TaskCancellationReason::kUserRequest);
+        auto child = engine::TaskWithResult<bool>{engine::impl::TaskContextHolder{std::move(context)}};
+
+        auto tokens = tokens_future.get();
+        EXPECT_EQ(tokens.size(), token_count);
+        tokens.clear();
+        tokens_destroyed.Send();
+        EXPECT_TRUE(child.Get());
+    }
 }
 
 USERVER_NAMESPACE_END

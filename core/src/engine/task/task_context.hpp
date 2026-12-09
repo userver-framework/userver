@@ -9,6 +9,7 @@
 #include <ev.h>
 
 #include <boost/intrusive/slist_hook.hpp>
+#include <boost/smart_ptr/intrusive_ptr.hpp>
 
 #include <engine/coro/pool.hpp>
 #include <engine/ev/thread_control.hpp>
@@ -197,6 +198,16 @@ public:
     // Must be called from this task.
     AwaiterPtr AsAwaiterPtr() noexcept;
 
+    // The caller must have exclusive access to this task's local reference reserve.
+    // Call only after Start() or PrepareTaskForFirstRun() initializes the reserve and before FinishTask() releases it.
+    [[nodiscard]] boost::intrusive_ptr<TaskContext> AcquireLocalReference() noexcept;
+
+    // `self` must be non-null. The preconditions of AcquireLocalReference() apply to the referenced task.
+    static void ReleaseLocalReference(boost::intrusive_ptr<TaskContext> self) noexcept;
+
+    // Return this task's awaiter to its reserve if present. Must be called from this task.
+    void ReleaseLocalAwaiter(AwaiterPtr self) noexcept;
+
     static void CoroFunc(TaskPipe& task_pipe);
 
     // C++ ABI support, not to be used by anyone
@@ -247,7 +258,9 @@ private:
 
     void ArmCancellationTimer() noexcept;
 
-    void FinishTask() noexcept;
+    void PrepareTaskForFirstRun() noexcept;
+
+    void FinishTask(boost::intrusive_ptr<TaskContext>&& self) noexcept;
 
     void FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noexcept;
 
@@ -303,6 +316,10 @@ private:
     TaskPipe* task_pipe_{nullptr};
 
     std::optional<task_local::Storage> local_storage_{};
+
+    // Unused strong references owned by the coroutine. Access only from the running coroutine or while exclusively
+    // controlling its next run, e.g. after a successful ClaimWakeup() and before Schedule().
+    std::size_t local_references_{0};
 
     // refcounter for task abandoning (cancellation) in engine::SharedTask
     std::atomic<std::size_t> shared_task_usages_{1};

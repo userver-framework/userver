@@ -1,5 +1,7 @@
 #include "task_context.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <limits>
 #include <string_view>
@@ -75,6 +77,12 @@ namespace impl {
 [[noreturn]] void ReportDeadlock() { UINVARIANT(false, "Coroutine attempted to wait for itself"); }
 
 namespace {
+
+// A task can realistically accumulate 2^31 unmatched local decrements. Reaching 2^63 is impractical.
+constexpr bool kUseLocalReferences = sizeof(std::size_t) >= sizeof(std::uint64_t);
+
+// Start halfway through the range so the reserve can grow or shrink over the task's lifetime.
+constexpr std::size_t kInitialLocalReferenceReserve = (std::numeric_limits<std::size_t>::max() / 2) + 1;
 
 auto ReadableTaskId(const TaskContext* task) noexcept { return logging::HexShort(task ? task->GetTaskId() : 0); }
 
@@ -203,7 +211,14 @@ FutureStatus TaskContext::WaitUntil(Deadline deadline) const noexcept {
     }
 }
 
-void TaskContext::Start() noexcept { Wakeup(boost::intrusive_ptr{this}, WakeupSource::kBootstrap, Epoch{0}); }
+void TaskContext::Start() noexcept {
+    if (ClaimWakeup(WakeupSource::kBootstrap, Epoch{0})) {
+        // Acquire the coroutine's reserve together with the initial queue reference.
+        local_references_ = kInitialLocalReferenceReserve;
+        AddReferences(local_references_ + 1);
+        task_processor_.Schedule(boost::intrusive_ptr<TaskContext>{this, /*add_ref=*/false});
+    }
+}
 
 void TaskContext::DoStep(boost::intrusive_ptr<TaskContext>&& self) noexcept {
     UASSERT(self == this);
@@ -217,12 +232,11 @@ void TaskContext::DoStep(boost::intrusive_ptr<TaskContext>&& self) noexcept {
             ResetPayload();
             cancellation_reason_ = TaskCancellationReason::kOOM;
             pending_final_state_ = Task::State::kCancelled;
-            FinishTask();
+            FinishTask(std::move(self));
             return;
         }
 
-        task_processor_.PrepareTaskForFirstRun(*this);
-        ArmCancellationTimer();
+        PrepareTaskForFirstRun();
     }
 
     // Report the failure after CurrentCoroutineScope restores the worker's exception state.
@@ -248,7 +262,7 @@ void TaskContext::DoStep(boost::intrusive_ptr<TaskContext>&& self) noexcept {
 
     switch (yield_reason_) {
         case YieldReason::kTaskComplete:
-            FinishTask();
+            FinishTask(std::move(self));
             break;
         case YieldReason::kTaskWaiting:
             FinishSuspending(std::move(self));
@@ -258,7 +272,18 @@ void TaskContext::DoStep(boost::intrusive_ptr<TaskContext>&& self) noexcept {
     }
 }
 
-void TaskContext::FinishTask() noexcept {
+void TaskContext::PrepareTaskForFirstRun() noexcept {
+    // A wakeup before Start() can enqueue the task with just the worker's reference.
+    if (local_references_ == 0) {
+        AddReferences(kInitialLocalReferenceReserve);
+        local_references_ = kInitialLocalReferenceReserve;
+    }
+
+    task_processor_.PrepareTaskForFirstRun(*this);
+    ArmCancellationTimer();
+}
+
+void TaskContext::FinishTask(boost::intrusive_ptr<TaskContext>&& self) noexcept {
     std::move(coro_).ReturnToPool();
     UASSERT(pending_final_state_ != Task::State::kInvalid);
     if (cancellation_reason_.load(std::memory_order_relaxed) != TaskCancellationReason::kNone) {
@@ -268,6 +293,9 @@ void TaskContext::FinishTask() noexcept {
     deadline_timer_.Finalize();
     task_processor_.AllowHandoffForCurrentStep();
     finish_awaiters_->SetSignalAndNotifyAll();
+
+    const auto unused = std::exchange(local_references_, 0);
+    ReleaseReferences(self.detach(), unused + 1);
 }
 
 void TaskContext::FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noexcept {
@@ -287,6 +315,11 @@ void TaskContext::FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noe
         new_flags |= SleepFlags::kWakeupByCancelRequest;
     }
 
+    if constexpr (kUseLocalReferences) {
+        // Return this worker's reference to the reserve before another worker can resume the task.
+        ReleaseLocalReference(std::move(self));
+    }
+
     // After we publish kSleeping, another worker may immediately start the next step.
     auto prev_sleep_state = sleep_state_.FetchOrFlags<std::memory_order_seq_cst>(new_flags);
 
@@ -298,7 +331,11 @@ void TaskContext::FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noe
     if (prev_sleep_state.flags || (new_flags & SleepFlags::kWakeupByCancelRequest)) {
         // A wakeup is already pending (e.g. the task woke itself), so this worker owns the rerun.
         task_processor_.AllowHandoffForCurrentStep();
-        task_processor_.Schedule(std::move(self));
+        if constexpr (kUseLocalReferences) {
+            task_processor_.Schedule(AcquireLocalReference());
+        } else {
+            task_processor_.Schedule(std::move(self));
+        }
     }
 }
 
@@ -356,6 +393,7 @@ TaskContext::WakeupSource TaskContext::Sleep(WeakAwaitable& awaitable, Deadline 
     auto self = AsAwaiterPtr();
     awaitable.TryAppendAwaiter(self, awaiter_context);
     if (self != nullptr) {
+        ReleaseLocalAwaiter(std::move(self));
         return WakeupSource::kNotify;
     }
 
@@ -380,7 +418,7 @@ TaskContext::WakeupSource TaskContext::Sleep(WeakAwaitable& awaitable, Deadline 
     if (has_deadline) {
         ArmCancellationTimer();
     }
-    awaitable.RemoveAwaiter(*this, awaiter_context);
+    ReleaseLocalAwaiter(awaitable.RemoveAwaiter(*this, awaiter_context));
 
     const auto sleep_flags = sleep_state_.Load<std::memory_order_acquire>().flags;
     return GetPrimaryWakeupSource(sleep_flags);
@@ -392,7 +430,7 @@ void TaskContext::ArmDeadlineTimer(Deadline deadline, Epoch sleep_epoch) {
         deadline_timer_.RestartWakeup(deadline, sleep_epoch);
     } else {
         deadline_timer_.StartWakeup(
-            boost::intrusive_ptr{this},
+            AcquireLocalReference(),
             task_processor_.EventThreadPool().NextTimerThread(),
             deadline,
             sleep_epoch
@@ -410,7 +448,7 @@ void TaskContext::ArmCancellationTimer() noexcept {
             deadline_timer_.RestartCancel(cancel_deadline_);
         } else {
             deadline_timer_.StartCancel(
-                boost::intrusive_ptr{this},
+                AcquireLocalReference(),
                 task_processor_.EventThreadPool().NextTimerThread(),
                 cancel_deadline_
             );
@@ -512,8 +550,30 @@ void TaskContext::Wakeup(boost::intrusive_ptr<TaskContext>&& self, WakeupSource 
 
 AwaiterPtr TaskContext::AsAwaiterPtr() noexcept {
     UASSERT(IsCurrent());
-    intrusive_ptr_add_ref(this);
-    return AwaiterPtr{this};
+    return AwaiterPtr{AcquireLocalReference().detach()};
+}
+
+void TaskContext::ReleaseLocalAwaiter(AwaiterPtr self) noexcept {
+    if (const auto* awaiter = self.release()) {
+        UASSERT(awaiter == this);
+        ReleaseLocalReference(boost::intrusive_ptr{this, /*add_ref=*/false});
+    }
+}
+
+boost::intrusive_ptr<TaskContext> TaskContext::AcquireLocalReference() noexcept {
+    if constexpr (kUseLocalReferences) {
+        --local_references_;
+        return boost::intrusive_ptr{this, /*add_ref=*/false};
+    } else {
+        return boost::intrusive_ptr{this};
+    }
+}
+
+void TaskContext::ReleaseLocalReference(boost::intrusive_ptr<TaskContext> self) noexcept {
+    UASSERT(self);
+    if constexpr (kUseLocalReferences) {
+        ++self.detach()->local_references_;
+    }
 }
 
 class TaskContext::YieldReasonGuard {
