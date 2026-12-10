@@ -41,7 +41,6 @@ constexpr std::string_view kReservedFieldNames[]{
     "remote_addr",
     "request_time",
     "upstream_response_time",
-    "request_body",
     "grpc_status",
     "grpc_status_code",
 };

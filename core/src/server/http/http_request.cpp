@@ -479,8 +479,7 @@ void HttpRequest::WriteAccessTskvLog(
         "\thttp_host={}"
         "\tremote_addr={}"
         "\trequest_time={:0.3f}"
-        "\tupstream_response_time={:0.3f}"
-        "\trequest_body={}",
+        "\tupstream_response_time={:0.3f}",
         utils::datetime::LocalTimezoneTimestring(tp, "timestamp=%Y-%m-%dT%H:%M:%S\ttimezone=%Ez"),
         static_cast<int>(pimpl_->response.GetStatus()),
         GetHttpMajor(),
@@ -498,8 +497,7 @@ void HttpRequest::WriteAccessTskvLog(
         EscapeForAccessTskvLog(GetHost()),
         EscapeForAccessTskvLog(remote_address),
         GetRequestTime(GetStartTime()).count(),
-        GetResponseTime().count(),
-        EscapeForAccessTskvLog(RequestBody())
+        GetResponseTime().count()
     )};
     item.log_line.append(pimpl_->access_tskv_log_extra.GetString(utils::impl::InternalTag{}));
     access_tskv_registry.AppendFields(item, pimpl_->access_tskv_log_extra);

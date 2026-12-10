@@ -86,8 +86,7 @@ std::string MakeAccessTskvLogPattern(int status, std::string_view protocol = R"(
         R"(http_host=example\.com\t)"
         R"(remote_addr=127\.0\.0\.1\t)"
         R"(request_time=\d+\.\d{3}\t)"
-        R"(upstream_response_time=\d+\.\d{3}\t)"
-        R"(request_body=abc)"
+        R"(upstream_response_time=\d+\.\d{3})"
     );
 }
 
