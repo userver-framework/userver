@@ -17,7 +17,7 @@ userver_module(
     UTEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/*_test.cpp"
     DBTEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/*_mongotest.cpp"
     DBTEST_DATABASES mongo
-    # Tests that use IsCollectionWriteConcernTimeout require multi-instance mongo
+    # Commit retry tests require a replica majority while one secondary is paused.
     DBTEST_ENV TESTSUITE_MONGO_RS_INSTANCE_COUNT=5 TESTSUITE_MONGO_SERVER_START_TIMEOUT=30
     UBENCH_SOURCES
         "${CMAKE_CURRENT_SOURCE_DIR}/src/formats/bson/json_conversion_benchmark.cpp"
