@@ -340,7 +340,7 @@ GetClusterShardsContext::GetClusterShardsContext(
 {}
 
 void GetClusterShardsContext::OnAsyncCommandFailed() {
-    UASSERT(thread_control_.IsInEvThread());
+    UASSERT(thread_control_.IsCurrentThread());
     --expected_responses_cnt_;
     ProcessResponses();
 }
@@ -365,7 +365,7 @@ void GetClusterShardsContext::OnParsedResponse(
     ClusterShardsResponseStatus status,
     ClusterShardsResponse response
 ) {
-    UASSERT(thread_control_.IsInEvThread());
+    UASSERT(thread_control_.IsCurrentThread());
     if (process_responses_started_) {
         return;
     }
@@ -387,7 +387,7 @@ void GetClusterShardsContext::OnParsedResponse(
 }
 
 void GetClusterShardsContext::ProcessResponses() {
-    UASSERT(thread_control_.IsInEvThread());
+    UASSERT(thread_control_.IsCurrentThread());
     if (process_responses_started_) {
         return;
     }

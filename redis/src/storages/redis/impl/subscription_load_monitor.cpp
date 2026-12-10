@@ -207,7 +207,7 @@ private:
     }
 
     void Tick() {
-        UASSERT(thread_control_.IsInEvThread());
+        UASSERT(thread_control_.IsCurrentThread());
         const auto node_holders = nodes_provider_();
         std::unordered_set<ServerId, ServerIdHasher> present;
         for (const auto& holder : node_holders) {

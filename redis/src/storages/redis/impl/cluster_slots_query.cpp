@@ -215,7 +215,7 @@ GetClusterSlotsContext::GetClusterSlotsContext(
 {}
 
 void GetClusterSlotsContext::OnAsyncCommandFailed() {
-    UASSERT(thread_control_.IsInEvThread());
+    UASSERT(thread_control_.IsCurrentThread());
     --expected_responses_cnt_;
 
     ProcessResponses();
@@ -241,7 +241,7 @@ void GetClusterSlotsContext::OnParsedResponse(
     ClusterSlotsResponseStatus status,
     ClusterSlotsResponse response
 ) {
-    UASSERT(thread_control_.IsInEvThread());
+    UASSERT(thread_control_.IsCurrentThread());
     if (process_responses_started_) {
         return;
     }
@@ -265,7 +265,7 @@ void GetClusterSlotsContext::OnParsedResponse(
 }
 
 void GetClusterSlotsContext::ProcessResponses() {
-    UASSERT(thread_control_.IsInEvThread());
+    UASSERT(thread_control_.IsCurrentThread());
     if (process_responses_started_) {
         return;
     }

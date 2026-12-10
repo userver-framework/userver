@@ -338,7 +338,7 @@ std::shared_ptr<Redis> ClusterTopologyHolder::GetRedisInstance(const HostPort& h
 }
 
 void ClusterTopologyHolder::SetCommandsBufferingSettings(CommandsBufferingSettings settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (commands_buffering_settings_ == settings) {
         return;
     }
@@ -349,7 +349,7 @@ void ClusterTopologyHolder::SetCommandsBufferingSettings(CommandsBufferingSettin
 }
 
 void ClusterTopologyHolder::SetReplicationMonitoringSettings(ReplicationMonitoringSettings settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     monitoring_settings_ = settings;
     for (const auto& node : nodes_) {
         node.second->SetReplicationMonitoringSettings(settings);
@@ -357,7 +357,7 @@ void ClusterTopologyHolder::SetReplicationMonitoringSettings(ReplicationMonitori
 }
 
 void ClusterTopologyHolder::SetRetryBudgetSettings(const utils::RetryBudgetSettings& settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     retry_budget_settings_ = settings;
     for (const auto& node : nodes_) {
         node.second->SetRetryBudgetSettings(settings);
@@ -378,7 +378,7 @@ boost::signals2::signal<void(size_t)>& ClusterTopologyHolder::GetSignalTopologyC
 }
 
 void ClusterTopologyHolder::UpdateCredentials(const Credentials& credentials) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     credentials_ = credentials;
     for (const auto& node : nodes_) {
         node.second->UpdateCredentials(credentials);
@@ -386,7 +386,7 @@ void ClusterTopologyHolder::UpdateCredentials(const Credentials& credentials) {
 }
 
 Credentials ClusterTopologyHolder::GetCredentials() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     return credentials_;
 }
 
@@ -466,7 +466,7 @@ void ClusterTopologyHolder::ExploreNodes() {
 }
 
 void ClusterTopologyHolder::CreateNodes() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     std::unordered_set<HostPort> host_ports_to_create;
     std::swap(nodes_to_create_, host_ports_to_create);
 
@@ -490,7 +490,7 @@ void ClusterTopologyHolder::CreateNodes() {
 }
 
 void ClusterTopologyHolder::DeleteNodes() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     std::unordered_set<HostPort> actual_nodes;
     std::swap(actual_nodes_, actual_nodes);
     const auto now = utils::datetime::SteadyCoarseClock::now();
@@ -508,7 +508,7 @@ void ClusterTopologyHolder::DeleteNodes() {
 }
 
 std::shared_ptr<RedisConnectionHolder> ClusterTopologyHolder::CreateRedisInstance(const std::string& host_port) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     const auto port_it = host_port.rfind(':');
     UINVARIANT(port_it != std::string::npos, "port must be delimited by ':'");
     const auto port_str = host_port.substr(port_it + 1);
@@ -546,7 +546,7 @@ std::shared_ptr<RedisConnectionHolder> ClusterTopologyHolder::CreateRedisInstanc
 }
 
 void ClusterTopologyHolder::UpdateClusterTopology() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (!is_nodes_received_) {
         LOG_DEBUG() << log_extra_ << "Skip updating cluster topology: no nodes yet";
         return;

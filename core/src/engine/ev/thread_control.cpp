@@ -28,37 +28,37 @@ void ThreadControlBase::RunPayloadInEvLoopDeferred(AsyncPayloadBase& payload, De
     thread_.RunInEvLoopDeferred(payload, deadline);
 }
 
-bool ThreadControlBase::IsInEvThread() const noexcept { return thread_.IsInEvThread(); }
+bool ThreadControlBase::IsCurrentThread() const noexcept { return thread_.IsCurrentThread(); }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void ThreadControlBase::DoStart(ev_timer& w) noexcept {
-    UASSERT(IsInEvThread());
+    UASSERT(IsCurrentThread());
     ev_now_update(GetEvLoop());
     ev_timer_start(GetEvLoop(), &w);
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void ThreadControlBase::DoStop(ev_timer& w) noexcept {
-    UASSERT(IsInEvThread());
+    UASSERT(IsCurrentThread());
     ev_timer_stop(GetEvLoop(), &w);
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void ThreadControlBase::DoAgain(ev_timer& w) noexcept {
-    UASSERT(IsInEvThread());
+    UASSERT(IsCurrentThread());
     ev_now_update(GetEvLoop());
     ev_timer_again(GetEvLoop(), &w);
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void ThreadControlBase::DoStart(ev_async& w) noexcept {
-    UASSERT(IsInEvThread());
+    UASSERT(IsCurrentThread());
     ev_async_start(GetEvLoop(), &w);
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void ThreadControlBase::DoStop(ev_async& w) noexcept {
-    UASSERT(IsInEvThread());
+    UASSERT(IsCurrentThread());
     ev_async_stop(GetEvLoop(), &w);
 }
 
@@ -67,14 +67,14 @@ void ThreadControlBase::DoSend(ev_async& w) noexcept { ev_async_send(GetEvLoop()
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void ThreadControlBase::DoStart(ev_io& w) noexcept {
-    UASSERT(IsInEvThread());
+    UASSERT(IsCurrentThread());
     UASSERT_MSG(IsFdValid(w.fd), "Invalid fd=" + std::to_string(w.fd));
     ev_io_start(GetEvLoop(), &w);
 }
 
 // NOLINTNEXTLINE(readability-make-member-function-const)
 void ThreadControlBase::DoStop(ev_io& w) noexcept {
-    UASSERT(IsInEvThread());
+    UASSERT(IsCurrentThread());
     UASSERT_MSG(IsFdValid(w.fd), "Invalid fd=" + std::to_string(w.fd));
     ev_io_stop(GetEvLoop(), &w);
 }

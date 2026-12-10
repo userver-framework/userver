@@ -100,7 +100,7 @@ void StandaloneTopologyHolder::GetStatistics(SentinelStatistics& stats, const Me
 }
 
 void StandaloneTopologyHolder::SetCommandsBufferingSettings(CommandsBufferingSettings settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (commands_buffering_settings_ == settings) {
         return;
     }
@@ -112,7 +112,7 @@ void StandaloneTopologyHolder::SetCommandsBufferingSettings(CommandsBufferingSet
 }
 
 void StandaloneTopologyHolder::SetReplicationMonitoringSettings(ReplicationMonitoringSettings settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     monitoring_settings_ = settings;
     auto node = node_.Read();
     if (node->has_value()) {
@@ -121,7 +121,7 @@ void StandaloneTopologyHolder::SetReplicationMonitoringSettings(ReplicationMonit
 }
 
 void StandaloneTopologyHolder::SetRetryBudgetSettings(const utils::RetryBudgetSettings& settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     retry_budget_settings_ = settings;
     auto node = node_.Read();
     if (node->has_value()) {
@@ -130,7 +130,7 @@ void StandaloneTopologyHolder::SetRetryBudgetSettings(const utils::RetryBudgetSe
 }
 
 void StandaloneTopologyHolder::SetConnectionInfo(const std::vector<ConnectionInfoInt>& info_array) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (info_array.size() != 1) {
         throw std::runtime_error("Single connection configuration is supported only");
     }
@@ -153,7 +153,7 @@ boost::signals2::signal<void(size_t)>& StandaloneTopologyHolder::GetSignalTopolo
 }
 
 std::shared_ptr<RedisConnectionHolder> StandaloneTopologyHolder::CreateRedisInstance(const ConnectionInfoInt& info) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     LOG_DEBUG() << "Create new redis instance " << info.Fulltext();
     const auto kind = HasCommands(connection_mode_) ? ConnectionKind::kCommand : ConnectionKind::kSubscription;
     auto& statistics =
@@ -184,7 +184,7 @@ std::shared_ptr<RedisConnectionHolder> StandaloneTopologyHolder::CreateRedisInst
 }
 
 void StandaloneTopologyHolder::CreateNode() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     LOG_DEBUG() << "Create node started";
 
     // one shard
@@ -230,7 +230,7 @@ void StandaloneTopologyHolder::CreateNode() {
 }
 
 void StandaloneTopologyHolder::UpdateCredentials(const Credentials& credentials) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     credentials_ = credentials;
     const auto node = node_.Read();
     if (node->has_value()) {
@@ -239,7 +239,7 @@ void StandaloneTopologyHolder::UpdateCredentials(const Credentials& credentials)
 }
 
 Credentials StandaloneTopologyHolder::GetCredentials() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     return credentials_;
 }
 

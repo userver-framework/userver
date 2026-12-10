@@ -230,7 +230,7 @@ void SentinelTopologyHolder::GetStatistics(SentinelStatistics& stats, const Metr
 }
 
 void SentinelTopologyHolder::SetCommandsBufferingSettings(CommandsBufferingSettings settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (commands_buffering_settings_ == settings) {
         return;
     }
@@ -241,7 +241,7 @@ void SentinelTopologyHolder::SetCommandsBufferingSettings(CommandsBufferingSetti
 }
 
 void SentinelTopologyHolder::SetReplicationMonitoringSettings(ReplicationMonitoringSettings settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     monitoring_settings_ = settings;
     for (const auto& node : nodes_) {
         node.second->SetReplicationMonitoringSettings(settings);
@@ -249,7 +249,7 @@ void SentinelTopologyHolder::SetReplicationMonitoringSettings(ReplicationMonitor
 }
 
 void SentinelTopologyHolder::SetRetryBudgetSettings(const utils::RetryBudgetSettings& settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     retry_budget_settings_ = settings;
     for (const auto& node : nodes_) {
         node.second->SetRetryBudgetSettings(settings);
@@ -270,7 +270,7 @@ boost::signals2::signal<void(size_t)>& SentinelTopologyHolder::GetSignalTopology
 }
 
 void SentinelTopologyHolder::UpdateCredentials(const Credentials& credentials) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     credentials_ = credentials;
     for (const auto& node : nodes_) {
         node.second->UpdateCredentials(credentials);
@@ -278,7 +278,7 @@ void SentinelTopologyHolder::UpdateCredentials(const Credentials& credentials) {
 }
 
 Credentials SentinelTopologyHolder::GetCredentials() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     return credentials_;
 }
 
@@ -287,7 +287,7 @@ std::string SentinelTopologyHolder::GetReadinessInfo(ConnectionKind /*kind*/) co
 }
 
 std::shared_ptr<RedisConnectionHolder> SentinelTopologyHolder::CreateRedisInstance(const std::string& host_port) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     const auto port_it = host_port.rfind(':');
     UINVARIANT(port_it != std::string::npos, "port must be delimited by ':'");
     const auto port_str = host_port.substr(port_it + 1);
@@ -325,7 +325,7 @@ std::shared_ptr<RedisConnectionHolder> SentinelTopologyHolder::CreateRedisInstan
 }
 
 void SentinelTopologyHolder::CreateInstancesAndUpdateTopology() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     auto release_on_exit_scope = std::move(this->update_topology_guard_);
     ClusterShardHostInfos info;
     std::swap(new_shard_host_info_, info);
@@ -419,7 +419,7 @@ void SentinelTopologyHolder::CreateInstancesAndUpdateTopology() {
 /// userver/redis/src/storages/redis/impl/sentinel_impl.cpp because it is method for redis with sentinels and we want to
 /// know what nodes does it have.
 void SentinelTopologyHolder::UpdateClusterTopology() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (update_topology_flag_->exchange(true)) {
         return;
     }

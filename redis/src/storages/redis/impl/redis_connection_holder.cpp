@@ -120,7 +120,7 @@ RedisConnectionHolder::ConnectionState* RedisConnectionHolder::GetConnectionStat
 }
 
 void RedisConnectionHolder::EnableSubscriptions(Statistics& subscription_statistics) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     UASSERT(command_connection_);
     UASSERT(!subscription_connection_);
     auto connection = std::make_unique<ConnectionState>(subscription_statistics);
@@ -145,7 +145,7 @@ void RedisConnectionHolder::EnsureConnected() {
 }
 
 void RedisConnectionHolder::CreateConnection(ConnectionKind kind, ConnectionState& connection) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     auto instance = std::make_shared<
         Redis>(redis_thread_pool_, redis_creation_settings_, shard_group_name_, connection.statistics);
     UASSERT(weak_from_this().lock());
@@ -187,7 +187,7 @@ void RedisConnectionHolder::CreateConnection(ConnectionKind kind, ConnectionStat
 }
 
 void RedisConnectionHolder::OnStateChanged(ConnectionKind kind, ConnectionState& connection, Redis::State state) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     auto readiness = connection.readiness.ReadCopy();
     switch (state) {
         case RedisState::kConnected: {
@@ -212,7 +212,7 @@ void RedisConnectionHolder::OnStateChanged(ConnectionKind kind, ConnectionState&
 }
 
 void RedisConnectionHolder::SetReplicationMonitoringSettings(ReplicationMonitoringSettings settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (command_connection_) {
         replication_monitoring_settings_ = settings;
         command_connection_->redis.ReadCopy()->SetReplicationMonitoringSettings(std::move(settings));
@@ -220,7 +220,7 @@ void RedisConnectionHolder::SetReplicationMonitoringSettings(ReplicationMonitori
 }
 
 void RedisConnectionHolder::SetCommandsBufferingSettings(CommandsBufferingSettings settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (command_connection_) {
         commands_buffering_settings_ = settings;
         command_connection_->redis.ReadCopy()->SetCommandsBufferingSettings(std::move(settings));
@@ -228,7 +228,7 @@ void RedisConnectionHolder::SetCommandsBufferingSettings(CommandsBufferingSettin
 }
 
 void RedisConnectionHolder::SetRetryBudgetSettings(utils::RetryBudgetSettings settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     retry_budget_settings_ = settings;
     for (const auto kind : {ConnectionKind::kCommand, ConnectionKind::kSubscription}) {
         if (auto* connection = GetConnectionState(kind)) {
@@ -238,7 +238,7 @@ void RedisConnectionHolder::SetRetryBudgetSettings(utils::RetryBudgetSettings se
 }
 
 void RedisConnectionHolder::UpdateCredentials(const Credentials& credentials) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (credentials_.username == credentials.username &&
         credentials_.password.GetUnderlying() == credentials.password.GetUnderlying())
     {

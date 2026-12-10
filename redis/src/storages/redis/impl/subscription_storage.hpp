@@ -186,7 +186,7 @@ protected:
         }
 
         void Stop();
-        void AssertInEvThread() const { UASSERT(thread_control_.IsInEvThread()); }
+        void AssertInEvThread() const { UASSERT(thread_control_.IsCurrentThread()); }
 
         void Unsubscribe(SubscriptionId subscription_id);
 

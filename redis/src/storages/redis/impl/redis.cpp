@@ -402,13 +402,13 @@ Redis::RedisImpl::RedisImpl(
 }
 
 Redis::RedisImpl::~RedisImpl() {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     LOG_DEBUG() << log_extra_ << "~RedisImpl() server=" << GetServer();
     server_id_.RemoveDescription();
 }
 
 void Redis::RedisImpl::Attach() {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     connect_timer_.data = this;
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast)
     ev_timer_init(&connect_timer_, OnConnectTimeout, ToEvDuration(ping_interval_), 0.0);
@@ -435,7 +435,7 @@ void Redis::RedisImpl::Attach() {
 }
 
 void Redis::RedisImpl::Detach() {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     if (!attached_) {
         return;
     }
@@ -466,7 +466,7 @@ void Redis::RedisImpl::ConnectImpl(
     const Credentials& credentials,
     size_t database_index
 ) {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     for (const auto& host : host_addrs) {
         if (Connect(host, port, credentials, database_index)) {
             return;
@@ -484,7 +484,7 @@ bool Redis::RedisImpl::Connect(
     const Credentials& credentials,
     size_t database_index
 ) {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     UASSERT(context_ == nullptr);
     UASSERT(state_ == State::kInit);
 
@@ -534,7 +534,7 @@ bool Redis::RedisImpl::Connect(
 }
 
 void Redis::RedisImpl::Disconnect() {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     auto self = shared_from_this();  // prevents deleting this in FreeCommands()
     if (!SetDestroying()) {
         // Destruction may reach the event loop before the completion timer fires.
@@ -670,7 +670,7 @@ bool Redis::RedisImpl::WatchCommandTimerEnabled(const CommandsBufferingSettings&
 }
 
 bool Redis::RedisImpl::SetDestroying() {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     if (!command_admission_.Close()) {
         return false;
     }
@@ -933,7 +933,7 @@ logging::Level Redis::RedisImpl::StateChangeToLogLevel(State /*old_state*/, Stat
 }
 
 void Redis::RedisImpl::SetState(State state) {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     if (state == state_) {
         return;
     }
@@ -950,7 +950,7 @@ void Redis::RedisImpl::SetState(State state) {
     // kConnected, otherwise AsyncCommand can lose its wakeup and the command
     // stays in the command queue forever (TPS-74509).
     if (state == State::kConnected) {
-        UASSERT(ev_thread_control_.IsInEvThread());
+        UASSERT(ev_thread_control_.IsCurrentThread());
         ev_thread_control_.Start(watch_command_);
         ev_thread_control_.Start(ping_timer_);
         ev_thread_control_.Start(info_timer_);
@@ -978,7 +978,7 @@ void Redis::RedisImpl::SetState(State state) {
 }
 
 void Redis::RedisImpl::FreeCommands() {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     std::size_t commands_in_send_queue = 0;
     std::size_t commands_waiting_for_reply = 0;
 
@@ -1064,7 +1064,7 @@ void Redis::RedisImpl::CommandLoopOnTimer(struct ev_loop*, ev_timer* w, int) noe
 }
 
 void Redis::RedisImpl::CommandLoopImpl() {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     if (WatchCommandTimerEnabled(commands_buffering_settings_)) {
         if (std::exchange(watch_command_timer_started_, false)) {
             ev_thread_control_.Stop(watch_command_timer_);
@@ -1398,7 +1398,7 @@ void Redis::RedisImpl::OnRedisReplyImpl(redisReply* redis_reply, void* privdata,
 }
 
 void Redis::RedisImpl::ProcessCommand(const CommandPtr& command) {
-    UASSERT(ev_thread_control_.IsInEvThread());
+    UASSERT(ev_thread_control_.IsCurrentThread());
     command->ResetStartHandlingTime();
     const CommandControlImpl control{command->control};
     if (control.account_in_statistics) {
