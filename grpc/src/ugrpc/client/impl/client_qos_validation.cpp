@@ -19,8 +19,6 @@ std::string_view ToString(RpcPathValidationError error) {
             return "Path must contain exactly one '/' separator, it had been lost";
         case RpcPathValidationError::kTooManySlashes:
             return "Path must contain exactly one '/' separator";
-        case RpcPathValidationError::kMissingDotInService:
-            return "Service name part must contain at least one '.'";
         case RpcPathValidationError::kEmptyMethod:
             return "Method name part must not be empty";
         case RpcPathValidationError::kInvalidFormat:
@@ -57,18 +55,8 @@ std::optional<RpcPathValidationError> IsValidRpcMethodPath(std::string_view path
         return RpcPathValidationError::kTooManySlashes;
     }
 
-    const auto service_part = path.substr(0, slash_pos);
-    if (service_part.find('.') == std::string_view::npos) {
-        return RpcPathValidationError::kMissingDotInService;
-    }
-
-    const auto method_part = path.substr(slash_pos + 1);
-    if (method_part.empty()) {
-        return RpcPathValidationError::kEmptyMethod;
-    }
-
     static const utils::regex
-        kRpcPathRegex(R"(^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)+/[a-zA-Z_][a-zA-Z0-9_]*$)");
+        kRpcPathRegex(R"(^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)*/[a-zA-Z_][a-zA-Z0-9_]*$)");
     if (!utils::regex_match(path, kRpcPathRegex)) {
         return RpcPathValidationError::kInvalidFormat;
     }

@@ -21,7 +21,6 @@ enum class RpcPathValidationError {
     kLeadingSlash,
     kMissingSlash,
     kTooManySlashes,
-    kMissingDotInService,
     kEmptyMethod,
     kInvalidFormat,
     kNotFound
@@ -31,7 +30,8 @@ enum class RpcPathValidationError {
 std::string_view ToString(RpcPathValidationError error);
 
 /// @brief Validates the format of an RPC method path.
-/// @details An RPC path should be in the format: `path.to.ServiceName/MethodName`.
+/// @details Use `ServiceName/MethodName` only for services with an empty proto package.
+/// For services with a non-empty proto package, use `path.to.ServiceName/MethodName`.
 /// The special value `__default__` is also considered valid.
 /// @param path The RPC method path to validate.
 /// @return An optional containing an error code if the path is invalid, or `std::nullopt` if it is valid.

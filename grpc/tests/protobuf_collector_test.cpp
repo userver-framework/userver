@@ -14,14 +14,16 @@ USERVER_NAMESPACE_BEGIN
 TEST(GetGeneratedMessages, Ok) {
     const ugrpc::DescriptorList generated_message = protobuf::impl::GetGeneratedMessages();
 
-    // Please adjust this number if new test proto schemas are added.
+    // Generated RPCs may share request and response types.
 #if GOOGLE_PROTOBUF_VERSION >= 4022000
-    constexpr std::size_t kExpectedRpcCount = 5;
+    constexpr std::size_t kExpectedMessageCount = 11;
 #else
-    constexpr std::size_t kExpectedRpcCount = 4;
+    constexpr std::size_t kExpectedMessageCount = 9;
 #endif
 
-    EXPECT_EQ(generated_message.size(), kExpectedRpcCount * 2);
+    EXPECT_EQ(generated_message.size(), kExpectedMessageCount);
+
+    EXPECT_THAT(generated_message, testing::Contains(ugrpc::FindGeneratedMessage("Empty")));
 
     EXPECT_THAT(generated_message, testing::Contains(ugrpc::FindGeneratedMessage("sample.ugrpc.GreetingRequest")));
     EXPECT_THAT(generated_message, testing::Contains(ugrpc::FindGeneratedMessage("sample.ugrpc.GreetingResponse")));

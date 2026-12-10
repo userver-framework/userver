@@ -21,9 +21,10 @@ GlobalQos Parse(const formats::json::Value& value, formats::parse::To<GlobalQos>
 formats::json::Value Serialize(const GlobalQos&, formats::serialize::To<formats::json::Value>);
 
 struct ClientQos {
-    /// @brief Maps full RPC names (`full.service.Name/MethodName`) to their QOS
-    /// configs. It is also possible to set `__default__` QOS that will be used
-    /// in place of missing entries.
+    /// @brief Maps full RPC names to their QOS configs.
+    ///
+    /// Use `package.ServiceName/MethodName` for services with a proto package and `ServiceName/MethodName` for services
+    /// without one. The `__default__` entry provides QOS for missing entries.
     utils::DefaultDict<Qos> methods;
 
     /// @brief Properties that could not be specified per-method.

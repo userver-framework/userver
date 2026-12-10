@@ -12,6 +12,8 @@
 #include <userver/ugrpc/client/exceptions.hpp>
 
 #include <tests/deadline_helpers.hpp>
+#include <tests/global_package_client.usrv.pb.hpp>
+#include <tests/global_package_service.usrv.pb.hpp>
 #include <tests/timed_out_service.hpp>
 #include <tests/unit_test_client.usrv.pb.hpp>
 #include <tests/unit_test_client_qos.hpp>
@@ -205,6 +207,26 @@ UTEST_F(GrpcClientQosConfigExceeded, EmptyConfigMeansInfinity) {
 
     sample::ugrpc::GreetingResponse response;
     UEXPECT_THROW(response = client.SayHello(kRequest), ugrpc::client::RpcCancelledError);
+}
+
+using ClientQosWithoutPackageTest = GrpcClientQosConfigFixture<::ServiceNameBase>;
+
+UTEST_F(ClientQosWithoutPackageTest, ExistingMethodDoesNotRaiseAlert) {
+    const auto client_qos = MakeClientQosWithMethods({"ServiceName/MethodName"});
+    [[maybe_unused]] const auto client = GetClientFactory().MakeClient<ServiceNameClient>(MakeClientSettingsWithQos());
+
+    ExtendDynamicConfig({{tests::kUnitTestClientQos, client_qos}});
+
+    EXPECT_EQ(GetStatistics("alerts").SingleMetric(std::string{kClientQosInvalidConfigurationPath}).AsInt(), 0);
+}
+
+UTEST_F(ClientQosWithoutPackageTest, UnknownMethodRaisesAlert) {
+    const auto client_qos = MakeClientQosWithMethods({"ServiceName/UnknownMethod"});
+    [[maybe_unused]] const auto client = GetClientFactory().MakeClient<ServiceNameClient>(MakeClientSettingsWithQos());
+
+    ExtendDynamicConfig({{tests::kUnitTestClientQos, client_qos}});
+
+    EXPECT_EQ(GetStatistics("alerts").SingleMetric(std::string{kClientQosInvalidConfigurationPath}).AsInt(), 1);
 }
 
 using ClientQosValidationTest = utest::LogCaptureFixture<GrpcClientQosConfigOk>;
