@@ -58,6 +58,7 @@ struct DriverSettings {
 
     std::optional<std::chrono::milliseconds> grpc_keepalive_timeout{};
     std::optional<bool> grpc_keepalive_permit_without_calls{};
+    std::optional<std::chrono::milliseconds> grpc_channel_close_timeout{};
 
     bool prefer_local_dc{false};
     std::optional<std::string> oauth_token;

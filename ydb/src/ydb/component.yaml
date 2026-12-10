@@ -117,6 +117,13 @@ properties:
                     type: boolean
                     description: |
                         NYdb::TDriverConfig::SetGRpcKeepAlivePermitWithoutCalls. If omitted, not set (SDK default).
+                grpc-channel-close-timeout:
+                    type: string
+                    description: |
+                        Delay before canceling active RPCs and streams after YDB discovery removes their endpoint.
+                        Specify a duration such as 10s or 0ms for immediate cancellation.
+                        Omit this option to leave cancellation disabled.
+                        Requires a YDB C++ SDK with NYdb::TDriverConfig::SetGrpcChannelCloseTimeout.
                 prefer_local_dc:
                     type: boolean
                     default: true

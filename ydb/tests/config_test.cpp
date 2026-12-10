@@ -1,3 +1,4 @@
+#include <chrono>
 #include <string>
 #include <string_view>
 
@@ -24,6 +25,17 @@ UTEST(YdbConfig, DeferredSessionCreationEnabled) {
 
     const auto query_settings = ydb::impl::MakeQuerySettings(settings);
     EXPECT_TRUE(query_settings.SessionPoolSettings_.UseDeferredSessionCreation_);
+}
+
+UTEST(YdbConfig, GrpcChannelCloseTimeoutAcceptsZero) {
+    const yaml_config::YamlConfig config{
+        formats::yaml::FromString("endpoint: localhost:2136\ndatabase: /local\ngrpc-channel-close-timeout: 0ms"),
+        {}
+    };
+
+    const auto settings = ydb::impl::ParseDriverSettings(config, {}, nullptr);
+
+    EXPECT_EQ(settings.grpc_channel_close_timeout, std::chrono::milliseconds{0});
 }
 
 }  // namespace
