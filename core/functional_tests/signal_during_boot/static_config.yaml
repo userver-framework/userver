@@ -1,5 +1,6 @@
 components_manager:
     components:
+        shutdown-dependency:
         slow-component:
         testsuite-support:
         tests-control:

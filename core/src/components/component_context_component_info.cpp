@@ -206,16 +206,25 @@ void ComponentInfo::SetStage(ComponentLifetimeStage stage) {
     cv_.NotifyAll();
 }
 
-ComponentLifetimeStage ComponentInfo::GetStage() const {
-    const std::lock_guard lock{mutex_};
-    return stage_;
-}
-
-void ComponentInfo::WaitStage(ComponentLifetimeStage stage, std::string method_name) const {
+void ComponentInfo::WaitStage(
+    ComponentLifetimeStage stage,
+    std::string_view method_name,
+    std::string_view waiting_component
+) const {
     std::unique_lock lock{mutex_};
-    auto ok = cv_.Wait(lock, [this, stage]() { return stage_switching_cancelled_ || stage_ == stage; });
-    if (!ok && stage_switching_cancelled_) {
-        throw StageSwitchingCancelledException(method_name.append(" cancelled"));
+    const auto is_done = [this, stage] { return stage_switching_cancelled_ || stage_ == stage; };
+    if (!is_done()) {
+        LOG_DEBUG(
+            "Cannot call {} for component '{}' yet, waiting for component '{}' to complete its {} call.",
+            method_name,
+            waiting_component,
+            name_,
+            method_name
+        );
+    }
+    const bool ok = cv_.Wait(lock, is_done);
+    if (!ok || stage_switching_cancelled_) {
+        throw StageSwitchingCancelledException(fmt::format("{} cancelled", method_name));
     }
 }
 

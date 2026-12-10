@@ -9,6 +9,7 @@
 #include <userver/concurrent/variable.hpp>
 #include <userver/engine/deadline.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/engine/task/cancel.hpp>
 #include <userver/engine/task/task_with_result.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/tracing/tracer.hpp>
@@ -232,6 +233,9 @@ void ComponentContextImpl::ClearComponents() {
         return;
     }
 
+    // Startup rollback can reach here from a cancelled task. Join every shutdown
+    // callback before clearing the components it depends on.
+    const engine::TaskCancellationBlocker cancel_blocker;
     StopPrintAddingComponentsTask();
     const tracing::Span span(kClearComponentsRootName);
     OnAllComponentsAreStopping();
@@ -446,16 +450,7 @@ void ComponentContextImpl::ProcessSingleComponentLifetimeStageSwitching(
     LOG_DEBUG() << "Preparing to call " << params.stage_switch_handler_name << " for component " << name;
 
     auto wait_cb = [&](ComponentInfo& other_component_info) {
-        if (other_component_info.GetStage() != params.next_stage) {
-            LOG_DEBUG(
-                "Cannot call {} for component '{}' yet, waiting for component '{}' to complete its {} call.",
-                params.stage_switch_handler_name,
-                name,
-                other_component_info.GetName(),
-                params.stage_switch_handler_name
-            );
-            other_component_info.WaitStage(params.next_stage, params.stage_switch_handler_name);
-        }
+        other_component_info.WaitStage(params.next_stage, params.stage_switch_handler_name, name);
     };
     try {
         switch (params.dependency_type) {
@@ -469,6 +464,9 @@ void ComponentContextImpl::ProcessSingleComponentLifetimeStageSwitching(
                 break;
         }
 
+        if (params.is_component_lifetime_stage_switchings_cancelled) {
+            throw impl::StageSwitchingCancelledException(fmt::format("{} cancelled", params.stage_switch_handler_name));
+        }
         LOG_DEBUG() << "Call " << params.stage_switch_handler_name << " for component '" << name << "'";
         EmitBootEvent(
             Event::kSwitching,
@@ -481,7 +479,7 @@ void ComponentContextImpl::ProcessSingleComponentLifetimeStageSwitching(
         params.stage_switch_handler(component_info);
     } catch (const impl::StageSwitchingCancelledException& ex) {
         LOG_WARNING() << params.stage_switch_handler_name << " failed for component '" << name << "': " << ex;
-        component_info.SetStage(params.next_stage);
+        component_info.SetStageSwitchingCancelled(true);
         throw;
     } catch (const std::exception& ex) {
         LOG_ERROR() << params.stage_switch_handler_name << " failed for component '" << name << "': " << ex;
@@ -490,7 +488,6 @@ void ComponentContextImpl::ProcessSingleComponentLifetimeStageSwitching(
             if (!params.is_component_lifetime_stage_switchings_cancelled.exchange(true)) {
                 CancelComponentLifetimeStageSwitching();
             }
-            component_info.SetStage(params.next_stage);
             throw;
         }
     }

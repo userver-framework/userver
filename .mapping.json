@@ -1058,6 +1058,7 @@
   "core/functional_tests/signal_during_boot/static_config.yaml":"taxi/uservices/userver/core/functional_tests/signal_during_boot/static_config.yaml",
   "core/functional_tests/signal_during_boot/tests/conftest.py":"taxi/uservices/userver/core/functional_tests/signal_during_boot/tests/conftest.py",
   "core/functional_tests/signal_during_boot/tests/test_rotate_logs.py":"taxi/uservices/userver/core/functional_tests/signal_during_boot/tests/test_rotate_logs.py",
+  "core/functional_tests/signal_during_boot/tests/test_shutdown.py":"taxi/uservices/userver/core/functional_tests/signal_during_boot/tests/test_shutdown.py",
   "core/functional_tests/slow_start/CMakeLists.txt":"taxi/uservices/userver/core/functional_tests/slow_start/CMakeLists.txt",
   "core/functional_tests/slow_start/config_vars.yaml":"taxi/uservices/userver/core/functional_tests/slow_start/config_vars.yaml",
   "core/functional_tests/slow_start/secure_data.json":"taxi/uservices/userver/core/functional_tests/slow_start/secure_data.json",
