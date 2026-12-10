@@ -15,7 +15,9 @@
 #include <userver/dynamic_config/value.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/http/common_headers.hpp>
+#include <userver/logging/access_tskv_log_extra.hpp>
 #include <userver/logging/component.hpp>
+#include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
 #include <userver/server/http/http_request.hpp>
 #include <userver/server/http/http_response.hpp>
 #include <userver/server/request/task_inherited_request.hpp>
@@ -35,6 +37,8 @@ HttpRequestHandler::HttpRequestHandler(
     bool is_monitor
 )
     : access_tskv_registry_(access_tskv_registry),
+      ratelimit_reason_key_(access_tskv_registry.GetFieldKey("upstream_http_x_yataxi_ratelimit_reason")),
+      ratelimited_by_key_(access_tskv_registry.GetFieldKey("upstream_http_x_yataxi_ratelimited_by")),
       is_monitor_(is_monitor),
       server_name_(config.server_name),
       allow_set_response_ratelimited_by_(config.allow_set_response_ratelimited_by),
@@ -155,6 +159,8 @@ engine::TaskWithResult<void> HttpRequestHandler::StartRequestTask(std::shared_pt
         return StartFailsafeTask(std::move(http_request));
     }
     if (!CheckRequestAdmission(*http_request)) {
+        // Rejected requests do not run the middleware pipeline.
+        AddThrottleAccessLogFields(*http_request);
         return StartFailsafeTask(std::move(http_request));
     }
     const auto throttling_enabled = handler->GetConfig().throttling_enabled;
@@ -177,6 +183,23 @@ engine::TaskWithResult<void> HttpRequestHandler::StartRequestTask(std::shared_pt
 }  // namespace http
 
 void HttpRequestHandler::DisableAddHandler() { handler_info_index_.SetRegistrationFinished(); }
+
+void HttpRequestHandler::AddThrottleAccessLogFields(HttpRequest& request) const {
+    const auto& response = request.GetHttpResponse();
+    auto& log_extra = request.GetAccessTskvLogExtra();
+
+    if (!ratelimit_reason_key_.IsUnknown()) {
+        if (const auto reason_opt = response.TryGetHeader(USERVER_NAMESPACE::http::headers::kXYaTaxiRatelimitReason)) {
+            log_extra.AddField(ratelimit_reason_key_, reason_opt.value());
+        }
+    }
+
+    if (!ratelimited_by_key_.IsUnknown()) {
+        if (const auto by_opt = response.TryGetHeader(USERVER_NAMESPACE::http::headers::kXYaTaxiRatelimitedBy)) {
+            log_extra.AddField(ratelimited_by_key_, by_opt.value());
+        }
+    }
+}
 
 void HttpRequestHandler::AddHandler(const handlers::HttpHandlerBase& handler, engine::TaskProcessor& task_processor) {
     if (is_monitor_ != handler.IsMonitor()) {

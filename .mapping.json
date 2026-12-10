@@ -921,6 +921,7 @@
   "core/functional_tests/basic_chaos/tests-nonchaos/middlewares/test_testsuite_middleware.py":"taxi/uservices/userver/core/functional_tests/basic_chaos/tests-nonchaos/middlewares/test_testsuite_middleware.py",
   "core/functional_tests/basic_chaos/tests-nonchaos/test_boot_log.py":"taxi/uservices/userver/core/functional_tests/basic_chaos/tests-nonchaos/test_boot_log.py",
   "core/functional_tests/basic_chaos/tests-nonchaos/test_dynamic_debug_log.py":"taxi/uservices/userver/core/functional_tests/basic_chaos/tests-nonchaos/test_dynamic_debug_log.py",
+  "core/functional_tests/basic_chaos/tests-nonchaos/test_http_admission_access_log.py":"taxi/uservices/userver/core/functional_tests/basic_chaos/tests-nonchaos/test_http_admission_access_log.py",
   "core/functional_tests/basic_chaos/tests-restart/conftest.py":"taxi/uservices/userver/core/functional_tests/basic_chaos/tests-restart/conftest.py",
   "core/functional_tests/basic_chaos/tests-restart/test_restart.py":"taxi/uservices/userver/core/functional_tests/basic_chaos/tests-restart/test_restart.py",
   "core/functional_tests/basic_chaos/tests/conftest.py":"taxi/uservices/userver/core/functional_tests/basic_chaos/tests/conftest.py",

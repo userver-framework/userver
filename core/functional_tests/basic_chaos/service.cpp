@@ -4,6 +4,7 @@
 
 #include <userver/components/logging_configurator.hpp>
 #include <userver/components/minimal_server_component_list.hpp>
+#include <userver/congestion_control/component.hpp>
 #include <userver/dynamic_config/updater/component_list.hpp>
 #include <userver/server/handlers/dynamic_debug_log.hpp>
 #include <userver/server/handlers/on_log_rotate.hpp>
@@ -30,6 +31,7 @@ int main(int argc, char* argv[]) {
             .Append<chaos::ResolverHandler>()
             .Append<chaos::HttpServerWithExceptionHandler>()
             .Append<components::LoggingConfigurator>()
+            .Append<congestion_control::Component>()
             .AppendComponentList(clients::http::ComponentList())
             .Append<components::TestsuiteSupport>()
             .Append<server::handlers::DynamicDebugLog>()
