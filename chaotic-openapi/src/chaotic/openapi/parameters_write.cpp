@@ -45,9 +45,11 @@ void ParameterSinkHttpClient::SetHeader(std::string_view name, std::string&& val
 }
 
 void ParameterSinkHttpClient::SetPath(Name& name, std::string&& value) {
+    // The value is substituted into the URL path, so percent-encode it to keep it inside
+    // its own path segment, the way http::MakeUrlWithPathArgs encodes its path arguments.
     // Note: passing tmp value to fmt::arg() is OK and not a UAF
     // since fmt::dynamic_format_arg_store copies the data into itself.
-    path_vars_.push_back(fmt::arg(name, std::move(value)));
+    path_vars_.push_back(fmt::arg(name, http::UrlEncodePathSegment(value)));
 }
 
 void ParameterSinkHttpClient::SetQuery(std::string_view name, std::string&& value) {
@@ -88,6 +90,11 @@ std::vector<std::string> ToStrParameter(std::vector<std::string>&& s) noexcept {
 void ValidatePathVariableValue(std::string_view name, std::string_view value) {
     if (value.find('/') != std::string::npos || value.find('?') != std::string::npos) {
         throw std::runtime_error(fmt::format("Forbidden symbol in path variable value: {}='{}'", name, value));
+    }
+    if (value == "." || value == "..") {
+        // Percent-encoding does not neutralize a dot segment: RFC 3986 6.2.2.2 decodes
+        // percent-encoded unreserved characters before 5.2.4 removes the dot segments.
+        throw std::runtime_error(fmt::format("Dot segment in path variable value: {}='{}'", name, value));
     }
 }
 
