@@ -4,7 +4,7 @@ Keep documentation concise and easy to understand; use `@brief` where possible.
 
 Check that each new public method, including overloads, documents its contract.
 For special-member documentation requirements, follow
-[scripts/docs/en/userver/development/rules/0018-code-layout.md](0018-code-layout.md).
+`ai/rules/0018-code-layout.md`.
 Check that each added or changed enum value documents its meaning. Update documentation
 when contracts change. Read declarations, implementations, tests, and documentation
 before reporting gaps. Accept inherited documentation or working Doxygen references

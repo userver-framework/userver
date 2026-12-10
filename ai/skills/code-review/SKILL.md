@@ -47,9 +47,8 @@ If an item cannot be verified with the available evidence, record the missing
 evidence and immediately proceed to the next item. Before finishing, ensure
 every changed file in scope and every potential finding has been accounted for.
 
-List the Markdown rules in
-[scripts/docs/en/userver/development/rules/](../../rules/)
-(relative to the userver repository root) and assess each topic against the full
-in-scope diff and relevant context. Read every applicable rule in full, one at
-a time. In working notes, mark each topic as checked, not applicable (with a
-reason), or unverified (with the missing evidence). Report only verified findings.
+List the numbered Markdown rules in userver's `ai/rules/` and assess each topic
+against the full in-scope diff and relevant context. Read every applicable rule
+in full, one at a time. In working notes, mark each topic as checked, not
+applicable (with a reason), or unverified (with the missing evidence). Report
+only verified findings.

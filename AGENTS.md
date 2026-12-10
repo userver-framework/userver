@@ -2,15 +2,15 @@
 
 ## Quality requirements
 
-Read and apply every rule in
-[scripts/docs/en/userver/development/rules/](scripts/docs/en/userver/development/rules/)
-when implementing changes and reviewing PRs. Check each rule against the task;
+Read and apply every numbered rule in
+[ai/rules/](ai/rules/)
+when implementing changes and reviewing PRs. Check each rule against the task.
 Browse the skills in
-[scripts/docs/en/userver/development/skills/](scripts/docs/en/userver/development/skills/)
+[ai/skills/](ai/skills/)
 and read the relevant `SKILL.md` files before starting the task.
 
 Before reporting implementation work as complete, review the entire diff
-by skill [code-review](scripts/docs/en/userver/development/skills/code-review/SKILL.md), fix introduced violations, and rerun relevant checks.
+by skill [code-review](ai/skills/code-review/SKILL.md), fix introduced violations, and rerun relevant checks.
 
 ## Scope and version control
 
