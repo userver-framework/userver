@@ -3,6 +3,7 @@
 #include <sys/select.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <exception>
@@ -31,6 +32,7 @@
 #include <userver/utils/async.hpp>
 #include <userver/utils/mock_now.hpp>
 #include <userver/utils/periodic_task.hpp>
+#include <userver/utils/str_icase.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -43,6 +45,53 @@ constexpr auto kMaxAresProcessDelay = std::chrono::milliseconds{100};
 std::exception_ptr MakeNotResolvedException(std::string_view name, std::string_view reason) {
     return std::make_exception_ptr(NotResolvedException{fmt::format("Could not resolve {}: {}", name, reason)});
 }
+
+#if ARES_VERSION >= 0x011c00
+SvcbResponse ReadSvcbResponse(const ares_dns_record_t& response, std::string_view owner) {
+    SvcbResponse result;
+    result.ttl = std::chrono::seconds::max();
+    if (!owner.empty() && owner.back() == '.') {
+        owner.remove_suffix(1);
+    }
+    const auto count = ::ares_dns_record_rr_cnt(&response, ARES_SECTION_ANSWER);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto* rr = ::ares_dns_record_rr_get_const(&response, ARES_SECTION_ANSWER, i);
+        if (::ares_dns_rr_get_type(rr) != ARES_REC_TYPE_SVCB || ::ares_dns_rr_get_class(rr) != ARES_CLASS_IN) {
+            continue;
+        }
+        std::string_view name{::ares_dns_rr_get_name(rr)};
+        if (!name.empty() && name.back() == '.') {
+            name.remove_suffix(1);
+        }
+        if (!utils::StrIcaseEqual{}(name, owner)) {
+            continue;
+        }
+
+        SvcbRecord record;
+        record.priority = ::ares_dns_rr_get_u16(rr, ARES_RR_SVCB_PRIORITY);
+        record.target = ::ares_dns_rr_get_str(rr, ARES_RR_SVCB_TARGET);
+        if (record.target.empty()) {
+            record.target = ".";
+        }
+        const auto param_count = ::ares_dns_rr_get_opt_cnt(rr, ARES_RR_SVCB_PARAMS);
+        for (std::size_t j = 0; j < param_count; ++j) {
+            const unsigned char* value = nullptr;
+            std::size_t size = 0;
+            const auto key = ::ares_dns_rr_get_opt(rr, ARES_RR_SVCB_PARAMS, j, &value, &size);
+            if (!record.params.empty() && key <= record.params.rbegin()->first) {
+                throw NotResolvedException{"SVCB parameters are not strictly increasing"};
+            }
+            record.params.emplace(key, size ? std::string{reinterpret_cast<const char*>(value), size} : std::string{});
+        }
+        result.ttl = std::min(result.ttl, std::chrono::seconds{::ares_dns_rr_get_ttl(rr)});
+        result.records.push_back(std::move(record));
+    }
+    if (result.records.empty()) {
+        throw NotResolvedException{"Empty SVCB RRset"};
+    }
+    return result;
+}
+#endif
 
 }  // namespace
 
@@ -64,6 +113,11 @@ public:
         std::chrono::system_clock::time_point processed_at;
         int status{ARES_ENOTINITIALIZED};
         impl::AddrinfoPtr addrinfo;
+    };
+
+    struct SvcbRequest {
+        std::string name;
+        engine::Promise<SvcbResponse> promise;
     };
 
     Impl(
@@ -93,7 +147,43 @@ public:
     impl::ChannelPtr channel;
     moodycamel::ConcurrentQueue<std::unique_ptr<Request>> requests_queue;
     std::vector<std::unique_ptr<Request>> responses_queue;
+    moodycamel::ConcurrentQueue<std::unique_ptr<SvcbRequest>> svcb_requests_queue;
     engine::Task worker_task;
+
+#if ARES_VERSION >= 0x011c00
+    static void SvcbCallback(void* arg, ares_status_t status, std::size_t, const ares_dns_record_t* response) noexcept {
+        std::unique_ptr<SvcbRequest> request{static_cast<SvcbRequest*>(arg)};
+        try {
+            if (status != ARES_SUCCESS) {
+                request->promise.set_exception(MakeNotResolvedException(request->name, ::ares_strerror(status)));
+            } else {
+                request->promise.set_value(ReadSvcbResponse(*response, request->name));
+            }
+        } catch (...) {
+            request->promise.set_exception(std::current_exception());
+        }
+    }
+
+    void ProcessSvcbRequests() {
+        std::unique_ptr<SvcbRequest> request;
+        while (svcb_requests_queue.try_dequeue(request)) {
+            // A cached response may invoke the callback and destroy the request
+            // before ares_query_dnsrec returns.
+            const auto name = request->name;
+            auto channel_scope = channel.Use();
+            // The callback owns the request even when it runs synchronously.
+            ::ares_query_dnsrec(
+                channel_scope->get(),
+                name.c_str(),
+                ARES_CLASS_IN,
+                ARES_REC_TYPE_SVCB,
+                &SvcbCallback,
+                request.release(),
+                nullptr
+            );
+        }
+    }
+#endif
 
 #if ARES_VERSION >= 0x011400
     static void SockStateCallback(void*, ares_socket_t, int, int) {
@@ -311,6 +401,9 @@ public:
                 );
             }
 
+#if ARES_VERSION >= 0x011c00
+            ProcessSvcbRequests();
+#endif
             AddSocketEventsToPoller();
             PollEvents();
             {
@@ -361,6 +454,20 @@ engine::Future<NetResolver::Response> NetResolver::Resolve(std::string name) {
     impl_->requests_queue.enqueue(std::move(request));
     impl_->poller.Interrupt();
     return future;
+}
+
+engine::Future<SvcbResponse> NetResolver::ResolveSvcb(std::string name) {
+#if ARES_VERSION >= 0x011c00
+    auto request = std::make_unique<Impl::SvcbRequest>();
+    request->name = std::move(name);
+    auto future = request->promise.get_future();
+    impl_->svcb_requests_queue.enqueue(std::move(request));
+    impl_->poller.Interrupt();
+    return future;
+#else
+    static_cast<void>(name);
+    throw InvalidConfigException{"SVCB discovery requires c-ares >= 1.28"};
+#endif
 }
 
 }  // namespace clients::dns

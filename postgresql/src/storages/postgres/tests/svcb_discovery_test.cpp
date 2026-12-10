@@ -1,0 +1,252 @@
+#include <ares_version.h>
+#include <libpq-fe.h>
+
+#include <algorithm>
+#include <atomic>
+#include <map>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+#include <gtest/gtest.h>
+
+#include <storages/postgres/detail/dsn.hpp>
+#include <storages/postgres/detail/svcb_discovery.hpp>
+#include <userver/clients/dns/resolver.hpp>
+#include <userver/utest/dns_server_mock.hpp>
+#include <userver/utest/utest.hpp>
+
+USERVER_NAMESPACE_BEGIN
+
+namespace {
+
+namespace pg = storages::postgres;
+using Record = clients::dns::SvcbRecord;
+using Response = clients::dns::SvcbResponse;
+using Mock = utest::DnsServerMock;
+
+const pg::Dsn kBootstrap{"host=bootstrap.example port=5433 dbname=app user=alice password=secret"};
+
+Response Membership() {
+    return {
+        {{2, "replica.example", {}}, {1, "primary.example", {{3, std::string{"\x19\x20", 2}}}}},
+        std::chrono::seconds{30}
+    };
+}
+
+std::map<std::string, std::string> ReadOptions(const pg::Dsn& dsn) {
+    char* error = nullptr;
+    const std::unique_ptr<PQconninfoOption, decltype(&PQconninfoFree)>
+        options{PQconninfoParse(dsn.GetUnderlying().c_str(), &error), &PQconninfoFree};
+    const std::unique_ptr<char, decltype(&PQfreemem)> error_holder{error, &PQfreemem};
+    if (!options) {
+        throw std::runtime_error{"Cannot parse the rebuilt DSN"};
+    }
+    std::map<std::string, std::string> result;
+    for (auto* opt = options.get(); opt->keyword; ++opt) {
+        if (opt->val) {
+            result.emplace(opt->keyword, opt->val);
+        }
+    }
+    return result;
+}
+
+TEST(PostgresSvcb, PrimaryHintOrdersCandidatesWithoutDroppingReplicas) {
+    auto response = Membership();
+    response.records.push_back({2, "cascade.example", {{65280, "optional metadata"}}});
+
+    const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response);
+
+    ASSERT_EQ(dsns.size(), 3);
+    EXPECT_EQ(pg::GetHostPort(dsns[0]), "primary.example:6432");
+    EXPECT_EQ(pg::GetHostPort(dsns[1]), "cascade.example:5433");
+    EXPECT_EQ(pg::GetHostPort(dsns[2]), "replica.example:5433");
+}
+
+TEST(PostgresSvcb, AnswerOrderAndOptionalMetadataDoNotChangeDsns) {
+    auto response = Membership();
+    const auto before = pg::detail::MakeSvcbDsnList(kBootstrap, response);
+    std::reverse(response.records.begin(), response.records.end());
+    response.records.front().params[65281] = "location hint";
+    response.records.push_back({20, "REPLICA.example.", {}});
+
+    EXPECT_EQ(pg::detail::MakeSvcbDsnList(kBootstrap, response), before);
+}
+
+TEST(PostgresSvcb, ChangedPrimaryHintOnlyReordersCandidates) {
+    auto response = Membership();
+    response.records.front().priority = 1;
+    response.records.back().priority = 2;
+
+    const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response);
+
+    ASSERT_EQ(dsns.size(), 2);
+    EXPECT_EQ(pg::GetHostPort(dsns[0]), "replica.example:5433");
+    EXPECT_EQ(pg::GetHostPort(dsns[1]), "primary.example:6432");
+}
+
+TEST(PostgresSvcb, CredentialsAndTlsArePreservedWithoutStaleHostaddr) {
+    const pg::Dsn bootstrap{
+        "host=bootstrap.example hostaddr=127.0.0.1 user=alice dbname=app "
+        "password='quote\\\' and \\\\ slash' sslmode=verify-full sslrootcert='/tmp/root cert.pem'"
+    };
+    const auto dsns = pg::detail::MakeSvcbDsnList(bootstrap, Membership());
+    const auto options = ReadOptions(dsns.front());
+
+    EXPECT_EQ(options.at("host"), "primary.example");
+    EXPECT_EQ(options.count("hostaddr"), 0);
+    EXPECT_EQ(options.at("user"), "alice");
+    EXPECT_EQ(options.at("dbname"), "app");
+    EXPECT_EQ(options.at("password"), "quote' and \\ slash");
+    EXPECT_EQ(options.at("sslmode"), "verify-full");
+    EXPECT_EQ(options.at("sslrootcert"), "/tmp/root cert.pem");
+}
+
+class SvcbConnectionOption : public ::testing::TestWithParam<std::string> {};
+
+TEST_P(SvcbConnectionOption, EmptyOrWhitespaceValueIsPreserved) {
+    const pg::Dsn bootstrap{"host=bootstrap.example application_name='" + GetParam() + "'"};
+
+    const auto dsns = pg::detail::MakeSvcbDsnList(bootstrap, Membership());
+
+    EXPECT_EQ(ReadOptions(dsns.front()).at("application_name"), GetParam());
+    EXPECT_EQ(pg::GetHostPort(dsns.front()), "primary.example:6432");
+}
+
+INSTANTIATE_TEST_SUITE_P(PostgresSvcb, SvcbConnectionOption, ::testing::Values("", "\t", "\n"));
+
+class UnsupportedSvcb : public ::testing::TestWithParam<Record> {};
+
+TEST_P(UnsupportedSvcb, DoesNotBecomeACandidate) {
+    auto response = Membership();
+    response.records.push_back(GetParam());
+
+    EXPECT_EQ(pg::detail::MakeSvcbDsnList(kBootstrap, response), pg::detail::MakeSvcbDsnList(kBootstrap, Membership()));
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    PostgresSvcb,
+    UnsupportedSvcb,
+    ::testing::Values(
+        Record{2, "other.example", {{0, std::string{"\xff\x00", 2}}, {65280, "unknown mandatory"}}},
+        Record{2, "other.example", {{0, std::string{"\x00\x03", 2}}}},
+        Record{2, "other.example", {{0, std::string{"\x00\x03\x00", 3}}}},
+        Record{2, "other.example", {{3, "bad port"}}},
+        Record{2, "other.example", {{3, std::string{"\0\0", 2}}}},
+        Record{2, "other.example", {{1, "unsupported alpn"}}},
+        Record{2, "other.example", {{5, "unsupported ech"}}},
+        Record{2, "other.example user=mallory", {}},
+        Record{2, ".", {}}
+    )
+);
+
+TEST(PostgresSvcb, MandatoryPortIsSupported) {
+    auto response = Membership();
+    response.records.back().params[0] = std::string{"\0\3", 2};
+
+    const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response);
+
+    EXPECT_EQ(pg::GetHostPort(dsns.front()), "primary.example:6432");
+}
+
+TEST(PostgresSvcb, AliasModeRejectsTheRrset) {
+    auto response = Membership();
+    response.records.push_back({0, "alias.example", {}});
+
+    EXPECT_THROW(pg::detail::MakeSvcbDsnList(kBootstrap, response), clients::dns::NotResolvedException);
+}
+
+TEST(PostgresSvcb, SingleCandidateCannotSelectStandaloneMode) {
+    auto response = Membership();
+    response.records.resize(1);
+
+    EXPECT_THROW(pg::detail::MakeSvcbDsnList(kBootstrap, response), clients::dns::NotResolvedException);
+}
+
+#if ARES_VERSION >= 0x011c00
+class PostgresSvcbDiscovery : public ::testing::Test {
+protected:
+    PostgresSvcbDiscovery()
+        : mock_([this](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
+              if (fail_) {
+                  throw std::runtime_error{"SERVFAIL"};
+              }
+              if (empty_) {
+                  return {};
+              }
+              Mock::DnsAnswerVector result;
+              EXPECT_EQ(query.type, Mock::RecordType::kSvcb);
+              for (const auto& record : response_.records) {
+                  result.push_back(Mock::MakeSvcbAnswer(record, 0));
+              }
+              return result;
+          }),
+          resolver_(engine::current_task::GetTaskProcessor(), MakeConfig()),
+          discovery_("_postgresql.cluster.example", {kBootstrap}, resolver_, [this](const pg::DsnList& dsns) {
+              applied_ = dsns;
+              ++updates_;
+          }) {}
+
+    ::userver::static_config::DnsClient MakeConfig() const {
+        ::userver::static_config::DnsClient config;
+        config.hosts_file_path = "/dev/null";
+        config.network_custom_servers = {mock_.GetServerAddress()};
+        config.network_attempts = 1;
+        return config;
+    }
+
+    std::atomic<bool> fail_{false};
+    std::atomic<bool> empty_{false};
+    const Response response_{Membership()};
+    Mock mock_;
+    clients::dns::Resolver resolver_;
+    pg::DsnList applied_;
+    int updates_{0};
+    pg::detail::SvcbDiscovery discovery_;
+};
+
+UTEST_F(PostgresSvcbDiscovery, FailedLookupKeepsLastGoodMembership) {
+    EXPECT_EQ(discovery_.Refresh(), std::chrono::seconds{1});
+    const auto before = applied_;
+    fail_ = true;
+
+    UEXPECT_THROW(discovery_.Refresh(), clients::dns::NotResolvedException);
+
+    EXPECT_EQ(applied_, before);
+    EXPECT_EQ(updates_, 1);
+}
+
+UTEST_F(PostgresSvcbDiscovery, EmptyAnswerKeepsLastGoodMembership) {
+    discovery_.Refresh();
+    const auto before = applied_;
+    empty_ = true;
+
+    UEXPECT_THROW(discovery_.Refresh(), clients::dns::NotResolvedException);
+
+    EXPECT_EQ(applied_, before);
+    EXPECT_EQ(updates_, 1);
+}
+
+UTEST_F(PostgresSvcbDiscovery, RepeatedMembershipDoesNotReapply) {
+    discovery_.Refresh();
+    discovery_.Refresh();
+
+    EXPECT_EQ(updates_, 1);
+}
+
+UTEST_F(PostgresSvcbDiscovery, SecretsUpdatePreservesDiscoveredAddresses) {
+    discovery_.Refresh();
+    const pg::Dsn rotated{
+        "host=new-bootstrap.example port=5433 dbname=app user=alice password=rotated sslmode=verify-full"
+    };
+
+    discovery_.UpdateBootstrap({rotated});
+
+    EXPECT_EQ(applied_, pg::detail::MakeSvcbDsnList(rotated, response_));
+    EXPECT_EQ(updates_, 2);
+}
+#endif
+
+}  // namespace
+
+USERVER_NAMESPACE_END

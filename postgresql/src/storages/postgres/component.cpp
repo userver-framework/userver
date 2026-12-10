@@ -5,6 +5,7 @@
 
 #include <storages/postgres/default_command_controls.hpp>
 #include <storages/postgres/detail/connection.hpp>
+#include <storages/postgres/detail/svcb_discovery.hpp>
 #include <storages/postgres/postgres_config.hpp>
 #include <storages/postgres/postgres_secdist.hpp>
 #include <userver/clients/dns/resolver_utils.hpp>
@@ -165,12 +166,20 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
     auto& testsuite_tasks = testsuite::GetTestsuiteTasks(context);
 
     auto* resolver = clients::dns::GetResolverPtr(config, context);
+    const auto svcb_names = config["dns-svcb-names"].As<std::vector<std::string>>({});
+    if (!svcb_names.empty()) {
+        if (!resolver || svcb_names.size() != cluster_desc.size()) {
+            throw clients::dns::InvalidConfigException{
+                "dns-svcb-names requires the async DNS resolver and one name per shard"
+            };
+        }
+    }
     auto metrics = context.FindComponent<components::StatisticsStorage>().GetMetricsStorage();
 
     int shard_number = 0;
     for (auto& dsns : cluster_desc) {
         auto cluster = std::make_shared<pg::Cluster>(
-            std::move(dsns),
+            svcb_names.empty() ? std::move(dsns) : dsns,
             resolver,
             bg_task_processor,
             initial_settings_,
@@ -187,6 +196,17 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
             shard_number++
         );
         database_->clusters_.push_back(cluster);
+    }
+
+    for (const auto& [shard, owner] : utils::enumerate(svcb_names)) {
+        auto discovery = std::make_unique<pg::detail::SvcbDiscovery>(
+            owner,
+            std::move(cluster_desc[shard]),
+            *resolver,
+            [&cluster = *database_->clusters_[shard]](const pg::DsnList& dsns) { cluster.SetDsnList(dsns); }
+        );
+        discovery->Start(name_ + "/svcb/" + std::to_string(shard));
+        svcb_discovery_.push_back(std::move(discovery));
     }
 
     config_source_.UpdateAndListen(context.Scopes(), this, "postgres", &Postgres::OnConfigUpdate);
@@ -248,7 +268,16 @@ void Postgres::OnConfigUpdate(const dynamic_config::Snapshot& cfg) {
 void Postgres::OnSecdistUpdate(const storages::secdist::SecdistConfig& secdist) {
     const auto& cluster_desc =
         secdist.Get<storages::postgres::secdist::PostgresSettings>().GetShardedClusterDescription(dbalias_);
-    database_->UpdateClusterDescription(cluster_desc);
+    if (svcb_discovery_.empty()) {
+        database_->UpdateClusterDescription(cluster_desc);
+    } else {
+        if (cluster_desc.size() != svcb_discovery_.size()) {
+            throw clients::dns::InvalidConfigException{"Cannot change the shard count with dns-svcb-names enabled"};
+        }
+        for (const auto& [shard, dsns] : utils::enumerate(cluster_desc)) {
+            svcb_discovery_[shard]->UpdateBootstrap(dsns);
+        }
+    }
 
     auto snapshot = config_source_.GetSnapshot();
     OnConfigUpdate(snapshot);

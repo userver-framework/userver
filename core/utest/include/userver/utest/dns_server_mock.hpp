@@ -7,6 +7,7 @@
 #include <variant>
 #include <vector>
 
+#include <userver/clients/dns/svcb.hpp>
 #include <userver/engine/io/sockaddr.hpp>
 #include <userver/engine/task/task.hpp>
 
@@ -25,6 +26,7 @@ public:
         kA = 1,
         kAAAA = 28,
         kCname = 5,
+        kSvcb = 64,  ///< Service Binding (RFC 9460).
     };
 
     struct DnsQuery {
@@ -33,6 +35,7 @@ public:
     };
 
     struct DnsAnswer {
+        // For SVCB, a string is raw RDATA (also useful for malformed responses).
         using AnswerData = std::variant<std::monostate, engine::io::Sockaddr, std::string>;
 
         RecordType type{RecordType::kInvalid};
@@ -48,6 +51,9 @@ public:
     using DnsHandler = std::function<DnsAnswerVector(const DnsQuery&)>;
 
     explicit DnsServerMock(DnsHandler);
+
+    /// Encodes an SVCB answer; a manually supplied string may instead contain raw RDATA.
+    static DnsAnswer MakeSvcbAnswer(const clients::dns::SvcbRecord& record, int ttl);
 
     std::string GetServerAddress() const;
 

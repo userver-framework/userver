@@ -7,10 +7,13 @@
 #include <memory>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <libpq-fe.h>
+
+#include <storages/postgres/detail/dsn.hpp>
 
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/logging/log.hpp>
@@ -123,6 +126,34 @@ Dsn MakeDsn(const T& values) {
 }
 
 }  // namespace
+
+Dsn detail::WithEndpoint(const Dsn& dsn, const std::string& host, const std::string& port) {
+    std::map<std::string, std::string> options;
+    ParseDSNOptions(dsn, [&options](PQconninfoOption* opt) {
+        if (std::strcmp(opt->keyword, "hostaddr") != 0 && std::strcmp(opt->keyword, "target_session_attrs") != 0) {
+            options.emplace(opt->keyword, opt->val);
+        }
+    });
+    options["host"] = host;
+    options["port"] = port;
+    std::string result;
+    for (const auto& [key, value] : options) {
+        if (!result.empty()) {
+            result += ' ';
+        }
+        // Always quote: explicit empty values and whitespace in credentials must
+        // survive rebuilding the DSN. Leave the existing DSN builders unchanged.
+        result += key + "='";
+        for (const char c : value) {
+            if (c == '\\' || c == '\'') {
+                result += '\\';
+            }
+            result += c;
+        }
+        result += '\'';
+    }
+    return Dsn{std::move(result)};
+}
 
 DsnList SplitByHost(const Dsn& dsn) {
     std::ostringstream options;

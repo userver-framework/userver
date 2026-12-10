@@ -4,6 +4,8 @@
 /// @brief @copybrief components::Postgres
 
 #include <chrono>
+#include <memory>
+#include <vector>
 
 #include <userver/components/component_base.hpp>
 #include <userver/dynamic_config/snapshot.hpp>
@@ -13,6 +15,12 @@
 #include <userver/utils/statistics/fwd.hpp>
 
 USERVER_NAMESPACE_BEGIN
+
+namespace storages::postgres::detail {
+
+class SvcbDiscovery;
+
+}  // namespace storages::postgres::detail
 
 namespace components {
 
@@ -118,6 +126,34 @@ namespace components {
 /// The `shard_number` parameter is required in both formats and must match the
 /// index of cluster description object in the alias array.
 ///
+/// ## Experimental SVCB discovery
+///
+/// Set `dns-svcb-names` to one SVCB owner name per shard to discover cluster
+/// membership, for example `_postgresql.cluster.example.com`. Requires the async
+/// DNS resolver and c-ares >= 1.28; older versions remain supported without this
+/// option. The initial DSNs are bootstrap addresses and must have identical
+/// non-endpoint options within each shard. Their credentials, database and TLS
+/// settings from the first DSN are preserved, including on secdist updates.
+/// Stale `hostaddr` values are removed. Hostname verification, when enabled,
+/// uses the advertised targets. Use trusted DNS and authenticated connections.
+///
+/// This experimental PostgreSQL binding uses all compatible ServiceMode records
+/// as members, not just the lowest priority. Roles, replication lag and RTT are
+/// still checked through PostgreSQL without changes to the discovery algorithm.
+/// Lower priority is passed as a preferred-primary hint by ordering the candidate
+/// DSNs first; it never assigns a role. Unknown optional metadata is ignored.
+/// Only the `port` SvcParam is supported; if absent, the bootstrap
+/// port (or 5432) is used. Unsupported mandatory parameters, ALPN and ECH records
+/// are skipped. CNAME, AliasMode, root targets and RRsets with fewer than two
+/// compatible endpoints are not supported in this draft. The last restriction
+/// avoids switching to the existing one-DSN mode, which assumes a primary.
+///
+/// Lookups have a one-second deadline. Refreshes follow the RRset TTL (bounded
+/// to 1s..1h, with 25% jitter). DNS errors, empty and unusable responses preserve
+/// the last good membership, or the bootstrap addresses before the first success;
+/// they are retried after five seconds. This does not bypass the existing SQL
+/// topology-check interval or accelerate primary selection.
+///
 /// Please see [PostgreSQL documentation](https://www.postgresql.org/docs/12/libpq-connect.html#LIBPQ-CONNSTRING)
 /// on connection strings.
 ///
@@ -170,6 +206,8 @@ private:
     storages::postgres::DatabasePtr database_;
 
     dynamic_config::Source config_source_;
+
+    std::vector<std::unique_ptr<storages::postgres::detail::SvcbDiscovery>> svcb_discovery_;
 };
 
 template <>

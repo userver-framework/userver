@@ -5,6 +5,7 @@
 
 #include <userver/clients/dns/common.hpp>
 #include <userver/clients/dns/exception.hpp>
+#include <userver/clients/dns/svcb.hpp>
 #include <userver/engine/deadline.hpp>
 #include <userver/engine/io/sockaddr.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
@@ -51,6 +52,14 @@ public:
     /// @throws clients::dns::NotResolvedException if none of the sources provide
     /// a result within the specified deadline.
     AddrVector Resolve(const std::string& name, engine::Deadline deadline);
+
+    /// Queries SVCB records directly from the configured name servers.
+    /// Unlike @ref clients::dns::Resolver::Resolve, this bypasses /etc/hosts and the address cache. The
+    /// caller owns TTL handling. Only records at the requested owner are returned;
+    /// following CNAMEs and AliasMode records is not implemented.
+    /// @throws clients::dns::InvalidConfigException when built with c-ares older than 1.28.
+    /// @throws clients::dns::NotResolvedException on DNS errors, an empty RRset or deadline expiry.
+    SvcbResponse ResolveSvcb(const std::string& name, engine::Deadline deadline);
 
     /// Returns lookup source counters.
     const LookupSourceCounters& GetLookupSourceCounters() const;
