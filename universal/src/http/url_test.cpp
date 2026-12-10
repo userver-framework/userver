@@ -1,3 +1,4 @@
+#include <cstddef>
 #include <string_view>
 
 #include <gmock/gmock.h>
@@ -485,6 +486,41 @@ TEST(DecomposeUrlIntoViews, KeepsQueryAndFragmentOutOfThePath) {
     EXPECT_TRUE(url.path.empty());
     EXPECT_EQ(url.query, "next=/orders");
     EXPECT_EQ(url.fragment, "section/more");
+}
+
+TEST(DecomposeUrlIntoViews, ComponentViewsPointIntoInput) {
+    struct TestCase {
+        std::string_view url;
+        std::size_t host_pos;
+        std::size_t path_pos;
+        std::size_t query_pos;
+        std::size_t fragment_pos;
+    };
+
+    const TestCase cases[]{
+        {"https://host:80?x=1", 8, 15, 16, 19},
+        {"/p#f?", 0, 0, 2, 3},
+        {"host", 0, 4, 4, 4},
+        {"host?", 0, 4, 5, 5},
+        {"host?#", 0, 4, 5, 6},
+        {"", 0, 0, 0, 0},
+    };
+    for (const auto& [url, host_pos, path_pos, query_pos, fragment_pos] : cases) {
+        SCOPED_TRACE(url);
+        const auto parts = http::DecomposeUrlIntoViews(url);
+
+        EXPECT_EQ(parts.scheme.data(), url.data());
+        EXPECT_EQ(parts.host.data(), url.data() + host_pos);
+        EXPECT_EQ(parts.path.data(), url.data() + path_pos);
+        EXPECT_EQ(parts.query.data(), url.data() + query_pos);
+        EXPECT_EQ(parts.fragment.data(), url.data() + fragment_pos);
+
+        EXPECT_EQ(http::ExtractSchemeView(url).data(), parts.scheme.data());
+        EXPECT_EQ(http::ExtractHostnameView(url).data(), parts.host.data());
+        EXPECT_EQ(http::ExtractPathView(url).data(), parts.path.data());
+        EXPECT_EQ(http::ExtractQueryView(url).data(), parts.query.data());
+        EXPECT_EQ(http::ExtractFragmentView(url).data(), parts.fragment.data());
+    }
 }
 
 TEST(DecomposeUrlIntoViews, IgnoresSchemeDelimiterInsideQuery) {

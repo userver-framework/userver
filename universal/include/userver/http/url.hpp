@@ -191,6 +191,9 @@ std::string_view ExtractMetaTypeFromUrlView(std::string_view url);
 /// @returns Path component without query or fragment, or an empty string if no path is present
 /// @snippet universal/src/http/url_test.cpp  ExtractPathOnly example
 std::string ExtractPath(std::string_view url);
+
+/// @brief Returns a view of the path in `url`, excluding the query and fragment.
+/// An empty path view starts immediately after the authority, before any `?` or `#`.
 std::string_view ExtractPathView(std::string_view url);
 
 /// @brief Returns HTTP path part of a URL
@@ -204,6 +207,9 @@ std::string ExtractPathOnly(std::string_view url);
 /// @returns Hostname component of the URL
 /// @snippet universal/src/http/url_test.cpp  ExtractHostname example
 std::string ExtractHostname(std::string_view url);
+
+/// @brief Returns a view of the hostname in `url`, excluding userinfo and port.
+/// An empty hostname view starts after the scheme separator and userinfo, if present.
 std::string_view ExtractHostnameView(std::string_view url);
 
 /// @brief Returns scheme part of a URL
@@ -211,6 +217,9 @@ std::string_view ExtractHostnameView(std::string_view url);
 /// @returns Scheme component of the URL
 /// @snippet universal/src/http/url_test.cpp  ExtractScheme example
 std::string ExtractScheme(std::string_view url);
+
+/// @brief Returns a view of the scheme in `url`, excluding `://`.
+/// An empty scheme view starts at the beginning of `url`.
 std::string_view ExtractSchemeView(std::string_view url);
 
 /// @brief Returns query part of a URL
@@ -218,6 +227,10 @@ std::string_view ExtractSchemeView(std::string_view url);
 /// @returns Query component before the first `#`, or an empty string if no query is present
 /// @snippet universal/src/http/url_test.cpp  ExtractQuery example
 std::string ExtractQuery(std::string_view url);
+
+/// @brief Returns a view of the query in `url`, excluding `?` and the fragment.
+/// If `?` is absent before the fragment, the empty view starts at `#` or at the end of `url`.
+/// If `?` is present before the fragment, the view starts immediately after it, even if empty.
 std::string_view ExtractQueryView(std::string_view url);
 
 /// @brief Returns fragment part of a URL
@@ -225,11 +238,16 @@ std::string_view ExtractQueryView(std::string_view url);
 /// @returns Fragment component of the URL
 /// @snippet universal/src/http/url_test.cpp  ExtractFragment example
 std::string ExtractFragment(std::string_view url);
+
+/// @brief Returns a view of the fragment in `url`, starting immediately after the first `#`.
+/// If `#` is absent, the empty view starts at the end of `url`.
 std::string_view ExtractFragmentView(std::string_view url);
 
-/// @brief Returns decomposed URL as a struct,
-/// broken into main parts: scheme, host, path, query, and fragment
-/// @note A `?` inside the fragment does not start a query.
+/// @brief Returns views of the scheme, host, path, query, and fragment in `url`.
+/// @note Each view points into `url` or one past its end, even when empty. The input must outlive the views.
+/// The positions match @ref http::ExtractSchemeView, @ref http::ExtractHostnameView, @ref http::ExtractPathView,
+/// @ref http::ExtractQueryView, and @ref http::ExtractFragmentView.
+/// For example, in `https://backend.example?x=1`, the empty path view starts at `?`.
 DecomposedUrlView DecomposeUrlIntoViews(std::string_view url);
 
 namespace impl {

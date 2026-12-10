@@ -35,7 +35,7 @@ struct UrlPrefix {
 
 UrlPrefix SplitUrlPrefix(std::string_view url) {
     auto authority_end = url.find_first_of(kAuthorityTerminators);
-    std::string_view scheme;
+    auto scheme = url.substr(0, 0);
     if (HasScheme(url, authority_end)) {
         const auto scheme_end = authority_end - 1;
         scheme = url.substr(0, scheme_end);
@@ -54,6 +54,16 @@ std::string_view ExtractHostnameFromAuthority(std::string_view authority) {
         return authority.substr(0, bracket_close_pos + 1);  // IPv6 address
     }
     return authority.substr(0, authority.find(':'));
+}
+
+std::string_view GetQueryView(std::string_view url, std::size_t query_pos, std::size_t fragment_pos) {
+    const auto query_end = std::min(fragment_pos, url.size());
+    const auto query_begin = query_pos < fragment_pos ? query_pos + 1 : query_end;
+    return url.substr(query_begin, query_end - query_begin);
+}
+
+std::string_view GetFragmentView(std::string_view url, std::size_t fragment_pos) {
+    return url.substr(fragment_pos == std::string_view::npos ? url.size() : fragment_pos + 1);
 }
 
 // RFC 3986 unreserved characters plus some additional characters that are safe
@@ -354,7 +364,7 @@ std::string ExtractMetaTypeFromUrl(std::string_view url) { return std::string{Ex
 std::string_view ExtractPathView(std::string_view url) {
     const auto suffix = SplitUrlPrefix(url).suffix;
     if (!suffix.starts_with('/')) {
-        return {};
+        return suffix.substr(0, 0);
     }
     // Single-character searches are faster on long paths than find_first_of.
     const auto path_end = std::min(suffix.find(kQuerySeparator), suffix.find(kFragmentSeparator));
@@ -381,30 +391,22 @@ std::string ExtractHostname(std::string_view url) { return std::string{ExtractHo
 
 std::string_view ExtractSchemeView(std::string_view url) {
     const auto first_terminator = url.find_first_of(kAuthorityTerminators);
-    return HasScheme(url, first_terminator) ? url.substr(0, first_terminator - 1) : std::string_view{};
+    const auto scheme_size = HasScheme(url, first_terminator) ? first_terminator - 1 : 0;
+    return url.substr(0, scheme_size);
 }
 
 std::string ExtractScheme(std::string_view url) { return std::string{ExtractSchemeView(url)}; }
 
 std::string_view ExtractQueryView(std::string_view url) {
-    const auto query_start = url.find(kQuerySeparator);
-    if (query_start == std::string_view::npos || query_start + 1 >= url.size()) {
-        return {};
-    }
+    const auto query_pos = url.find(kQuerySeparator);
     const auto fragment_pos = url.find(kFragmentSeparator);
-    if (fragment_pos < query_start) {
-        return {};
-    }
-    const auto query_begin = query_start + 1;
-    const auto query_end = std::min(fragment_pos, url.size());
-    return url.substr(query_begin, query_end - query_begin);
+    return GetQueryView(url, query_pos, fragment_pos);
 }
 
 std::string ExtractQuery(std::string_view url) { return std::string{ExtractQueryView(url)}; }
 
 std::string_view ExtractFragmentView(std::string_view url) {
-    const auto pos = url.find(kFragmentSeparator);
-    return (pos == std::string::npos) || pos + 1 >= url.size() ? "" : url.substr(pos + 1);
+    return GetFragmentView(url, url.find(kFragmentSeparator));
 }
 
 std::string ExtractFragment(std::string_view url) { return std::string{ExtractFragmentView(url)}; }
@@ -413,20 +415,14 @@ DecomposedUrlView DecomposeUrlIntoViews(std::string_view url) {
     const auto [scheme, authority, suffix] = SplitUrlPrefix(url);
     const auto query_pos = suffix.find(kQuerySeparator);
     const auto fragment_pos = suffix.find(kFragmentSeparator);
-    DecomposedUrlView result{};
-    result.scheme = scheme;
-    result.host = ExtractHostnameFromAuthority(authority);
-    if (suffix.starts_with('/')) {
-        result.path = suffix.substr(0, std::min(query_pos, fragment_pos));
-    }
-    if (query_pos < fragment_pos) {
-        const auto query_end = std::min(fragment_pos, suffix.size());
-        result.query = suffix.substr(query_pos + 1, query_end - query_pos - 1);
-    }
-    if (fragment_pos != std::string_view::npos) {
-        result.fragment = suffix.substr(fragment_pos + 1);
-    }
-    return result;
+    const auto path_size = suffix.starts_with('/') ? std::min(query_pos, fragment_pos) : 0;
+    return {
+        .scheme = scheme,
+        .host = ExtractHostnameFromAuthority(authority),
+        .path = suffix.substr(0, path_size),
+        .query = GetQueryView(suffix, query_pos, fragment_pos),
+        .fragment = GetFragmentView(suffix, fragment_pos),
+    };
 }
 
 namespace impl {
