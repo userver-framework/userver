@@ -34,6 +34,7 @@ namespace storages::postgres {
 namespace detail {
 
 class ClusterImpl;
+class DsnAddressHints;
 using ClusterImplPtr = std::unique_ptr<ClusterImpl>;
 
 }  // namespace detail
@@ -66,6 +67,8 @@ public:
     /// @param config_source see @ref dynamic_config::Source
     /// @param metrics metrics storage for alerts
     /// @param shard_number shard number
+    /// @param address_hints optional per-discovery address suggestions, used only
+    /// while ordinary DNS resolution is pending; does not change pool identity
     /// @note When `max_connection_pool_size` is reached, and no idle connections
     /// available, `PoolError` is thrown for every new connection
     /// request
@@ -80,7 +83,8 @@ public:
         testsuite::TestsuiteTasks& testsuite_tasks,
         dynamic_config::Source config_source,
         USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
-        int shard_number
+        int shard_number,
+        std::shared_ptr<detail::DsnAddressHints> address_hints = {}
     );
     ~Cluster();
 

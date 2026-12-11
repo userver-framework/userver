@@ -18,7 +18,8 @@ Cluster::Cluster(
     testsuite::TestsuiteTasks& testsuite_tasks,
     dynamic_config::Source config_source,
     USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
-    int shard_number
+    int shard_number,
+    std::shared_ptr<detail::DsnAddressHints> address_hints
 ) {
     pimpl_ = std::make_unique<detail::ClusterImpl>(
         std::move(dsns),
@@ -31,7 +32,8 @@ Cluster::Cluster(
         testsuite_tasks,
         std::move(config_source),
         std::move(metrics),
-        shard_number
+        shard_number,
+        std::move(address_hints)
     );
 }
 
