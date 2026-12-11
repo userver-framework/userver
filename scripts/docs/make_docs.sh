@@ -97,10 +97,18 @@ if [ -z "$NO_DEFAULT_HTML_CLEANUP" ]; then
     python3 scripts/docs/generate_versions.py
 fi
 
+if [ "${DOCS_LOCAL_PREVIEW:-}" = "1" ]; then
+    preview_header="$BUILD_DIR/header-local.html"
+    sed '/<!-- Yandex.Metrika counter -->/,/<!-- \/Yandex.Metrika counter -->/d' scripts/docs/header.html > "$preview_header"
+fi
+
 echo "Running doxygen..."
 (
     cat scripts/docs/doxygen.conf;
     echo "${DOXYFILE_OVERRIDES:-}";
+    if [ "${DOCS_LOCAL_PREVIEW:-}" = "1" ]; then
+        printf 'HTML_HEADER = "%s"\n' "$preview_header"
+    fi
 ) | $DOXYGEN - 2>&1 | python3 scripts/docs/clean_doxygen_logs.py | tee "$BUILD_DIR/doxygen.err.log"
 echo "A copy of doxygen logs is in: $BUILD_DIR/doxygen.err.log"
 

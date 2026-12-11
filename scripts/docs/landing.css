@@ -120,10 +120,6 @@ input {
   color: var(--input-text-color);
 }
 
-input:focus {
-  outline: 0;
-}
-
 .userver__title {
   font-family: var(--font-family);
   font-size: 66px;
@@ -824,11 +820,13 @@ html.dark-mode .values__card {
   margin-top: 24px;
   display: block;
   width: max-content;
+  visibility: hidden;
   opacity: 0;
   transition: background-color 0.3s, border-color 0.3s, color 0.3s, opacity 0.5s;
 }
 
 .feedback__stars:valid+.feedback__button {
+  visibility: visible;
   opacity: 1;
 }
 
