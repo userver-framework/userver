@@ -303,7 +303,16 @@ DsnList SvcbDiscovery::Prepare() {
     return applied_;
 }
 
-void SvcbDiscovery::Start(std::string task_name) {
+void SvcbDiscovery::Start(std::string task_name, Apply apply) {
+    {
+        std::lock_guard lock{mutex_};
+        if (apply) {
+            apply_ = std::move(apply);
+        }
+        if (!apply_) {
+            throw clients::dns::InvalidConfigException{"SVCB discovery needs an apply target before Start"};
+        }
+    }
     if (!prepared_) {
         const auto initial = Prepare();
         apply_(initial);

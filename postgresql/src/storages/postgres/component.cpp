@@ -186,7 +186,7 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
                 svcb_names[shard],
                 std::move(dsns),
                 *resolver,
-                [this, shard](const pg::DsnList& updated) { database_->clusters_[shard]->SetDsnList(updated); },
+                pg::detail::SvcbDiscovery::Apply{},
                 config["dns-svcb-target-suffixes"].As<std::vector<std::string>>({})
             );
             initial_dsns = discovery->Prepare();
@@ -211,9 +211,15 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
         );
         database_->clusters_.push_back(cluster);
         if (discovery) {
-            discovery->Start(name_ + "/svcb/" + std::to_string(shard_number - 1));
             svcb_discovery_.push_back(std::move(discovery));
         }
+    }
+    // No discovery callback may run while the cluster vector is being built.
+    for (std::size_t shard = 0; shard < svcb_discovery_.size(); ++shard) {
+        svcb_discovery_[shard]->Start(
+            name_ + "/svcb/" + std::to_string(shard),
+            [cluster = database_->clusters_[shard]](const pg::DsnList& updated) { cluster->SetDsnList(updated); }
+        );
     }
 
     config_source_.UpdateAndListen(context.Scopes(), this, "postgres", &Postgres::OnConfigUpdate);

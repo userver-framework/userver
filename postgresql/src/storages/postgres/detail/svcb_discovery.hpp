@@ -40,7 +40,8 @@ public:
     );
     ~SvcbDiscovery();
 
-    void Start(std::string task_name);
+    // Bind the constructed cluster before starting its background refreshes.
+    void Start(std::string task_name, Apply apply = {});
 
     // Called before constructing Cluster; does not invoke its apply callback.
     DsnList Prepare();
@@ -69,7 +70,7 @@ private:
     const std::string owner_;
     std::vector<std::string> target_suffixes_;
     clients::dns::Resolver& resolver_;
-    const Apply apply_;
+    Apply apply_;
     engine::Mutex mutex_;
     DsnList bootstrap_;
     DsnList applied_;

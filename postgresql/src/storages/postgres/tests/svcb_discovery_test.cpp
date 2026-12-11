@@ -31,6 +31,8 @@ struct SvcbDiscoveryTestPeer {
 
     static bool RunStep(SvcbDiscovery& discovery) { return discovery.task_.SynchronizeDebug(); }
 
+    static void Suspend(SvcbDiscovery& discovery) { discovery.task_.SuspendDebug(); }
+
     static auto Settings(const SvcbDiscovery& discovery) { return discovery.task_.GetCurrentSettings(); }
 };
 
@@ -324,6 +326,30 @@ UTEST_F(PostgresSvcbDiscovery, PrepareDiscoversBeforeClusterConstruction) {
     EXPECT_EQ(updates_, 0);
     discovery_.Start("test-svcb-prepared");
     EXPECT_EQ(updates_, 0);
+}
+
+UTEST_F(PostgresSvcbDiscovery, PreparedDiscoveryRequiresAnApplyTargetBeforeStart) {
+    pg::detail::SvcbDiscovery discovery{"_postgresql.example", Bootstrap(), resolver_, {}};
+    discovery.Prepare();
+
+    UEXPECT_THROW(discovery.Start("test-svcb-unbound"), clients::dns::InvalidConfigException);
+}
+
+UTEST_F(PostgresSvcbDiscovery, PreparedDiscoveryCanBindItsTargetAfterConstruction) {
+    pg::detail::SvcbDiscovery discovery{"_postgresql.example", Bootstrap(), resolver_, {}};
+    const auto initial = discovery.Prepare();
+    auto target = std::make_shared<pg::DsnList>(initial);
+    const auto bound_target = target;
+    discovery.Start("test-svcb-bound", [target](const pg::DsnList& dsns) { *target = dsns; });
+    using Peer = pg::detail::SvcbDiscoveryTestPeer;
+    Peer::Suspend(discovery);
+    // The task keeps its bound target even after the caller releases its copy.
+    target.reset();
+    response_.records.push_back({2, "third.example", {}});
+
+    EXPECT_TRUE(Peer::RunStep(discovery));
+
+    EXPECT_EQ(*bound_target, pg::detail::MakeSvcbDsnList(kBootstrap, response_));
 }
 
 UTEST_F(PostgresSvcbDiscovery, InitialFailureKeepsBootstrapWithoutApplying) {
