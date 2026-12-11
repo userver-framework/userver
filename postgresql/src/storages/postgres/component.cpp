@@ -178,8 +178,19 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
 
     int shard_number = 0;
     for (auto& dsns : cluster_desc) {
+        std::unique_ptr<pg::detail::SvcbDiscovery> discovery;
+        auto initial_dsns = svcb_names.empty() ? std::move(dsns) : dsns;
+        if (!svcb_names.empty()) {
+            const auto shard = shard_number;
+            discovery = std::make_unique<pg::detail::SvcbDiscovery>(
+                svcb_names[shard], std::move(dsns), *resolver,
+                [this, shard](const pg::DsnList& updated) { database_->clusters_[shard]->SetDsnList(updated); },
+                config["dns-svcb-target-suffixes"].As<std::vector<std::string>>({})
+            );
+            initial_dsns = discovery->Prepare();
+        }
         auto cluster = std::make_shared<pg::Cluster>(
-            svcb_names.empty() ? std::move(dsns) : dsns,
+            std::move(initial_dsns),
             resolver,
             bg_task_processor,
             initial_settings_,
@@ -196,18 +207,10 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
             shard_number++
         );
         database_->clusters_.push_back(cluster);
-    }
-
-    for (const auto& [shard, owner] : utils::enumerate(svcb_names)) {
-        auto discovery = std::make_unique<pg::detail::SvcbDiscovery>(
-            owner,
-            std::move(cluster_desc[shard]),
-            *resolver,
-            [&cluster = *database_->clusters_[shard]](const pg::DsnList& dsns) { cluster.SetDsnList(dsns); },
-            config["dns-svcb-target-suffixes"].As<std::vector<std::string>>({})
-        );
-        discovery->Start(name_ + "/svcb/" + std::to_string(shard));
-        svcb_discovery_.push_back(std::move(discovery));
+        if (discovery) {
+            discovery->Start(name_ + "/svcb/" + std::to_string(shard_number - 1));
+            svcb_discovery_.push_back(std::move(discovery));
+        }
     }
 
     config_source_.UpdateAndListen(context.Scopes(), this, "postgres", &Postgres::OnConfigUpdate);

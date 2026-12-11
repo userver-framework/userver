@@ -223,17 +223,28 @@ SvcbDiscovery::SvcbDiscovery(
 
 SvcbDiscovery::~SvcbDiscovery() { task_.Stop(); }
 
-void SvcbDiscovery::Start(std::string task_name) {
-    auto period = std::chrono::milliseconds{kRetryPeriod};
+DsnList SvcbDiscovery::Prepare() {
+    if (prepared_) {
+        return applied_;
+    }
     try {
-        period = Refresh();
+        Refresh(Phase::kPrepare);
     } catch (const clients::dns::InvalidConfigException&) {
         throw;
     } catch (const std::exception& ex) {
-        LOG_WARNING() << "Initial PostgreSQL SVCB discovery failed; keeping bootstrap hosts: " << ex;
+        LOG_LIMITED_WARNING() << "Initial PostgreSQL SVCB discovery failed; keeping bootstrap hosts: " << ex;
+    }
+    prepared_ = true;
+    return applied_;
+}
+
+void SvcbDiscovery::Start(std::string task_name) {
+    if (!prepared_) {
+        const auto initial = Prepare();
+        apply_(initial);
     }
     USERVER_NAMESPACE::utils::PeriodicTask::Settings
-        settings{period, USERVER_NAMESPACE::utils::PeriodicTask::Flags::kChaotic};
+        settings{GetRefreshPeriod(), USERVER_NAMESPACE::utils::PeriodicTask::Flags::kChaotic};
     settings.exception_period = kRetryPeriod;
     task_.Start(std::move(task_name), settings, [this] {
         const auto period = Refresh();
@@ -244,16 +255,27 @@ void SvcbDiscovery::Start(std::string task_name) {
     });
 }
 
-std::chrono::milliseconds SvcbDiscovery::Refresh() {
+std::chrono::milliseconds SvcbDiscovery::Refresh() { return Refresh(Phase::kRunning); }
+
+std::chrono::milliseconds SvcbDiscovery::Refresh(Phase phase) {
     auto response = resolver_.ResolveSvcb(owner_, engine::Deadline::FromDuration(kLookupTimeout));
     std::lock_guard lock{mutex_};
     auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response, target_suffixes_);
     VerifyAddresses(dsns);
     if (dsns != applied_) {
-        apply_(dsns);
+        if (phase == Phase::kRunning) {
+            apply_(dsns);
+        }
         applied_ = std::move(dsns);
     }
     last_response_ = std::move(response);
+    return GetRefreshPeriod();
+}
+
+std::chrono::milliseconds SvcbDiscovery::GetRefreshPeriod() const {
+    if (!last_response_) {
+        return kRetryPeriod;
+    }
     const auto period = std::clamp(
         std::chrono::milliseconds{last_response_->ttl},
         std::chrono::milliseconds{1000},

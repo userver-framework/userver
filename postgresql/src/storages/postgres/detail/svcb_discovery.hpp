@@ -36,6 +36,9 @@ public:
 
     void Start(std::string task_name);
 
+    // Called before constructing Cluster; does not invoke its apply callback.
+    DsnList Prepare();
+
     void UpdateBootstrap(DsnList bootstrap);
 
     // Performs one bounded lookup. Errors leave the last successfully applied
@@ -43,6 +46,12 @@ public:
     std::chrono::milliseconds Refresh();
 
 private:
+    enum class Phase { kPrepare, kRunning };
+
+    std::chrono::milliseconds Refresh(Phase phase);
+
+    std::chrono::milliseconds GetRefreshPeriod() const;
+
     void VerifyAddresses(DsnList& dsns);
 
     const std::string owner_;
@@ -54,6 +63,7 @@ private:
     DsnList applied_;
     std::optional<clients::dns::SvcbResponse> last_response_;
     bool addresses_pending_{false};
+    bool prepared_{false};
     USERVER_NAMESPACE::utils::PeriodicTask task_;
 };
 

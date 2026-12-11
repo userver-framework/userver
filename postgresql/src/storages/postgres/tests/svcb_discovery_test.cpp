@@ -228,6 +228,15 @@ UTEST_F(PostgresSvcbDiscovery, FailedLookupKeepsLastGoodMembership) {
     EXPECT_EQ(updates_, 1);
 }
 
+UTEST_F(PostgresSvcbDiscovery, PrepareDiscoversBeforeClusterConstruction) {
+    const auto initial = discovery_.Prepare();
+
+    EXPECT_EQ(initial, pg::detail::MakeSvcbDsnList(kBootstrap, Membership()));
+    EXPECT_EQ(updates_, 0);
+    discovery_.Start("test-svcb-prepared");
+    EXPECT_EQ(updates_, 0);
+}
+
 UTEST_F(PostgresSvcbDiscovery, OutsideTargetKeepsLastGoodMembership) {
     discovery_.Refresh();
     const auto before = applied_;
