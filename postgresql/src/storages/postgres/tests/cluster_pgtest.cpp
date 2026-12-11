@@ -155,7 +155,7 @@ protected:
         const auto result = cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_is_in_recovery()");
 
         EXPECT_FALSE(result.AsSingleRow<bool>());
-        EXPECT_EQ(pg::OptionsFromDsn(discovered.front()).host, "node-1.svcb.test");
+        EXPECT_EQ(pg::OptionsFromDsn(discovered.front()).host, "node-0.svcb.test");
         if (source == AddressSource::kAdditional) {
             EXPECT_EQ(address_queries, 0);
         } else {

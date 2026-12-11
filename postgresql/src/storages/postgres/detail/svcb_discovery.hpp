@@ -16,7 +16,7 @@ USERVER_NAMESPACE_BEGIN
 namespace storages::postgres::detail {
 
 // Experimental PostgreSQL binding: all compatible ServiceMode records describe
-// cluster membership; priority orders candidates but does not determine roles.
+// cluster membership; priority is not used for role selection or ordering.
 DsnList MakeSvcbDsnList(const Dsn& bootstrap, const clients::dns::SvcbResponse& response);
 
 class SvcbDiscovery final {

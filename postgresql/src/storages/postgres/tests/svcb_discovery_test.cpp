@@ -51,15 +51,15 @@ std::map<std::string, std::string> ReadOptions(const pg::Dsn& dsn) {
     return result;
 }
 
-TEST(PostgresSvcb, PrimaryHintOrdersCandidatesWithoutDroppingReplicas) {
+TEST(PostgresSvcb, CanonicalMembershipKeepsAllReplicas) {
     auto response = Membership();
     response.records.push_back({2, "cascade.example", {{65280, "optional metadata"}}});
 
     const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response);
 
     ASSERT_EQ(dsns.size(), 3);
-    EXPECT_EQ(pg::GetHostPort(dsns[0]), "primary.example:6432");
-    EXPECT_EQ(pg::GetHostPort(dsns[1]), "cascade.example:5433");
+    EXPECT_EQ(pg::GetHostPort(dsns[0]), "cascade.example:5433");
+    EXPECT_EQ(pg::GetHostPort(dsns[1]), "primary.example:6432");
     EXPECT_EQ(pg::GetHostPort(dsns[2]), "replica.example:5433");
 }
 
@@ -73,16 +73,15 @@ TEST(PostgresSvcb, AnswerOrderAndOptionalMetadataDoNotChangeDsns) {
     EXPECT_EQ(pg::detail::MakeSvcbDsnList(kBootstrap, response), before);
 }
 
-TEST(PostgresSvcb, ChangedPrimaryHintOnlyReordersCandidates) {
+TEST(PostgresSvcb, PriorityDoesNotAffectTopologyOrder) {
     auto response = Membership();
+    const auto before = pg::detail::MakeSvcbDsnList(kBootstrap, response);
     response.records.front().priority = 1;
     response.records.back().priority = 2;
 
     const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response);
 
-    ASSERT_EQ(dsns.size(), 2);
-    EXPECT_EQ(pg::GetHostPort(dsns[0]), "replica.example:5433");
-    EXPECT_EQ(pg::GetHostPort(dsns[1]), "primary.example:6432");
+    EXPECT_EQ(dsns, before);
 }
 
 TEST(PostgresSvcb, CredentialsAndTlsArePreservedWithoutStaleHostaddr) {

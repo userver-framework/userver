@@ -140,8 +140,8 @@ namespace components {
 /// This experimental PostgreSQL binding uses all compatible ServiceMode records
 /// as members, not just the lowest priority. Roles, replication lag and RTT are
 /// still checked through PostgreSQL without changes to the discovery algorithm.
-/// Lower priority is passed as a preferred-primary hint by ordering the candidate
-/// DSNs first; it never assigns a role. Unknown optional metadata is ignored.
+/// Candidates have canonical hostname/port order. Priority is not a primary hint
+/// or a split-brain tie-breaker in this draft. Unknown optional metadata is ignored.
 /// Supports `port` (defaulting to the bootstrap port or 5432), `ipv4hint` and
 /// `ipv6hint`. Additional A/AAAA avoid separate address queries while fresh;
 /// hints permit immediate connection with A/AAAA verification in background.

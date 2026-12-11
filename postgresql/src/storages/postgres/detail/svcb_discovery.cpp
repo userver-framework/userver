@@ -4,8 +4,8 @@
 #include <cstdint>
 #include <map>
 #include <mutex>
+#include <set>
 #include <string_view>
-#include <tuple>
 #include <utility>
 
 #include <storages/postgres/detail/dsn.hpp>
@@ -110,9 +110,9 @@ DsnList MakeSvcbDsnList(const Dsn& bootstrap, const clients::dns::SvcbResponse& 
     if (default_port.empty()) {
         default_port = "5432";
     }
-    // Deduplicate endpoints, keeping their best priority. Stable ordering within
-    // a priority prevents DNS answer shuffles from rebuilding the topology.
-    std::map<std::pair<std::string, std::string>, std::uint16_t> endpoints;
+    // Priority is not a role or a tie-breaker in the existing SQL topology.
+    // Keep membership canonical, including across priority-only DNS changes.
+    std::set<std::pair<std::string, std::string>> endpoints;
     for (const auto& record : response.records) {
         if (!record.priority) {
             throw clients::dns::NotResolvedException{"SVCB AliasMode is not supported"};
@@ -131,27 +131,16 @@ DsnList MakeSvcbDsnList(const Dsn& bootstrap, const clients::dns::SvcbResponse& 
             }
             port = std::to_string(ReadUint16(it->second));
         }
-        const auto
-            [it, inserted] = endpoints.emplace(std::make_pair(std::move(*host), std::move(port)), record.priority);
-        if (!inserted) {
-            it->second = std::min(it->second, record.priority);
-        }
+        endpoints.emplace(std::move(*host), std::move(port));
     }
     // A one-host DSN list selects the existing Standalone implementation, which
     // assumes a primary. Do not change that implementation or let DNS select it.
     if (endpoints.size() < 2) {
         throw clients::dns::NotResolvedException{"SVCB discovery currently requires at least two compatible endpoints"};
     }
-    std::vector<std::tuple<std::uint16_t, std::string, std::string>> candidates;
-    candidates.reserve(endpoints.size());
-    for (const auto& [endpoint, priority] : endpoints) {
-        candidates.emplace_back(priority, endpoint.first, endpoint.second);
-    }
-    std::sort(candidates.begin(), candidates.end());
     DsnList result;
     result.reserve(endpoints.size());
-    for (const auto& [priority, host, port] : candidates) {
-        static_cast<void>(priority);
+    for (const auto& [host, port] : endpoints) {
         result.push_back(detail::WithEndpoint(bootstrap, host, port));
     }
     return result;
