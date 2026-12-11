@@ -185,7 +185,9 @@ protected:
                   return {};
               }
               Mock::DnsAnswerVector result;
-              EXPECT_EQ(query.type, Mock::RecordType::kSvcb);
+              if (query.type != Mock::RecordType::kSvcb) {
+                  return {};
+              }
               for (const auto& record : response_.records) {
                   result.push_back(Mock::MakeSvcbAnswer(record, 0));
               }
@@ -235,6 +237,26 @@ UTEST_F(PostgresSvcbDiscovery, OutsideTargetKeepsLastGoodMembership) {
 
     EXPECT_EQ(applied_, before);
     EXPECT_EQ(updates_, 1);
+}
+
+UTEST_F(PostgresSvcbDiscovery, AddressHintsBelongOnlyToDiscoveredDsns) {
+    response_.records.back().params[4] = std::string{"\xc0\0\2\1", 4};
+
+    discovery_.Refresh();
+
+    EXPECT_EQ(ReadOptions(applied_.front()).at("hostaddr"), "192.0.2.1");
+    UEXPECT_THROW(resolver_.Resolve("primary.example", engine::Deadline::FromDuration(utest::kMaxTestWaitTime)),
+                  clients::dns::NotResolvedException);
+}
+
+TEST(PostgresSvcb, PrivateHintsPreserveTlsHostAndDeduplicateAddresses) {
+    auto response = Membership();
+    response.records.back().params[4] = std::string{"\xc0\0\2\1\xc0\0\2\1\xc0\0\2\2", 12};
+
+    const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response);
+
+    EXPECT_EQ(ReadOptions(dsns.front()).at("host"), "primary.example,primary.example");
+    EXPECT_EQ(ReadOptions(dsns.front()).at("hostaddr"), "192.0.2.1,192.0.2.2");
 }
 
 TEST(PostgresSvcb, SuffixMatchingRespectsLabelBoundaries) {

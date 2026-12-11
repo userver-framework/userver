@@ -149,6 +149,8 @@ namespace components {
 /// Supports `port` (defaulting to the bootstrap port or 5432), `ipv4hint` and
 /// `ipv6hint`. Additional A/AAAA avoid separate address queries while fresh;
 /// hints permit immediate connection with A/AAAA verification in background.
+/// Hints are private to the discovered DSNs, never inserted into the shared DNS
+/// cache. While hints remain unverified, discovery retries within five seconds.
 /// Existing known addresses take precedence over hints. FQDNs remain in the DSNs
 /// for TLS verification. Unsupported mandatory parameters, ALPN and ECH records
 /// are skipped. CNAME, AliasMode, root targets and RRsets with fewer than two

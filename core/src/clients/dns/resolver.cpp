@@ -134,37 +134,6 @@ const AddrVector& LocalhostAddrs() {
     return kLocalhostAddrs;
 }
 
-AddrVector ReadSvcbHints(const SvcbRecord& record) {
-    constexpr std::uint16_t kIpv4Hint = 4;
-    constexpr std::uint16_t kIpv6Hint = 6;
-    AddrVector result;
-    for (const auto key : {kIpv6Hint, kIpv4Hint}) {
-        const auto it = record.params.find(key);
-        if (it == record.params.end()) {
-            continue;
-        }
-        const auto size = key == kIpv4Hint ? sizeof(in_addr) : sizeof(in6_addr);
-        const auto& value = it->second;
-        if (value.empty() || value.size() % size) {
-            throw NotResolvedException{"Malformed SVCB address hint"};
-        }
-        for (std::size_t i = 0; i < value.size(); i += size) {
-            engine::io::Sockaddr addr;
-            if (key == kIpv4Hint) {
-                auto* sa = addr.As<sockaddr_in>();
-                sa->sin_family = AF_INET;
-                std::memcpy(&sa->sin_addr, value.data() + i, size);
-            } else {
-                auto* sa = addr.As<sockaddr_in6>();
-                sa->sin6_family = AF_INET6;
-                std::memcpy(&sa->sin6_addr, value.data() + i, size);
-            }
-            result.push_back(addr);
-        }
-    }
-    return result;
-}
-
 }  // namespace
 
 enum class FailureMode { kIgnore, kCache };
@@ -218,7 +187,6 @@ private:
         AddrVector addrs;
         std::chrono::steady_clock::time_point expiration;
         bool is_failure{false};
-        bool is_hint{false};
     };
 
     template <typename Mutex>
@@ -520,50 +488,19 @@ void Resolver::Impl::CacheSvcbAddresses(const SvcbResponse& response) {
     if (net_cache_max_reply_ttl_.count() <= 0) {
         return;
     }
-    // Validate all hints before making any cache changes.
-    std::map<std::string, AddrVector> hints;
-    for (const auto& record : response.records) {
-        if (!record.priority || record.target == ".") {
-            continue;
-        }
-        auto name = record.target;
-        if (!utils::text::IsAscii(name)) {
-            throw NotResolvedException{"Non-ASCII SVCB target"};
-        }
-        utils::text::AsciiToLower(name);
-        if (!name.empty() && name.back() == '.') {
-            name.pop_back();
-        }
-        auto& addrs = hints[name];
-        const auto values = ReadSvcbHints(record);
-        addrs.insert(addrs.end(), values.begin(), values.end());
-    }
-    for (auto& [name, addrs] : hints) {
+    for (const auto& [name, addresses] : response.additional) {
         auto mutex = GetUpdateMutex(name);
         std::unique_lock lock{mutex, std::try_to_lock};
         if (!lock) {
             continue;
         }
         const auto cached = net_cache_.Get(name);
-        if (cached && !cached->is_failure && !cached->is_hint && !cached->addrs.empty()) {
+        if (cached && !cached->is_failure && !cached->addrs.empty()) {
             continue;
         }
-        const auto additional = response.additional.find(name);
-        auto ttl = std::chrono::milliseconds{0};
-        if (additional != response.additional.end()) {
-            addrs = additional->second.addrs;
-            ttl = std::min<std::chrono::milliseconds>(additional->second.ttl, net_cache_max_reply_ttl_);
-            if (ttl.count() <= 0) {
-                continue;  // TTL zero must not populate the shared address cache.
-            }
-        }
-        if (!addrs.empty()) {
-            // Hints deliberately have an expired cache deadline: Resolve returns
-            // them immediately and starts an ordinary A/AAAA query in background.
-            net_cache_.Put(name, NetCacheEntry{
-                std::move(addrs), utils::datetime::MockSteadyNow() + ttl, false,
-                additional == response.additional.end()
-            });
+        const auto ttl = std::min<std::chrono::milliseconds>(addresses.ttl, net_cache_max_reply_ttl_);
+        if (ttl.count() > 0) {
+            net_cache_.Put(name, NetCacheEntry{addresses.addrs, utils::datetime::MockSteadyNow() + ttl});
         }
     }
 }

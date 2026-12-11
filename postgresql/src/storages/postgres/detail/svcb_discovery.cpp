@@ -2,9 +2,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <mutex>
-#include <set>
 #include <string_view>
 #include <utility>
 
@@ -31,6 +31,34 @@ constexpr auto kRetryPeriod = std::chrono::seconds{5};
 std::uint16_t ReadUint16(std::string_view value) {
     return (static_cast<std::uint16_t>(static_cast<unsigned char>(value[0])) << 8) |
            static_cast<unsigned char>(value[1]);
+}
+
+clients::dns::AddrVector ReadAddressHints(const clients::dns::SvcbRecord& record) {
+    clients::dns::AddrVector result;
+    for (const auto key : {kIpv6Hint, kIpv4Hint}) {
+        const auto it = record.params.find(key);
+        if (it == record.params.end()) {
+            continue;
+        }
+        const auto size = key == kIpv4Hint ? sizeof(in_addr) : sizeof(in6_addr);
+        if (it->second.empty() || it->second.size() % size) {
+            throw clients::dns::NotResolvedException{"Malformed SVCB address hint"};
+        }
+        for (std::size_t i = 0; i < it->second.size(); i += size) {
+            engine::io::Sockaddr addr;
+            if (key == kIpv4Hint) {
+                auto* sa = addr.As<sockaddr_in>();
+                sa->sin_family = AF_INET;
+                std::memcpy(&sa->sin_addr, it->second.data() + i, size);
+            } else {
+                auto* sa = addr.As<sockaddr_in6>();
+                sa->sin6_family = AF_INET6;
+                std::memcpy(&sa->sin6_addr, it->second.data() + i, size);
+            }
+            result.push_back(addr);
+        }
+    }
+    return result;
 }
 
 bool HasSupportedParameters(const clients::dns::SvcbRecord& record) {
@@ -115,7 +143,7 @@ DsnList MakeSvcbDsnList(
     }
     // Priority is not a role or a tie-breaker in the existing SQL topology.
     // Keep membership canonical, including across priority-only DNS changes.
-    std::set<std::pair<std::string, std::string>> endpoints;
+    std::map<std::pair<std::string, std::string>, clients::dns::AddrVector> endpoints;
     for (const auto& record : response.records) {
         if (!record.priority) {
             throw clients::dns::NotResolvedException{"SVCB AliasMode is not supported"};
@@ -139,7 +167,9 @@ DsnList MakeSvcbDsnList(
             }
             port = std::to_string(ReadUint16(it->second));
         }
-        endpoints.emplace(std::move(*host), std::move(port));
+        auto& addresses = endpoints[{std::move(*host), std::move(port)}];
+        const auto hints = ReadAddressHints(record);
+        addresses.insert(addresses.end(), hints.begin(), hints.end());
     }
     // A one-host DSN list selects the existing Standalone implementation, which
     // assumes a primary. Do not change that implementation or let DNS select it.
@@ -148,8 +178,15 @@ DsnList MakeSvcbDsnList(
     }
     DsnList result;
     result.reserve(endpoints.size());
-    for (const auto& [host, port] : endpoints) {
-        result.push_back(detail::WithEndpoint(bootstrap, host, port));
+    for (auto& [endpoint, addresses] : endpoints) {
+        std::sort(addresses.begin(), addresses.end(), [](const auto& a, const auto& b) {
+            return std::make_pair(a.Domain() == engine::io::AddrDomain::kInet, a.PrimaryAddressString()) <
+                   std::make_pair(b.Domain() == engine::io::AddrDomain::kInet, b.PrimaryAddressString());
+        });
+        addresses.erase(std::unique(addresses.begin(), addresses.end(), [](const auto& a, const auto& b) {
+            return a.PrimaryAddressString() == b.PrimaryAddressString();
+        }), addresses.end());
+        result.push_back(detail::WithEndpoint(bootstrap, endpoint.first, endpoint.second, addresses));
     }
     return result;
 }
@@ -211,22 +248,45 @@ std::chrono::milliseconds SvcbDiscovery::Refresh() {
     auto response = resolver_.ResolveSvcb(owner_, engine::Deadline::FromDuration(kLookupTimeout));
     std::lock_guard lock{mutex_};
     auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response, target_suffixes_);
+    VerifyAddresses(dsns);
     if (dsns != applied_) {
         apply_(dsns);
         applied_ = std::move(dsns);
     }
     last_response_ = std::move(response);
-    return std::clamp(
+    const auto period = std::clamp(
         std::chrono::milliseconds{last_response_->ttl},
         std::chrono::milliseconds{1000},
         std::chrono::milliseconds{std::chrono::hours{1}}
     );
+    return addresses_pending_ ? std::min(period, std::chrono::milliseconds{kRetryPeriod}) : period;
+}
+
+void SvcbDiscovery::VerifyAddresses(DsnList& dsns) {
+    addresses_pending_ = false;
+    for (auto& dsn : dsns) {
+        // Only discovered DSNs with private suggestions need a non-blocking
+        // address probe. Ordinary Resolve owns A/AAAA TTL and background work.
+        const auto options = OptionsFromDsn(dsn);
+        try {
+            if (!detail::HasHostaddr(dsn)) {
+                continue;
+            }
+            resolver_.Resolve(options.host, engine::Deadline::Passed());
+            dsn = detail::WithEndpoint(dsn, options.host, options.port);
+        } catch (const clients::dns::NotResolvedException&) {
+            addresses_pending_ = true;
+        }
+    }
 }
 
 void SvcbDiscovery::UpdateBootstrap(DsnList bootstrap) {
     ValidateBootstrap(bootstrap);
     std::lock_guard lock{mutex_};
     auto dsns = last_response_ ? detail::MakeSvcbDsnList(bootstrap.front(), *last_response_, target_suffixes_) : bootstrap;
+    if (last_response_) {
+        VerifyAddresses(dsns);
+    }
     if (dsns != applied_) {
         apply_(dsns);
         applied_ = std::move(dsns);

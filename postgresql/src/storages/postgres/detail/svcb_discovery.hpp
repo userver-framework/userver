@@ -43,6 +43,8 @@ public:
     std::chrono::milliseconds Refresh();
 
 private:
+    void VerifyAddresses(DsnList& dsns);
+
     const std::string owner_;
     std::vector<std::string> target_suffixes_;
     clients::dns::Resolver& resolver_;
@@ -51,6 +53,7 @@ private:
     DsnList bootstrap_;
     DsnList applied_;
     std::optional<clients::dns::SvcbResponse> last_response_;
+    bool addresses_pending_{false};
     USERVER_NAMESPACE::utils::PeriodicTask task_;
 };
 

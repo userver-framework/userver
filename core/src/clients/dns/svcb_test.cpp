@@ -7,11 +7,9 @@
 #include <string>
 
 #include <userver/clients/dns/resolver.hpp>
-#include <userver/engine/single_consumer_event.hpp>
 #include <userver/utest/dns_server_mock.hpp>
 #include <userver/utest/utest.hpp>
 #include <userver/utils/mock_now.hpp>
-#include <userver/utils/scope_guard.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -31,6 +29,26 @@ auto MakeResolver(const Mock& mock) {
 }  // namespace
 
 #if ARES_VERSION >= 0x011c00
+UTEST(SvcbResolver, HintsDoNotPopulateSharedAddressCache) {
+    Mock mock{[](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
+        if (query.type == Mock::RecordType::kSvcb) {
+            return {Mock::MakeSvcbAnswer({1, "primary.example", {{4, std::string{"\xc0\0\2\1", 4}}}}, 60)};
+        }
+        if (query.type == Mock::RecordType::kA) {
+            return {{query.type, engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.9"), 60}};
+        }
+        return {};
+    }};
+    auto resolver = MakeResolver(mock);
+    const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+    resolver->ResolveSvcb("_postgresql.cluster.example", deadline);
+
+    const auto addrs = resolver->Resolve("primary.example", deadline);
+
+    ASSERT_EQ(addrs.size(), 1);
+    EXPECT_EQ(addrs.front().PrimaryAddressString(), "192.0.2.9");
+}
+
 UTEST(SvcbResolver, AdditionalAddressesAvoidAddressQueries) {
     std::atomic<int> queries{0};
     Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
@@ -69,9 +87,7 @@ UTEST(SvcbResolver, AdditionalAddressesAvoidAddressQueries) {
     EXPECT_EQ(response.additional.at("primary.example").ttl, std::chrono::seconds{20});
 }
 
-UTEST(SvcbResolver, HintsDoNotWaitForAddressQueries) {
-    engine::SingleConsumerEvent release{engine::SingleConsumerEvent::NoAutoReset{}};
-    engine::SingleConsumerEvent address_query;
+UTEST(SvcbResolver, HintsAreReturnedForTheConsumer) {
     Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
         if (query.type == Mock::RecordType::kSvcb) {
             return {Mock::MakeSvcbAnswer(
@@ -82,25 +98,18 @@ UTEST(SvcbResolver, HintsDoNotWaitForAddressQueries) {
                 60
             )};
         }
-        address_query.Send();
-        EXPECT_TRUE(release.WaitForEventFor(utest::kMaxTestWaitTime));
         throw std::runtime_error{"SERVFAIL"};
     }};
     auto resolver = MakeResolver(mock);
-    const utils::ScopeGuard guard{[&] { release.Send(); }};
     const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
-    resolver->ResolveSvcb("_postgresql.cluster.example", deadline);
+    const auto response = resolver->ResolveSvcb("_postgresql.cluster.example", deadline);
 
-    const auto addrs = resolver->Resolve("primary.example", deadline);
-
-    ASSERT_EQ(addrs.size(), 3);
-    EXPECT_EQ(addrs[0].PrimaryAddressString(), "2001:db8::1");
-    EXPECT_EQ(addrs[1].PrimaryAddressString(), "192.0.2.1");
-    EXPECT_EQ(addrs[2].PrimaryAddressString(), "192.0.2.2");
-    EXPECT_TRUE(address_query.WaitForEventFor(utest::kMaxTestWaitTime));
+    ASSERT_EQ(response.records.size(), 1);
+    EXPECT_EQ(response.records.front().params.at(4).size(), 8);
+    EXPECT_EQ(response.records.front().params.at(6).size(), 16);
 }
 
-UTEST(SvcbResolver, RefreshedHintsReplaceOldHints) {
+UTEST(SvcbResolver, RefreshedHintsRemainInResponse) {
     int generation = 0;
     Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
         if (query.type == Mock::RecordType::kSvcb) {
@@ -112,12 +121,10 @@ UTEST(SvcbResolver, RefreshedHintsReplaceOldHints) {
     auto resolver = MakeResolver(mock);
     const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
     resolver->ResolveSvcb("_postgresql.cluster.example", deadline);
-    resolver->ResolveSvcb("_postgresql.cluster.example", deadline);
+    const auto response = resolver->ResolveSvcb("_postgresql.cluster.example", deadline);
 
-    const auto addrs = resolver->Resolve("primary.example", deadline);
-
-    ASSERT_EQ(addrs.size(), 1);
-    EXPECT_EQ(addrs.front().PrimaryAddressString(), "192.0.2.2");
+    ASSERT_EQ(response.records.size(), 1);
+    EXPECT_EQ(response.records.front().params.at(4), std::string("\xc0\0\2\2", 4));
 }
 
 UTEST(SvcbResolver, ZeroTtlAdditionalDoesNotPopulateCache) {

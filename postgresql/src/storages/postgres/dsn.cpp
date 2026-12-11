@@ -127,7 +127,10 @@ Dsn MakeDsn(const T& values) {
 
 }  // namespace
 
-Dsn detail::WithEndpoint(const Dsn& dsn, const std::string& host, const std::string& port) {
+Dsn detail::WithEndpoint(
+    const Dsn& dsn, const std::string& host, const std::string& port,
+    const clients::dns::AddrVector& addresses
+) {
     std::map<std::string, std::string> options;
     ParseDSNOptions(dsn, [&options](PQconninfoOption* opt) {
         if (std::strcmp(opt->keyword, "hostaddr") != 0 && std::strcmp(opt->keyword, "target_session_attrs") != 0) {
@@ -136,6 +139,14 @@ Dsn detail::WithEndpoint(const Dsn& dsn, const std::string& host, const std::str
     });
     options["host"] = host;
     options["port"] = port;
+    if (!addresses.empty()) {
+        std::vector<std::string> addrs;
+        for (const auto& addr : addresses) {
+            addrs.push_back(addr.PrimaryAddressString());
+        }
+        options["host"] = JoinDsnValues(std::vector<std::string>(addrs.size(), host));
+        options["hostaddr"] = JoinDsnValues(addrs);
+    }
     std::string result;
     for (const auto& [key, value] : options) {
         if (!result.empty()) {
@@ -153,6 +164,16 @@ Dsn detail::WithEndpoint(const Dsn& dsn, const std::string& host, const std::str
         result += '\'';
     }
     return Dsn{std::move(result)};
+}
+
+bool detail::HasHostaddr(const Dsn& dsn) {
+    bool result = false;
+    ParseDSNOptions(dsn, [&](PQconninfoOption* opt) {
+        if (std::strcmp(opt->keyword, "hostaddr") == 0 && *opt->val) {
+            result = true;
+        }
+    });
+    return result;
 }
 
 DsnList SplitByHost(const Dsn& dsn) {
