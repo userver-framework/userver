@@ -152,7 +152,8 @@ namespace components {
 /// `ipv6hint`. Additional A/AAAA and hints permit immediate connection while
 /// ordinary A/AAAA resolution verifies the potentially incomplete suggestions.
 /// Suggestions are private to discovered DSNs, never inserted into the shared DNS
-/// cache. While hints remain unverified, discovery retries within five seconds.
+/// cache. Suggestions are supplied only when opening a connection; A/AAAA
+/// completion does not change DSNs or recreate pools.
 /// Existing known addresses take precedence over hints. FQDNs remain in the DSNs
 /// for TLS verification. Unsupported mandatory parameters, ALPN and ECH records
 /// are skipped. Malformed recognized parameters reject the entire RRset, retaining

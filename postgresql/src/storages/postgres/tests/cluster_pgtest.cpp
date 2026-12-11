@@ -3,6 +3,7 @@
 #include <ares_version.h>
 #include <libpq-fe.h>
 #include <netinet/in.h>
+#include <atomic>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -67,7 +68,8 @@ pg::Cluster CreateCluster(
     size_t max_size,
     testsuite::TestsuiteTasks& testsuite_tasks,
     pg::ConnectionSettings conn_settings = kCachePreparedStatements,
-    clients::dns::Resolver* resolver = nullptr
+    clients::dns::Resolver* resolver = nullptr,
+    std::shared_ptr<pg::detail::DsnAddressHints> address_hints = {}
 ) {
     auto source = dynamic_config::GetDefaultSource();
     auto settings = pg::utest::MakeDefaultClusterSettings();
@@ -84,7 +86,8 @@ pg::Cluster CreateCluster(
         testsuite_tasks,
         source,
         std::make_shared<utils::statistics::MetricsStorage>(),
-        0
+        0,
+        std::move(address_hints)
     );
 }
 
@@ -165,12 +168,13 @@ protected:
             answers.push_back(Mock::MakeSvcbAnswer(record, 60));
         }
         engine::SingleConsumerEvent address_query;
+        std::atomic<bool> addresses_ready{source == AddressSource::kNamesOnly};
         Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
             if (query.type == Mock::RecordType::kSvcb) {
                 return answers;
             }
             address_query.Send();
-            if (source != AddressSource::kNamesOnly) {
+            if (!addresses_ready) {
                 throw std::runtime_error{"Address queries are unavailable"};
             }
             Mock::DnsAnswerVector result;
@@ -189,18 +193,46 @@ protected:
         config.network_attempts = 1;
         clients::dns::Resolver resolver{GetTaskProcessor(), config};
         pg::DsnList discovered;
+        pg::Cluster* running_cluster = nullptr;
+        int updates = 0;
         pg::detail::SvcbDiscovery
-            discovery{"_postgresql.svcb.test", backends, resolver, [&](const pg::DsnList& dsns) { discovered = dsns; }};
+            discovery{"_postgresql.svcb.test", backends, resolver, [&](const pg::DsnList& dsns) {
+                          discovered = dsns;
+                          ++updates;
+                          if (running_cluster) {
+                              running_cluster->SetDsnList(dsns);
+                          }
+                      }};
         discovery.Refresh();
         testsuite::TestsuiteTasks testsuite_tasks{true};
-        auto cluster =
-            CreateCluster(discovered, GetTaskProcessor(), 1, testsuite_tasks, kCachePreparedStatements, &resolver);
+        auto cluster = CreateCluster(
+            discovered,
+            GetTaskProcessor(),
+            1,
+            testsuite_tasks,
+            kCachePreparedStatements,
+            &resolver,
+            discovery.GetAddressHints()
+        );
+        running_cluster = &cluster;
 
         const auto result = cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_is_in_recovery()");
 
         EXPECT_FALSE(result.AsSingleRow<bool>());
         EXPECT_EQ(pg::OptionsFromDsn(discovered.front()).host, "node-0.svcb.test");
         EXPECT_TRUE(address_query.WaitForEventFor(utest::kMaxTestWaitTime));
+
+        const auto pid = cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_backend_pid()").AsSingleRow<int>();
+        addresses_ready = true;
+        resolver.FlushNetworkCache();
+        for (const auto& [target, addresses] : targets) {
+            static_cast<void>(addresses);
+            resolver.Resolve(target, MakeDeadline());
+        }
+        discovery.Refresh();
+
+        EXPECT_EQ(updates, 1);
+        EXPECT_EQ(cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_backend_pid()").AsSingleRow<int>(), pid);
     }
 };
 

@@ -206,7 +206,8 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
             testsuite_tasks,
             config_source_,
             metrics,
-            shard_number++
+            shard_number++,
+            discovery ? discovery->GetAddressHints() : nullptr
         );
         database_->clusters_.push_back(cluster);
         if (discovery) {

@@ -1,8 +1,13 @@
 #pragma once
 
+#include <map>
 #include <string>
+#include <utility>
 
 #include <userver/clients/dns/common.hpp>
+#include <userver/clients/dns/resolver_fwd.hpp>
+#include <userver/engine/deadline.hpp>
+#include <userver/rcu/rcu.hpp>
 #include <userver/storages/postgres/dsn.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -18,7 +23,23 @@ Dsn WithEndpoint(
     const clients::dns::AddrVector& addresses = {}
 );
 
-bool HasHostaddr(const Dsn& dsn);
+// Per-discovery suggestions, never inserted into the shared DNS cache or the
+// DSNs used to identify pools. Shared with topology probes and pool connections.
+class DsnAddressHints final {
+public:
+    struct Entry {
+        clients::dns::AddrVector addresses;
+        engine::Deadline expires;
+    };
+    using Entries = std::map<std::pair<std::string, std::string>, Entry>;
+
+    void Update(Entries entries);
+
+    Dsn Resolve(const Dsn& dsn, clients::dns::Resolver& resolver, engine::Deadline deadline) const;
+
+private:
+    rcu::Variable<Entries> entries_;
+};
 
 }  // namespace storages::postgres::detail
 

@@ -59,7 +59,8 @@ public:
         error_injection::Settings ei_settings,
         const congestion_control::v2::LinearController::StaticConfig& cc_config,
         dynamic_config::Source config_source,
-        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+        std::shared_ptr<DsnAddressHints> address_hints = {}
     );
 
     ~ConnectionPool();
@@ -78,7 +79,8 @@ public:
         error_injection::Settings ei_settings,
         const congestion_control::v2::LinearController::StaticConfig& cc_config,
         dynamic_config::Source config_source,
-        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+        std::shared_ptr<DsnAddressHints> address_hints = {}
     );
 
     [[nodiscard]] ConnectionPtr Acquire(engine::Deadline);
@@ -154,6 +156,7 @@ private:
     mutable InstanceStatistics stats_;
     Dsn dsn_;
     clients::dns::Resolver* resolver_;
+    const std::shared_ptr<DsnAddressHints> address_hints_;
     std::string db_name_;
     rcu::Variable<PoolSettings> settings_;
     rcu::Variable<ConnectionSettings> conn_settings_;

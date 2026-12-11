@@ -168,14 +168,28 @@ Dsn detail::WithEndpoint(
     return Dsn{std::move(result)};
 }
 
-bool detail::HasHostaddr(const Dsn& dsn) {
-    bool result = false;
-    ParseDSNOptions(dsn, [&](PQconninfoOption* opt) {
-        if (std::strcmp(opt->keyword, "hostaddr") == 0 && *opt->val) {
-            result = true;
-        }
-    });
-    return result;
+void detail::DsnAddressHints::Update(Entries entries) { entries_.Assign(std::move(entries)); }
+
+Dsn detail::DsnAddressHints::Resolve(
+    const Dsn& dsn,
+    clients::dns::Resolver& resolver,
+    engine::Deadline deadline
+) const {
+    const auto options = OptionsFromDsn(dsn);
+    const auto entries = entries_.Read();
+    const auto it = entries->find({options.host, options.port});
+    if (it == entries->end() || it->second.expires.IsReached()) {
+        return ResolveDsnHostaddrs(dsn, resolver, deadline);
+    }
+    clients::dns::AddrVector addresses;
+    try {
+        // A cache miss starts an ordinary background lookup. Suggestions are
+        // private to this discovery and only bridge the wait for that answer.
+        addresses = resolver.Resolve(options.host, engine::Deadline::Passed());
+    } catch (const clients::dns::NotResolvedException&) {
+        addresses = it->second.addresses;
+    }
+    return detail::WithEndpoint(dsn, options.host, options.port, addresses);
 }
 
 DsnList SplitByHost(const Dsn& dsn) {

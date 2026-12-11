@@ -100,10 +100,12 @@ ConnectionPool::ConnectionPool(
     error_injection::Settings ei_settings,
     const congestion_control::v2::LinearController::StaticConfig& cc_config,
     dynamic_config::Source config_source,
-    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+    std::shared_ptr<DsnAddressHints> address_hints
 )
     : dsn_{std::move(dsn)},
       resolver_{resolver},
+      address_hints_{std::move(address_hints)},
       db_name_{db_name},
       settings_{settings},
       conn_settings_{conn_settings},
@@ -162,7 +164,8 @@ std::shared_ptr<ConnectionPool> ConnectionPool::Create(
     error_injection::Settings ei_settings,
     const congestion_control::v2::LinearController::StaticConfig& cc_config,
     dynamic_config::Source config_source,
-    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+    std::shared_ptr<DsnAddressHints> address_hints
 ) {
     // FP?: pointer magic in boost.lockfree
     // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks)
@@ -180,7 +183,8 @@ std::shared_ptr<ConnectionPool> ConnectionPool::Create(
         std::move(ei_settings),
         cc_config,
         config_source,
-        std::move(metrics)
+        std::move(metrics),
+        std::move(address_hints)
     );
     // Init() uses shared_from_this for connections and cannot be called from
     // ctor
@@ -479,7 +483,8 @@ bool ConnectionPool::DoConnect(engine::SemaphoreLock size_lock, ConnectionSettin
             testsuite_pg_ctl_,
             ei_settings_,
             std::move(size_lock),
-            metrics_
+            metrics_,
+            address_hints_.get()
         );
     } catch (const ConnectionTimeoutError&) {
         // No problem if it's connection error

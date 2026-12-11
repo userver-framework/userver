@@ -39,10 +39,12 @@ ClusterImpl::ClusterImpl(
     testsuite::TestsuiteTasks& testsuite_tasks,
     dynamic_config::Source config_source,
     USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
-    int shard_number
+    int shard_number,
+    std::shared_ptr<DsnAddressHints> address_hints
 )
     : cluster_settings_(cluster_settings),
       resolver_(resolver),
+      address_hints_(std::move(address_hints)),
       bg_task_processor_(bg_task_processor),
       config_source_(std::move(config_source)),
       default_cmd_ctls_(default_cmd_ctls),
@@ -86,7 +88,8 @@ void ClusterImpl::CreateTopology(const DsnList& dsns) {
             default_cmd_ctls_,
             testsuite_pg_ctl_,
             ei_settings_,
-            metrics_
+            metrics_,
+            address_hints_
         );
     } else {
         LOG_INFO() << "Creating a cluster in hot standby mode";
@@ -99,7 +102,8 @@ void ClusterImpl::CreateTopology(const DsnList& dsns) {
             default_cmd_ctls_,
             testsuite_pg_ctl_,
             ei_settings_,
-            metrics_
+            metrics_,
+            address_hints_
         );
     }
 
@@ -133,7 +137,8 @@ void ClusterImpl::CreateTopology(const DsnList& dsns) {
                 ei_settings_,
                 cluster_settings->cc_config,
                 config_source_,
-                metrics_
+                metrics_,
+                address_hints_
             ));
         }
     }

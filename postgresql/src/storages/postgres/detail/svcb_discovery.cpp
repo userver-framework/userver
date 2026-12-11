@@ -167,7 +167,8 @@ void ValidateBootstrap(const DsnList& bootstrap) {
 DsnList MakeSvcbDsnList(
     const Dsn& bootstrap,
     const clients::dns::SvcbResponse& response,
-    const std::vector<std::string>& target_suffixes
+    const std::vector<std::string>& target_suffixes,
+    DsnAddressHints::Entries* address_hints
 ) {
     auto default_port = OptionsFromDsn(bootstrap).port;
     if (default_port.empty()) {
@@ -218,6 +219,7 @@ DsnList MakeSvcbDsnList(
         throw clients::dns::NotResolvedException{"SVCB discovery currently requires at least two compatible endpoints"};
     }
     DsnList result;
+    DsnAddressHints::Entries suggestions;
     result.reserve(endpoints.size());
     for (auto& [endpoint, addresses] : endpoints) {
         std::sort(addresses.begin(), addresses.end(), [](const auto& a, const auto& b) {
@@ -232,7 +234,19 @@ DsnList MakeSvcbDsnList(
             ),
             addresses.end()
         );
-        result.push_back(detail::WithEndpoint(bootstrap, endpoint.first, endpoint.second, addresses));
+        result.push_back(detail::WithEndpoint(bootstrap, endpoint.first, endpoint.second));
+        if (!addresses.empty()) {
+            auto ttl = std::max(response.ttl, std::chrono::seconds{1});
+            const auto additional = response.additional.find(endpoint.first);
+            if (additional != response.additional.end() && additional->second.ttl.count() > 0) {
+                ttl = std::min(ttl, additional->second.ttl);
+            }
+            suggestions
+                .emplace(endpoint, DsnAddressHints::Entry{std::move(addresses), engine::Deadline::FromDuration(ttl)});
+        }
+    }
+    if (address_hints) {
+        *address_hints = std::move(suggestions);
     }
     return result;
 }
@@ -272,6 +286,8 @@ SvcbDiscovery::SvcbDiscovery(
 
 SvcbDiscovery::~SvcbDiscovery() { task_.Stop(); }
 
+std::shared_ptr<DsnAddressHints> SvcbDiscovery::GetAddressHints() const { return address_hints_; }
+
 DsnList SvcbDiscovery::Prepare() {
     if (prepared_) {
         return applied_;
@@ -294,7 +310,12 @@ void SvcbDiscovery::Start(std::string task_name) {
     }
     // Keep retry independent of a previous (possibly hour-long) TTL. Avoid
     // PeriodicTask jitter here: it is also applied to exception periods.
-    USERVER_NAMESPACE::utils::PeriodicTask::Settings settings{GetRefreshPeriod(), std::chrono::milliseconds{0}};
+    std::chrono::milliseconds period;
+    {
+        std::lock_guard lock{mutex_};
+        period = GetRefreshPeriod();
+    }
+    USERVER_NAMESPACE::utils::PeriodicTask::Settings settings{period, std::chrono::milliseconds{0}};
     settings.exception_period = kRetryPeriod;
     task_.Start(std::move(task_name), settings, [this] {
         auto period = std::chrono::milliseconds{kRetryPeriod};
@@ -315,8 +336,9 @@ std::chrono::milliseconds SvcbDiscovery::Refresh() { return Refresh(Phase::kRunn
 std::chrono::milliseconds SvcbDiscovery::Refresh(Phase phase) {
     auto response = resolver_.ResolveSvcb(owner_, engine::Deadline::FromDuration(kLookupTimeout));
     std::lock_guard lock{mutex_};
-    auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response, target_suffixes_);
-    VerifyAddresses(dsns);
+    DsnAddressHints::Entries suggestions;
+    auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response, target_suffixes_, &suggestions);
+    address_hints_->Update(std::move(suggestions));
     if (dsns != applied_) {
         if (phase == Phase::kRunning) {
             apply_(dsns);
@@ -336,33 +358,15 @@ std::chrono::milliseconds SvcbDiscovery::GetRefreshPeriod() const {
         std::chrono::milliseconds{1000},
         std::chrono::milliseconds{std::chrono::hours{1}}
     );
-    if (addresses_pending_) {
-        for (const auto& [target, addresses] : last_response_->additional) {
-            static_cast<void>(target);
-            if (addresses.ttl.count() > 0) {
-                period = std::min(period, std::chrono::milliseconds{addresses.ttl});
-            }
+    // Keep private suggestions available across their own TTL, without changing
+    // membership or tracking DNS resolution progress in a shared mutable flag.
+    for (const auto& [target, addresses] : last_response_->additional) {
+        static_cast<void>(target);
+        if (addresses.ttl.count() > 0) {
+            period = std::min(period, std::chrono::milliseconds{addresses.ttl});
         }
     }
-    return addresses_pending_ ? std::min(period, std::chrono::milliseconds{kRetryPeriod}) : period;
-}
-
-void SvcbDiscovery::VerifyAddresses(DsnList& dsns) {
-    addresses_pending_ = false;
-    for (auto& dsn : dsns) {
-        // Only discovered DSNs with private suggestions need a non-blocking
-        // address probe. Ordinary Resolve owns A/AAAA TTL and background work.
-        try {
-            if (!detail::HasHostaddr(dsn)) {
-                continue;
-            }
-            const auto options = OptionsFromDsn(dsn);
-            resolver_.Resolve(options.host, engine::Deadline::Passed());
-            dsn = detail::WithEndpoint(dsn, options.host, options.port);
-        } catch (const clients::dns::NotResolvedException&) {
-            addresses_pending_ = true;
-        }
-    }
+    return period;
 }
 
 void SvcbDiscovery::UpdateBootstrap(DsnList bootstrap) {
@@ -370,17 +374,11 @@ void SvcbDiscovery::UpdateBootstrap(DsnList bootstrap) {
     std::lock_guard lock{mutex_};
     auto dsns =
         last_response_ ? detail::MakeSvcbDsnList(bootstrap.front(), *last_response_, target_suffixes_) : bootstrap;
-    if (last_response_) {
-        VerifyAddresses(dsns);
-    }
     if (dsns != applied_) {
         apply_(dsns);
         applied_ = std::move(dsns);
     }
     bootstrap_ = std::move(bootstrap);
-    if (addresses_pending_ && task_.IsRunning()) {
-        task_.ForceStepAsync();
-    }
 }
 
 }  // namespace storages::postgres::detail

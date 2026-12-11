@@ -25,7 +25,8 @@ public:
         const DefaultCommandControls& default_cmd_ctls,
         const testsuite::PostgresControl& testsuite_pg_ctl,
         error_injection::Settings ei_settings,
-        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+        std::shared_ptr<DsnAddressHints> address_hints = {}
     );
 
     ~HotStandby() override;

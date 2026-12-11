@@ -2,10 +2,12 @@
 
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include <storages/postgres/detail/dsn.hpp>
 #include <userver/clients/dns/resolver_fwd.hpp>
 #include <userver/clients/dns/svcb.hpp>
 #include <userver/engine/mutex.hpp>
@@ -21,7 +23,8 @@ namespace storages::postgres::detail {
 DsnList MakeSvcbDsnList(
     const Dsn& bootstrap,
     const clients::dns::SvcbResponse& response,
-    const std::vector<std::string>& target_suffixes = {}
+    const std::vector<std::string>& target_suffixes = {},
+    DsnAddressHints::Entries* address_hints = nullptr
 );
 
 class SvcbDiscovery final {
@@ -42,6 +45,8 @@ public:
     // Called before constructing Cluster; does not invoke its apply callback.
     DsnList Prepare();
 
+    std::shared_ptr<DsnAddressHints> GetAddressHints() const;
+
     void UpdateBootstrap(DsnList bootstrap);
 
     // Performs one bounded lookup. Errors leave the last successfully applied
@@ -58,9 +63,8 @@ private:
 
     std::chrono::milliseconds Refresh(Phase phase);
 
+    // Requires mutex_.
     std::chrono::milliseconds GetRefreshPeriod() const;
-
-    void VerifyAddresses(DsnList& dsns);
 
     const std::string owner_;
     std::vector<std::string> target_suffixes_;
@@ -70,7 +74,7 @@ private:
     DsnList bootstrap_;
     DsnList applied_;
     std::optional<clients::dns::SvcbResponse> last_response_;
-    bool addresses_pending_{false};
+    const std::shared_ptr<DsnAddressHints> address_hints_{std::make_shared<DsnAddressHints>()};
     bool prepared_{false};
     USERVER_NAMESPACE::utils::PeriodicTask task_;
 };

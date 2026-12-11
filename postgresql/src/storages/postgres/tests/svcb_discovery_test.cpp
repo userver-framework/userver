@@ -13,6 +13,7 @@
 #include <storages/postgres/detail/dsn.hpp>
 #include <storages/postgres/detail/svcb_discovery.hpp>
 #include <userver/clients/dns/resolver.hpp>
+#include <userver/engine/async.hpp>
 #include <userver/utest/dns_server_mock.hpp>
 #include <userver/utest/utest.hpp>
 
@@ -227,10 +228,28 @@ protected:
               }
               Mock::DnsAnswerVector result;
               if (query.type != Mock::RecordType::kSvcb) {
+                  if (addresses_ready_ && query.type == Mock::RecordType::kA) {
+                      return {{Mock::RecordType::kA, engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.1"), 60}};
+                  }
                   return {};
               }
               for (const auto& record : response_.records) {
-                  result.push_back(Mock::MakeSvcbAnswer(record, 0));
+                  result.push_back(Mock::MakeSvcbAnswer(record, wire_ttl_));
+              }
+              for (const auto& [target, addresses] : response_.additional) {
+                  for (const auto& address : addresses.addrs) {
+                      const auto type =
+                          address.Domain() == engine::io::AddrDomain::kInet
+                              ? Mock::RecordType::kA
+                              : Mock::RecordType::kAAAA;
+                      result.push_back(
+                          {type,
+                           address,
+                           static_cast<int>(addresses.ttl.count()),
+                           target,
+                           Mock::DnsAnswer::Section::kAdditional}
+                      );
+                  }
               }
               return result;
           }),
@@ -250,6 +269,8 @@ protected:
 
     std::atomic<bool> fail_{false};
     std::atomic<bool> empty_{false};
+    std::atomic<bool> addresses_ready_{false};
+    std::atomic<int> wire_ttl_{0};
     Response response_{Membership()};
     Mock mock_;
     clients::dns::Resolver resolver_;
@@ -341,12 +362,17 @@ UTEST_F(PostgresSvcbDiscovery, OutsideTargetKeepsLastGoodMembership) {
     EXPECT_EQ(updates_, 1);
 }
 
-UTEST_F(PostgresSvcbDiscovery, AddressHintsBelongOnlyToDiscoveredDsns) {
+UTEST_F(PostgresSvcbDiscovery, AddressHintsBelongOnlyToDiscoveryConnections) {
     response_.records.back().params[4] = std::string{"\xc0\0\2\1", 4};
 
     discovery_.Refresh();
 
-    EXPECT_EQ(ReadOptions(applied_.front()).at("hostaddr"), "192.0.2.1");
+    EXPECT_EQ(ReadOptions(applied_.front()).count("hostaddr"), 0);
+    const auto resolved =
+        discovery_.GetAddressHints()
+            ->Resolve(applied_.front(), resolver_, engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
+    EXPECT_EQ(ReadOptions(resolved).at("hostaddr"), "192.0.2.1");
+    EXPECT_EQ(ReadOptions(resolved).at("host"), "primary.example");
     UEXPECT_THROW(
         resolver_.Resolve("primary.example", engine::Deadline::FromDuration(utest::kMaxTestWaitTime)),
         clients::dns::NotResolvedException
@@ -357,10 +383,15 @@ TEST(PostgresSvcb, PrivateHintsPreserveTlsHostAndDeduplicateAddresses) {
     auto response = Membership();
     response.records.back().params[4] = std::string{"\xc0\0\2\1\xc0\0\2\1\xc0\0\2\2", 12};
 
-    const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response);
+    pg::detail::DsnAddressHints::Entries hints;
+    const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response, {}, &hints);
 
-    EXPECT_EQ(ReadOptions(dsns.front()).at("host"), "primary.example,primary.example");
-    EXPECT_EQ(ReadOptions(dsns.front()).at("hostaddr"), "192.0.2.1,192.0.2.2");
+    EXPECT_EQ(ReadOptions(dsns.front()).at("host"), "primary.example");
+    EXPECT_EQ(ReadOptions(dsns.front()).count("hostaddr"), 0);
+    const auto& addresses = hints.at({"primary.example", "6432"}).addresses;
+    ASSERT_EQ(addresses.size(), 2);
+    EXPECT_EQ(addresses[0].PrimaryAddressString(), "192.0.2.1");
+    EXPECT_EQ(addresses[1].PrimaryAddressString(), "192.0.2.2");
 }
 
 TEST(PostgresSvcb, SuffixMatchingRespectsLabelBoundaries) {
@@ -401,6 +432,56 @@ UTEST_F(PostgresSvcbDiscovery, RepeatedMembershipDoesNotReapply) {
     discovery_.Refresh();
 
     EXPECT_EQ(updates_, 1);
+}
+
+UTEST_F(PostgresSvcbDiscovery, VerifiedAddressesDoNotReapplyMembership) {
+    response_.records.back().params[4] = std::string{"\xc0\0\2\1", 4};
+    discovery_.Refresh();
+    const auto before = applied_;
+    addresses_ready_ = true;
+    resolver_.FlushNetworkCache();
+    resolver_.Resolve("primary.example", engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
+
+    discovery_.Refresh();
+
+    EXPECT_EQ(applied_, before);
+    EXPECT_EQ(updates_, 1);
+}
+
+UTEST_F(PostgresSvcbDiscovery, RefreshesPrivateAdditionalBeforeItExpires) {
+    wire_ttl_ = 600;
+    response_.additional["primary.example"] =
+        {{engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.1")}, std::chrono::seconds{2}};
+
+    EXPECT_EQ(discovery_.Refresh(), std::chrono::seconds{2});
+}
+
+UTEST_F(PostgresSvcbDiscovery, NormalAddressesTakePrecedenceOverHints) {
+    response_.records.back().params[4] = std::string{"\xc0\0\2\2", 4};
+    discovery_.Refresh();
+    addresses_ready_ = true;
+    resolver_.Resolve("primary.example", engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
+
+    const auto resolved =
+        discovery_.GetAddressHints()
+            ->Resolve(applied_.front(), resolver_, engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
+
+    EXPECT_EQ(ReadOptions(resolved).at("hostaddr"), "192.0.2.1");
+}
+
+UTEST_F_MT(PostgresSvcbDiscovery, StartAlongsideSecretsUpdates, 2) {
+    response_.records.back().params[4] = std::string{"\xc0\0\2\1", 4};
+    discovery_.Prepare();
+    auto updates = engine::AsyncNoTracing([&] {
+        for (int i = 0; i < 100; ++i) {
+            discovery_.UpdateBootstrap(Bootstrap());
+        }
+    });
+    discovery_.Start("test-svcb-secrets-race");
+    updates.Get();
+
+    EXPECT_EQ(updates_, 0);
+    EXPECT_EQ(discovery_.Prepare(), pg::detail::MakeSvcbDsnList(kBootstrap, response_));
 }
 
 UTEST_F(PostgresSvcbDiscovery, SecretsUpdatePreservesDiscoveredAddresses) {
