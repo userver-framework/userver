@@ -1,4 +1,9 @@
+import os
+import subprocess
+
 from common import generate_messages_to_consume
+import pytest
+import yaml
 
 from utils import consume
 from utils import consume_topic_messages
@@ -60,3 +65,41 @@ async def test_consume_many_messages_many_topics(
 
         for topic in topics:
             await consume_topic_messages(service_client, topic, messages)
+
+
+@pytest.mark.uservice_oneshot
+@pytest.mark.parametrize(
+    ('option', 'value', 'diagnostic', 'minimum'),
+    [
+        ('max_batch_size', 0, "max_batch_size' to be >=", '1'),
+        ('poll_timeout', '0ms', 'poll_timeout must be at least', '1ms'),
+    ],
+    ids=['max_batch_size', 'poll_timeout'],
+)
+def test_rejects_zero_consumer_option_at_startup(
+    option,
+    value,
+    diagnostic,
+    minimum,
+    service_binary,
+    service_config_path_temp,
+    service_env,
+    service_start_timeout,
+    tmp_path,
+):
+    config = yaml.safe_load(service_config_path_temp.read_text())
+    config['components_manager']['components']['kafka-consumer'][option] = value
+    config_path = tmp_path / 'config.yaml'
+    config_path.write_text(yaml.safe_dump(config))
+
+    result = subprocess.run(
+        [service_binary, '--config', config_path],
+        env={**os.environ, **service_env},
+        stderr=subprocess.PIPE,
+        text=True,
+        timeout=service_start_timeout,
+    )
+    assert result.returncode == 1, result.stderr
+    assert diagnostic in result.stderr, result.stderr
+    details = result.stderr.split(diagnostic, 1)[1]
+    assert details.split()[0] == minimum, result.stderr

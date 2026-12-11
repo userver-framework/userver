@@ -1,6 +1,7 @@
 #include <userver/kafka/impl/consumer.hpp>
 
 #include <map>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
@@ -22,6 +23,16 @@ USERVER_NAMESPACE_BEGIN
 namespace kafka::impl {
 
 namespace {
+
+ConsumerExecutionParams ValidateExecutionParams(const ConsumerExecutionParams& params) {
+    if (params.max_batch_size == 0) {
+        throw std::runtime_error{"max_batch_size must be at least 1"};
+    }
+    if (params.poll_timeout <= std::chrono::milliseconds::zero()) {
+        throw std::runtime_error{"poll_timeout must be at least 1ms"};
+    }
+    return params;
+}
 
 void CallErrorTestpoint(const std::string& testpoint_name, const std::string& error_text) {
     TESTPOINT(testpoint_name, [&error_text] {
@@ -63,12 +74,12 @@ Consumer::Consumer(
 )
     : name_(name),
       topics_(topics),
-      execution_params_(params),
+      execution_params_(ValidateExecutionParams(params)),
       consumer_task_processor_(consumer_task_processor),
       consumer_blocking_task_processor_(consumer_blocking_task_processor),
       main_task_processor_(main_task_processor),
       conf_(Configuration{name, configuration, secrets}.Release()),
-      consumer_(std::make_unique<ConsumerImpl>(name_, conf_, topics_, params, rebalance_callback_, stats_))
+      consumer_(std::make_unique<ConsumerImpl>(name_, conf_, topics_, execution_params_, rebalance_callback_, stats_))
 {
     /// To check configuration validity
     [[maybe_unused]] auto _ = ConsumerHolder{conf_};
