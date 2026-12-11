@@ -2,6 +2,7 @@
 
 #include <ares_version.h>
 #include <libpq-fe.h>
+#include <netinet/in.h>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -25,8 +26,8 @@
 #include <userver/storages/postgres/exceptions.hpp>
 #include <userver/storages/postgres/utest/cluster_local.hpp>
 #include <userver/utils/statistics/metrics_storage.hpp>
-#include <userver/utils/trx_tracker.hpp>
 #include <userver/utils/text_light.hpp>
+#include <userver/utils/trx_tracker.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -99,9 +100,8 @@ protected:
     clients::dns::AddrVector ResolveBackend(const pg::Dsn& dsn, clients::dns::Resolver& resolver) {
         const auto resolved = pg::ResolveDsnHostaddrs(dsn, resolver, MakeDeadline());
         char* error = nullptr;
-        const std::unique_ptr<PQconninfoOption, decltype(&PQconninfoFree)> options{
-            PQconninfoParse(resolved.GetUnderlying().c_str(), &error), &PQconninfoFree
-        };
+        const std::unique_ptr<PQconninfoOption, decltype(&PQconninfoFree)>
+            options{PQconninfoParse(resolved.GetUnderlying().c_str(), &error), &PQconninfoFree};
         const std::unique_ptr<char, decltype(&PQfreemem)> error_holder{error, &PQfreemem};
         if (!options) {
             throw std::runtime_error{"Cannot parse the PostgreSQL test DSN"};
@@ -153,8 +153,13 @@ protected:
                     }
                 }
                 if (source == AddressSource::kAdditional) {
-                    answers.push_back({ipv4 ? Mock::RecordType::kA : Mock::RecordType::kAAAA,
-                        address, 60, target, Mock::DnsAnswer::Section::kAdditional});
+                    answers.push_back(
+                        {ipv4 ? Mock::RecordType::kA : Mock::RecordType::kAAAA,
+                         address,
+                         60,
+                         target,
+                         Mock::DnsAnswer::Section::kAdditional}
+                    );
                 }
             }
             answers.push_back(Mock::MakeSvcbAnswer(record, 60));
@@ -170,8 +175,8 @@ protected:
             }
             Mock::DnsAnswerVector result;
             for (const auto& address : targets.at(query.name)) {
-                const auto type = address.Domain() == engine::io::AddrDomain::kInet
-                    ? Mock::RecordType::kA : Mock::RecordType::kAAAA;
+                const auto type =
+                    address.Domain() == engine::io::AddrDomain::kInet ? Mock::RecordType::kA : Mock::RecordType::kAAAA;
                 if (query.type == type) {
                     result.push_back({type, address, 60});
                 }
@@ -184,12 +189,8 @@ protected:
         config.network_attempts = 1;
         clients::dns::Resolver resolver{GetTaskProcessor(), config};
         pg::DsnList discovered;
-        pg::detail::SvcbDiscovery discovery{
-            "_postgresql.svcb.test",
-            backends,
-            resolver,
-            [&](const pg::DsnList& dsns) { discovered = dsns; }
-        };
+        pg::detail::SvcbDiscovery
+            discovery{"_postgresql.svcb.test", backends, resolver, [&](const pg::DsnList& dsns) { discovered = dsns; }};
         discovery.Refresh();
         testsuite::TestsuiteTasks testsuite_tasks{true};
         auto cluster =
@@ -203,7 +204,9 @@ protected:
     }
 };
 
-UTEST_F(PostgreSvcbCluster, ConnectUsingAdditionalWhenAddressQueriesFail) { CheckDiscovery(AddressSource::kAdditional); }
+UTEST_F(PostgreSvcbCluster, ConnectUsingAdditionalWhenAddressQueriesFail) {
+    CheckDiscovery(AddressSource::kAdditional);
+}
 
 UTEST_F(PostgreSvcbCluster, ConnectUsingHintsWhenAddressQueriesFail) { CheckDiscovery(AddressSource::kHints); }
 

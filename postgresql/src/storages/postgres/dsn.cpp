@@ -128,7 +128,9 @@ Dsn MakeDsn(const T& values) {
 }  // namespace
 
 Dsn detail::WithEndpoint(
-    const Dsn& dsn, const std::string& host, const std::string& port,
+    const Dsn& dsn,
+    const std::string& host,
+    const std::string& port,
     const clients::dns::AddrVector& addresses
 ) {
     std::map<std::string, std::string> options;

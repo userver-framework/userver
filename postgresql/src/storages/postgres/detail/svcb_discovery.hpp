@@ -29,7 +29,10 @@ public:
     using Apply = std::function<void(const DsnList&)>;
 
     SvcbDiscovery(
-        std::string owner, DsnList bootstrap, clients::dns::Resolver& resolver, Apply apply,
+        std::string owner,
+        DsnList bootstrap,
+        clients::dns::Resolver& resolver,
+        Apply apply,
         std::vector<std::string> target_suffixes = {}
     );
     ~SvcbDiscovery();
@@ -48,7 +51,10 @@ public:
 private:
     friend struct SvcbDiscoveryTestPeer;
 
-    enum class Phase { kPrepare, kRunning };
+    enum class Phase {
+        kPrepare,  ///< Resolve initial membership before Cluster exists.
+        kRunning,  ///< Apply membership changes to the running Cluster.
+    };
 
     std::chrono::milliseconds Refresh(Phase phase);
 

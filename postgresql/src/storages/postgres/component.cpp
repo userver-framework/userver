@@ -183,7 +183,9 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
         if (!svcb_names.empty()) {
             const auto shard = shard_number;
             discovery = std::make_unique<pg::detail::SvcbDiscovery>(
-                svcb_names[shard], std::move(dsns), *resolver,
+                svcb_names[shard],
+                std::move(dsns),
+                *resolver,
                 [this, shard](const pg::DsnList& updated) { database_->clusters_[shard]->SetDsnList(updated); },
                 config["dns-svcb-target-suffixes"].As<std::vector<std::string>>({})
             );

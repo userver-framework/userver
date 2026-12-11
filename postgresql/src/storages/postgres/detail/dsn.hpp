@@ -12,7 +12,9 @@ namespace storages::postgres::detail {
 // Replaces the endpoint without retaining a bootstrap hostaddr. All other
 // connection options (including credentials and TLS verification) are preserved.
 Dsn WithEndpoint(
-    const Dsn& dsn, const std::string& host, const std::string& port,
+    const Dsn& dsn,
+    const std::string& host,
+    const std::string& port,
     const clients::dns::AddrVector& addresses = {}
 );
 

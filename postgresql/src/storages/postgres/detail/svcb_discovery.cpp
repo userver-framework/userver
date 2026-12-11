@@ -1,5 +1,7 @@
 #include <storages/postgres/detail/svcb_discovery.hpp>
 
+#include <netinet/in.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
@@ -163,7 +165,8 @@ void ValidateBootstrap(const DsnList& bootstrap) {
 }  // namespace
 
 DsnList MakeSvcbDsnList(
-    const Dsn& bootstrap, const clients::dns::SvcbResponse& response,
+    const Dsn& bootstrap,
+    const clients::dns::SvcbResponse& response,
     const std::vector<std::string>& target_suffixes
 ) {
     auto default_port = OptionsFromDsn(bootstrap).port;
@@ -185,9 +188,13 @@ DsnList MakeSvcbDsnList(
         if (!host) {
             continue;
         }
-        if (!target_suffixes.empty() && std::none_of(target_suffixes.begin(), target_suffixes.end(), [&](const auto& suffix) {
-                return *host == suffix || host->ends_with('.' + suffix);
-            })) {
+        if (!target_suffixes.empty() &&
+            std::none_of(
+                target_suffixes.begin(),
+                target_suffixes.end(),
+                [&](const auto& suffix) { return *host == suffix || host->ends_with('.' + suffix); }
+            ))
+        {
             throw clients::dns::NotResolvedException{"SVCB target is outside dns-svcb-target-suffixes"};
         }
         auto port = default_port;
@@ -217,16 +224,24 @@ DsnList MakeSvcbDsnList(
             return std::make_pair(a.Domain() == engine::io::AddrDomain::kInet, a.PrimaryAddressString()) <
                    std::make_pair(b.Domain() == engine::io::AddrDomain::kInet, b.PrimaryAddressString());
         });
-        addresses.erase(std::unique(addresses.begin(), addresses.end(), [](const auto& a, const auto& b) {
-            return a.PrimaryAddressString() == b.PrimaryAddressString();
-        }), addresses.end());
+        addresses.erase(
+            std::unique(
+                addresses.begin(),
+                addresses.end(),
+                [](const auto& a, const auto& b) { return a.PrimaryAddressString() == b.PrimaryAddressString(); }
+            ),
+            addresses.end()
+        );
         result.push_back(detail::WithEndpoint(bootstrap, endpoint.first, endpoint.second, addresses));
     }
     return result;
 }
 
 SvcbDiscovery::SvcbDiscovery(
-    std::string owner, DsnList bootstrap, clients::dns::Resolver& resolver, Apply apply,
+    std::string owner,
+    DsnList bootstrap,
+    clients::dns::Resolver& resolver,
+    Apply apply,
     std::vector<std::string> target_suffixes
 )
     : owner_(std::move(owner)),
@@ -337,11 +352,11 @@ void SvcbDiscovery::VerifyAddresses(DsnList& dsns) {
     for (auto& dsn : dsns) {
         // Only discovered DSNs with private suggestions need a non-blocking
         // address probe. Ordinary Resolve owns A/AAAA TTL and background work.
-        const auto options = OptionsFromDsn(dsn);
         try {
             if (!detail::HasHostaddr(dsn)) {
                 continue;
             }
+            const auto options = OptionsFromDsn(dsn);
             resolver_.Resolve(options.host, engine::Deadline::Passed());
             dsn = detail::WithEndpoint(dsn, options.host, options.port);
         } catch (const clients::dns::NotResolvedException&) {
@@ -353,7 +368,8 @@ void SvcbDiscovery::VerifyAddresses(DsnList& dsns) {
 void SvcbDiscovery::UpdateBootstrap(DsnList bootstrap) {
     ValidateBootstrap(bootstrap);
     std::lock_guard lock{mutex_};
-    auto dsns = last_response_ ? detail::MakeSvcbDsnList(bootstrap.front(), *last_response_, target_suffixes_) : bootstrap;
+    auto dsns =
+        last_response_ ? detail::MakeSvcbDsnList(bootstrap.front(), *last_response_, target_suffixes_) : bootstrap;
     if (last_response_) {
         VerifyAddresses(dsns);
     }

@@ -176,14 +176,18 @@ TEST_P(MalformedSvcb, RejectsEntireMembership) {
     EXPECT_THROW(pg::detail::MakeSvcbDsnList(kBootstrap, response), clients::dns::NotResolvedException);
 }
 
-INSTANTIATE_TEST_SUITE_P(PostgresSvcb, MalformedSvcb, ::testing::Values(
-    Record{2, "other.example", {{0, ""}}},
-    Record{2, "other.example", {{0, std::string{"\0\3\0", 3}}}},
-    Record{2, "other.example", {{0, std::string{"\0\3\0\3", 4}}, {3, std::string{"\x15\x38", 2}}}},
-    Record{2, "other.example", {{3, "bad port"}}},
-    Record{2, "other.example", {{0, std::string{"\xff\0", 2}}, {4, "bad"}, {65280, "future"}}},
-    Record{2, "other.example", {{1, std::string{"\x05h2", 3}}}}
-));
+INSTANTIATE_TEST_SUITE_P(
+    PostgresSvcb,
+    MalformedSvcb,
+    ::testing::Values(
+        Record{2, "other.example", {{0, ""}}},
+        Record{2, "other.example", {{0, std::string{"\0\3\0", 3}}}},
+        Record{2, "other.example", {{0, std::string{"\0\3\0\3", 4}}, {3, std::string{"\x15\x38", 2}}}},
+        Record{2, "other.example", {{3, "bad port"}}},
+        Record{2, "other.example", {{0, std::string{"\xff\0", 2}}, {4, "bad"}, {65280, "future"}}},
+        Record{2, "other.example", {{1, std::string{"\x05h2", 3}}}}
+    )
+);
 
 TEST(PostgresSvcb, MandatoryAddressHintsAreSupported) {
     auto response = Membership();
@@ -301,10 +305,20 @@ UTEST_F(PostgresSvcbDiscovery, PrepareDiscoversBeforeClusterConstruction) {
     EXPECT_EQ(updates_, 0);
 }
 
+UTEST_F(PostgresSvcbDiscovery, InitialFailureKeepsBootstrapWithoutApplying) {
+    fail_ = true;
+
+    const auto initial = discovery_.Prepare();
+
+    EXPECT_EQ(initial, Bootstrap());
+    EXPECT_EQ(updates_, 0);
+}
+
 UTEST_F(PostgresSvcbDiscovery, SingleBootstrapIsRejectedBeforeClusterConstruction) {
-    UEXPECT_THROW((pg::detail::SvcbDiscovery{
-        "_postgresql.example", {kBootstrap}, resolver_, [](const pg::DsnList&) {}
-    }), clients::dns::InvalidConfigException);
+    UEXPECT_THROW(
+        (pg::detail::SvcbDiscovery{"_postgresql.example", {kBootstrap}, resolver_, [](const pg::DsnList&) {}}),
+        clients::dns::InvalidConfigException
+    );
 }
 
 UTEST_F(PostgresSvcbDiscovery, SingleBootstrapUpdateKeepsLastGoodMembership) {
@@ -333,8 +347,10 @@ UTEST_F(PostgresSvcbDiscovery, AddressHintsBelongOnlyToDiscoveredDsns) {
     discovery_.Refresh();
 
     EXPECT_EQ(ReadOptions(applied_.front()).at("hostaddr"), "192.0.2.1");
-    UEXPECT_THROW(resolver_.Resolve("primary.example", engine::Deadline::FromDuration(utest::kMaxTestWaitTime)),
-                  clients::dns::NotResolvedException);
+    UEXPECT_THROW(
+        resolver_.Resolve("primary.example", engine::Deadline::FromDuration(utest::kMaxTestWaitTime)),
+        clients::dns::NotResolvedException
+    );
 }
 
 TEST(PostgresSvcb, PrivateHintsPreserveTlsHostAndDeduplicateAddresses) {
@@ -357,8 +373,11 @@ TEST(PostgresSvcb, SuffixMatchingRespectsLabelBoundaries) {
 UTEST_F(PostgresSvcbDiscovery, ExplicitSuffixAllowsConfiguredTargetNamespace) {
     pg::DsnList applied;
     pg::detail::SvcbDiscovery discovery{
-        "_postgresql.cluster.test", Bootstrap(), resolver_,
-        [&](const pg::DsnList& dsns) { applied = dsns; }, {"EXAMPLE."}
+        "_postgresql.cluster.test",
+        Bootstrap(),
+        resolver_,
+        [&](const pg::DsnList& dsns) { applied = dsns; },
+        {"EXAMPLE."}
     };
 
     discovery.Refresh();

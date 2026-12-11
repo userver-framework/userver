@@ -33,8 +33,11 @@ UTEST(SvcbResolver, PartialAdditionalDoesNotHideIpv6) {
         if (query.type == Mock::RecordType::kSvcb) {
             return {
                 Mock::MakeSvcbAnswer({1, "primary.example", {}}, 60),
-                {Mock::RecordType::kA, engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.1"), 60,
-                 "primary.example", Mock::DnsAnswer::Section::kAdditional}
+                {Mock::RecordType::kA,
+                 engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.1"),
+                 60,
+                 "primary.example",
+                 Mock::DnsAnswer::Section::kAdditional}
             };
         }
         if (query.type == Mock::RecordType::kAAAA) {
