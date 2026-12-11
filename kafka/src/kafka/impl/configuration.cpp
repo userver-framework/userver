@@ -24,6 +24,8 @@ namespace kafka::impl {
 
 namespace {
 
+constexpr std::string_view kMaskedOptionValue = "*****";
+
 // Redirect librdkafka logs to userver logs.
 // https://docs.confluent.io/platform/current/clients/librdkafka/html/rdkafka_8h.html#a06ade2ca41f32eb82c6f7e3d4acbe19f
 void KafkaLogCallback(const rd_kafka_t*, int level, const char* facility, const char* message) noexcept {
@@ -343,7 +345,7 @@ void Configuration::SetRdKafka(const RdKafkaOptions& rd_kafka_options) {
 
     for (const auto& [option, value] : rd_kafka_options) {
         LOG_WARNING("Setting custom rdkafka option '{}'", option);
-        SetOption(option.c_str(), value.c_str(), value);
+        SetOption(option.c_str(), value.c_str(), kMaskedOptionValue);
     }
 }
 
@@ -420,7 +422,7 @@ void Configuration::SetOption(const char* option, std::uint32_t value) {
 }
 
 void Configuration::SetOption(const char* option, const Secret::SecretType& value) {
-    SetOption(option, value.GetUnderlying().c_str(), "*****");
+    SetOption(option, value.GetUnderlying().c_str(), kMaskedOptionValue);
 }
 
 }  // namespace kafka::impl

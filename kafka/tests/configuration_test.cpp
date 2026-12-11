@@ -1,8 +1,11 @@
 #include <userver/kafka/utest/kafka_fixture.hpp>
 
 #include <optional>
+#include <string>
 
 #include <userver/engine/subprocess/environment_variables.hpp>
+#include <userver/logging/level.hpp>
+#include <userver/utest/log_capture_fixture.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -13,6 +16,7 @@ using namespace std::chrono_literals;
 class ConfigurationTest : public kafka::utest::KafkaCluster {};
 
 using ConfigurationDeathTest = ConfigurationTest;
+using ConfigurationLogTest = utest::LogCaptureFixture<ConfigurationTest>;
 
 }  // namespace
 
@@ -93,6 +97,29 @@ UTEST_F(ConfigurationTest, ProducerNonDefault) {
     EXPECT_EQ(configuration->GetOption("retry.backoff.ms"), "200");
     EXPECT_EQ(configuration->GetOption("retry.backoff.max.ms"), "2000");
     EXPECT_EQ(configuration->GetOption("session.timeout.ms"), "3600000");
+}
+
+UTEST_F(ConfigurationLogTest, CustomOptionValuesAreHidden) {
+    kafka::impl::ProducerConfiguration producer_configuration{};
+    producer_configuration.rd_kafka_options = {
+        {"sasl.password", "test-sasl-secret"},
+        {"ssl.key.password", "test-key-secret"},
+        {"client.id", "custom-client-marker"},
+    };
+
+    const auto configuration = MakeProducerConfiguration("kafka-producer", producer_configuration);
+
+    for (const auto& [option, value] : producer_configuration.rd_kafka_options) {
+        SCOPED_TRACE(option);
+        EXPECT_EQ(configuration.GetOption(option.c_str()), value);
+        const auto masked_logs = GetLogCapture().Filter([&](const utest::LogRecord& record) {
+            const auto& text = record.GetText();
+            return record.GetLevel() == logging::Level::kInfo && text.find(option) != std::string::npos &&
+                   text.find("*****") != std::string::npos;
+        });
+        EXPECT_FALSE(masked_logs.empty());
+        EXPECT_TRUE(GetLogCapture().Filter(value).empty());
+    }
 }
 
 UTEST_F(ConfigurationTest, Consumer) {
