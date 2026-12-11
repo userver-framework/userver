@@ -249,14 +249,20 @@ void SvcbDiscovery::Start(std::string task_name) {
         const auto initial = Prepare();
         apply_(initial);
     }
-    USERVER_NAMESPACE::utils::PeriodicTask::Settings
-        settings{GetRefreshPeriod(), USERVER_NAMESPACE::utils::PeriodicTask::Flags::kChaotic};
+    // Keep retry independent of a previous (possibly hour-long) TTL. Avoid
+    // PeriodicTask jitter here: it is also applied to exception periods.
+    USERVER_NAMESPACE::utils::PeriodicTask::Settings settings{GetRefreshPeriod(), std::chrono::milliseconds{0}};
     settings.exception_period = kRetryPeriod;
     task_.Start(std::move(task_name), settings, [this] {
-        const auto period = Refresh();
+        auto period = std::chrono::milliseconds{kRetryPeriod};
+        try {
+            period = Refresh();
+        } catch (const std::exception& ex) {
+            LOG_LIMITED_WARNING() << "PostgreSQL SVCB refresh failed; keeping last good membership: " << ex;
+        }
         auto settings = task_.GetCurrentSettings();
         settings.period = period;
-        settings.distribution = period / 4;
+        settings.distribution = std::chrono::milliseconds{0};
         task_.SetSettings(settings);
     });
 }
@@ -328,6 +334,9 @@ void SvcbDiscovery::UpdateBootstrap(DsnList bootstrap) {
         applied_ = std::move(dsns);
     }
     bootstrap_ = std::move(bootstrap);
+    if (addresses_pending_ && task_.IsRunning()) {
+        task_.ForceStepAsync();
+    }
 }
 
 }  // namespace storages::postgres::detail

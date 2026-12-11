@@ -160,7 +160,7 @@ namespace components {
 /// avoids switching to the existing one-DSN mode, which assumes a primary.
 ///
 /// Lookups have a one-second deadline. Refreshes follow the RRset TTL (bounded
-/// to 1s..1h, with 25% jitter). DNS errors, empty and unusable responses preserve
+/// to 1s..1h, without jitter). DNS errors, empty and unusable responses preserve
 /// the last good membership, or the bootstrap addresses before the first success;
 /// they are retried after five seconds. This does not bypass the existing SQL
 /// topology-check interval or accelerate primary selection.

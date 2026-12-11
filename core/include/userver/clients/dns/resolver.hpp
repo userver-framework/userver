@@ -53,9 +53,10 @@ public:
     /// a result within the specified deadline.
     AddrVector Resolve(const std::string& name, engine::Deadline deadline);
 
-    /// Queries SVCB records directly from the configured name servers.
+    /// Queries SVCB records through the configured network resolver.
     /// Unlike @ref clients::dns::Resolver::Resolve, this bypasses /etc/hosts and the address cache. The
-    /// caller owns TTL handling. Only records at the requested owner are returned;
+    /// caller owns refresh scheduling using returned TTLs; c-ares may also cache
+    /// responses depending on its version. Only records at the requested owner are returned;
     /// following CNAMEs and AliasMode records is not implemented.
     /// Additional addresses and IP hints are returned only to this caller;
     /// neither populates the shared address cache. Additional may be incomplete.

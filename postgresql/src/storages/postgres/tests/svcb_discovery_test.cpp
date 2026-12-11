@@ -18,6 +18,23 @@
 
 USERVER_NAMESPACE_BEGIN
 
+namespace storages::postgres::detail {
+
+struct SvcbDiscoveryTestPeer {
+    static void SetPreviousLongTtl(SvcbDiscovery& discovery) {
+        auto settings = discovery.task_.GetCurrentSettings();
+        settings.period = std::chrono::hours{1};
+        settings.distribution = std::chrono::minutes{15};
+        discovery.task_.SetSettings(settings);
+    }
+
+    static bool RunStep(SvcbDiscovery& discovery) { return discovery.task_.SynchronizeDebug(); }
+
+    static auto Settings(const SvcbDiscovery& discovery) { return discovery.task_.GetCurrentSettings(); }
+};
+
+}  // namespace storages::postgres::detail
+
 namespace {
 
 namespace pg = storages::postgres;
@@ -230,6 +247,21 @@ UTEST_F(PostgresSvcbDiscovery, FailedLookupKeepsLastGoodMembership) {
 
     EXPECT_EQ(applied_, before);
     EXPECT_EQ(updates_, 1);
+}
+
+UTEST_F(PostgresSvcbDiscovery, FailedPeriodicLookupResetsLongTtlRetry) {
+    discovery_.Start("test-svcb-retry");
+    // Inject the settings produced by a successful long-TTL callback, without
+    // waiting an hour or relying on c-ares's optional query-cache expiration.
+    using Peer = pg::detail::SvcbDiscoveryTestPeer;
+    Peer::SetPreviousLongTtl(discovery_);
+    fail_ = true;
+
+    EXPECT_TRUE(Peer::RunStep(discovery_));
+
+    const auto settings = Peer::Settings(discovery_);
+    EXPECT_EQ(settings.period, std::chrono::seconds{5});
+    EXPECT_EQ(settings.distribution, std::chrono::milliseconds{0});
 }
 
 UTEST_F(PostgresSvcbDiscovery, PrepareDiscoversBeforeClusterConstruction) {

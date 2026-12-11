@@ -46,6 +46,8 @@ public:
     std::chrono::milliseconds Refresh();
 
 private:
+    friend struct SvcbDiscoveryTestPeer;
+
     enum class Phase { kPrepare, kRunning };
 
     std::chrono::milliseconds Refresh(Phase phase);
