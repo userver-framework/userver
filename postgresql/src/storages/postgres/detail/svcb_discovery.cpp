@@ -168,7 +168,8 @@ DsnList MakeSvcbDsnList(
     const Dsn& bootstrap,
     const clients::dns::SvcbResponse& response,
     const std::vector<std::string>& target_suffixes,
-    DsnAddressHints::Entries* address_hints
+    DsnAddressHints::Entries* address_hints,
+    std::chrono::steady_clock::time_point received_at
 ) {
     auto default_port = OptionsFromDsn(bootstrap).port;
     if (default_port.empty()) {
@@ -241,8 +242,10 @@ DsnList MakeSvcbDsnList(
             if (additional != response.additional.end() && additional->second.ttl.count() > 0) {
                 ttl = std::min(ttl, additional->second.ttl);
             }
-            suggestions
-                .emplace(endpoint, DsnAddressHints::Entry{std::move(addresses), engine::Deadline::FromDuration(ttl)});
+            suggestions.emplace(
+                endpoint,
+                DsnAddressHints::Entry{std::move(addresses), engine::Deadline::FromTimePoint(received_at + ttl)}
+            );
         }
     }
     if (address_hints) {
@@ -350,9 +353,10 @@ std::chrono::milliseconds SvcbDiscovery::Refresh() { return Refresh(Phase::kRunn
 
 std::chrono::milliseconds SvcbDiscovery::Refresh(Phase phase) {
     auto response = resolver_.ResolveSvcb(owner_, engine::Deadline::FromDuration(kLookupTimeout));
+    const auto received_at = std::chrono::steady_clock::now();
     std::lock_guard lock{mutex_};
     DsnAddressHints::Entries suggestions;
-    auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response, target_suffixes_, &suggestions);
+    auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response, target_suffixes_, &suggestions, received_at);
     address_hints_->Update(std::move(suggestions));
     if (dsns != applied_) {
         if (phase == Phase::kRunning) {
@@ -361,6 +365,7 @@ std::chrono::milliseconds SvcbDiscovery::Refresh(Phase phase) {
         applied_ = std::move(dsns);
     }
     last_response_ = std::move(response);
+    last_response_time_ = received_at;
     return GetRefreshPeriod();
 }
 
@@ -387,8 +392,22 @@ std::chrono::milliseconds SvcbDiscovery::GetRefreshPeriod() const {
 void SvcbDiscovery::UpdateBootstrap(DsnList bootstrap) {
     ValidateBootstrap(bootstrap);
     std::lock_guard lock{mutex_};
+    DsnAddressHints::Entries suggestions;
     auto dsns =
-        last_response_ ? detail::MakeSvcbDsnList(bootstrap.front(), *last_response_, target_suffixes_) : bootstrap;
+        last_response_
+            ? detail::MakeSvcbDsnList(
+                  bootstrap.front(),
+                  *last_response_,
+                  target_suffixes_,
+                  &suggestions,
+                  last_response_time_
+              )
+            : bootstrap;
+    if (last_response_) {
+        // Re-key addresses before apply opens connections; a secrets update
+        // must not renew TTLs from the cached DNS response.
+        address_hints_->Update(std::move(suggestions));
+    }
     if (dsns != applied_) {
         apply_(dsns);
         applied_ = std::move(dsns);

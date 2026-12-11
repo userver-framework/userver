@@ -24,7 +24,8 @@ DsnList MakeSvcbDsnList(
     const Dsn& bootstrap,
     const clients::dns::SvcbResponse& response,
     const std::vector<std::string>& target_suffixes = {},
-    DsnAddressHints::Entries* address_hints = nullptr
+    DsnAddressHints::Entries* address_hints = nullptr,
+    std::chrono::steady_clock::time_point received_at = std::chrono::steady_clock::now()
 );
 
 class SvcbDiscovery final {
@@ -75,6 +76,7 @@ private:
     DsnList bootstrap_;
     DsnList applied_;
     std::optional<clients::dns::SvcbResponse> last_response_;
+    std::chrono::steady_clock::time_point last_response_time_{};
     const std::shared_ptr<DsnAddressHints> address_hints_{std::make_shared<DsnAddressHints>()};
     bool prepared_{false};
     USERVER_NAMESPACE::utils::PeriodicTask task_;

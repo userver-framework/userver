@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <map>
 #include <memory>
 #include <stdexcept>
@@ -420,6 +421,20 @@ TEST(PostgresSvcb, PrivateHintsPreserveTlsHostAndDeduplicateAddresses) {
     EXPECT_EQ(addresses[1].PrimaryAddressString(), "192.0.2.2");
 }
 
+TEST(PostgresSvcb, PrivateHintsKeepOriginalResponseExpiry) {
+    auto response = Membership();
+    response.records.back().params[4] = std::string{"\xc0\0\2\1", 4};
+    response.additional["replica.example"] =
+        {{engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.3")}, std::chrono::seconds{2}};
+    const auto received_at = std::chrono::steady_clock::now() - std::chrono::hours{1};
+    pg::detail::DsnAddressHints::Entries hints;
+
+    pg::detail::MakeSvcbDsnList(kBootstrap, response, {}, &hints, received_at);
+
+    EXPECT_EQ(hints.at({"primary.example", "6432"}).expires.GetTimePoint(), received_at + response.ttl);
+    EXPECT_EQ(hints.at({"replica.example", "5433"}).expires.GetTimePoint(), received_at + std::chrono::seconds{2});
+}
+
 TEST(PostgresSvcb, SuffixMatchingRespectsLabelBoundaries) {
     auto response = Membership();
     response.records.push_back({2, "badexample", {}});
@@ -530,6 +545,25 @@ UTEST_F(PostgresSvcbDiscovery, SecretsUpdatePreservesDiscoveredAddresses) {
     discovery_.UpdateBootstrap(Bootstrap(rotated));
 
     EXPECT_EQ(applied_, pg::detail::MakeSvcbDsnList(rotated, response_));
+    EXPECT_EQ(updates_, 2);
+}
+
+UTEST_F(PostgresSvcbDiscovery, SecretsPortUpdatePreservesPrivateHints) {
+    wire_ttl_ = 60;
+    response_.records.front().params[4] = std::string{"\xc0\0\2\3", 4};
+    discovery_.Refresh();
+    const pg::Dsn rotated{
+        "host=new-bootstrap.example port=6434 dbname=app user=alice password=rotated sslmode=verify-full"
+    };
+
+    discovery_.UpdateBootstrap(Bootstrap(rotated));
+
+    EXPECT_EQ(pg::GetHostPort(applied_.front()), "primary.example:6432");
+    EXPECT_EQ(pg::GetHostPort(applied_.back()), "replica.example:6434");
+    const auto resolved =
+        discovery_.GetAddressHints()
+            ->Resolve(applied_.back(), resolver_, engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
+    EXPECT_EQ(ReadOptions(resolved).at("hostaddr"), "192.0.2.3");
     EXPECT_EQ(updates_, 2);
 }
 #endif
