@@ -156,15 +156,11 @@ protected:
 
         EXPECT_FALSE(result.AsSingleRow<bool>());
         EXPECT_EQ(pg::OptionsFromDsn(discovered.front()).host, "node-0.svcb.test");
-        if (source == AddressSource::kAdditional) {
-            EXPECT_EQ(address_queries, 0);
-        } else {
-            EXPECT_TRUE(address_query.WaitForEventFor(utest::kMaxTestWaitTime));
-        }
+        EXPECT_TRUE(address_query.WaitForEventFor(utest::kMaxTestWaitTime));
     }
 };
 
-UTEST_F(PostgreSvcbCluster, ConnectUsingAdditionalWithoutAddressQueries) { CheckDiscovery(AddressSource::kAdditional); }
+UTEST_F(PostgreSvcbCluster, ConnectUsingAdditionalWhenAddressQueriesFail) { CheckDiscovery(AddressSource::kAdditional); }
 
 UTEST_F(PostgreSvcbCluster, ConnectUsingHintsWhenAddressQueriesFail) { CheckDiscovery(AddressSource::kHints); }
 

@@ -169,8 +169,12 @@ DsnList MakeSvcbDsnList(
             }
             port = std::to_string(ReadUint16(it->second));
         }
+        auto hints = ReadAddressHints(record);
+        const auto additional = response.additional.find(*host);
+        if (additional != response.additional.end() && additional->second.ttl.count() > 0) {
+            hints = additional->second.addrs;
+        }
         auto& addresses = endpoints[{std::move(*host), std::move(port)}];
-        const auto hints = ReadAddressHints(record);
         addresses.insert(addresses.end(), hints.begin(), hints.end());
     }
     // A one-host DSN list selects the existing Standalone implementation, which
@@ -278,11 +282,19 @@ std::chrono::milliseconds SvcbDiscovery::GetRefreshPeriod() const {
     if (!last_response_) {
         return kRetryPeriod;
     }
-    const auto period = std::clamp(
+    auto period = std::clamp(
         std::chrono::milliseconds{last_response_->ttl},
         std::chrono::milliseconds{1000},
         std::chrono::milliseconds{std::chrono::hours{1}}
     );
+    if (addresses_pending_) {
+        for (const auto& [target, addresses] : last_response_->additional) {
+            static_cast<void>(target);
+            if (addresses.ttl.count() > 0) {
+                period = std::min(period, std::chrono::milliseconds{addresses.ttl});
+            }
+        }
+    }
     return addresses_pending_ ? std::min(period, std::chrono::milliseconds{kRetryPeriod}) : period;
 }
 

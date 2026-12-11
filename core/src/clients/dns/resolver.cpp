@@ -4,10 +4,6 @@
 #include <netinet/in.h>
 #include <cctype>
 #include <chrono>
-#include <cstdint>
-#include <cstring>
-#include <map>
-#include <mutex>
 #include <string_view>
 
 #include <clients/dns/file_resolver.hpp>
@@ -24,7 +20,6 @@
 #include <userver/utils/mock_now.hpp>
 #include <userver/utils/resource_scopes.hpp>
 #include <userver/utils/statistics/storage.hpp>
-#include <userver/utils/text_light.hpp>
 #include <userver/utils/zstring_view.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -165,8 +160,6 @@ public:
     NetCacheResult QueryNetCache(const std::string& name);
 
     SvcbResponse ResolveSvcb(const std::string& name, engine::Deadline deadline);
-
-    void CacheSvcbAddresses(const SvcbResponse& response);
 
     auto GetUpdateMutex(const std::string& name);
     void AccountNetUpdateFailure();
@@ -475,33 +468,11 @@ SvcbResponse Resolver::Impl::ResolveSvcb(const std::string& name, engine::Deadli
             throw NotResolvedException{"SVCB lookup timed out or was cancelled"};
         }
         auto response = future.get();
-        CacheSvcbAddresses(response);
         ++source_counters_.network;
         return response;
     } catch (const ResolverException&) {
         ++source_counters_.network_failure;
         throw;
-    }
-}
-
-void Resolver::Impl::CacheSvcbAddresses(const SvcbResponse& response) {
-    if (net_cache_max_reply_ttl_.count() <= 0) {
-        return;
-    }
-    for (const auto& [name, addresses] : response.additional) {
-        auto mutex = GetUpdateMutex(name);
-        std::unique_lock lock{mutex, std::try_to_lock};
-        if (!lock) {
-            continue;
-        }
-        const auto cached = net_cache_.Get(name);
-        if (cached && !cached->is_failure && !cached->addrs.empty()) {
-            continue;
-        }
-        const auto ttl = std::min<std::chrono::milliseconds>(addresses.ttl, net_cache_max_reply_ttl_);
-        if (ttl.count() > 0) {
-            net_cache_.Put(name, NetCacheEntry{addresses.addrs, utils::datetime::MockSteadyNow() + ttl});
-        }
     }
 }
 

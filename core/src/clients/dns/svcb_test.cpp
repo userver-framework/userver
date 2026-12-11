@@ -9,7 +9,6 @@
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/utest/dns_server_mock.hpp>
 #include <userver/utest/utest.hpp>
-#include <userver/utils/mock_now.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -29,6 +28,30 @@ auto MakeResolver(const Mock& mock) {
 }  // namespace
 
 #if ARES_VERSION >= 0x011c00
+UTEST(SvcbResolver, PartialAdditionalDoesNotHideIpv6) {
+    Mock mock{[](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
+        if (query.type == Mock::RecordType::kSvcb) {
+            return {
+                Mock::MakeSvcbAnswer({1, "primary.example", {}}, 60),
+                {Mock::RecordType::kA, engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.1"), 60,
+                 "primary.example", Mock::DnsAnswer::Section::kAdditional}
+            };
+        }
+        if (query.type == Mock::RecordType::kAAAA) {
+            return {{query.type, engine::io::Sockaddr::MakeIPSocketAddress("2001:db8::1"), 60}};
+        }
+        return {};
+    }};
+    auto resolver = MakeResolver(mock);
+    const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+    resolver->ResolveSvcb("_postgresql.cluster.example", deadline);
+
+    const auto addrs = resolver->Resolve("primary.example", deadline);
+
+    ASSERT_EQ(addrs.size(), 1);
+    EXPECT_EQ(addrs.front().PrimaryAddressString(), "2001:db8::1");
+}
+
 UTEST(SvcbResolver, HintsDoNotPopulateSharedAddressCache) {
     Mock mock{[](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
         if (query.type == Mock::RecordType::kSvcb) {
@@ -49,7 +72,7 @@ UTEST(SvcbResolver, HintsDoNotPopulateSharedAddressCache) {
     EXPECT_EQ(addrs.front().PrimaryAddressString(), "192.0.2.9");
 }
 
-UTEST(SvcbResolver, AdditionalAddressesAvoidAddressQueries) {
+UTEST(SvcbResolver, AdditionalAddressesAreReturnedToTheConsumer) {
     std::atomic<int> queries{0};
     Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
         ++queries;
@@ -77,7 +100,7 @@ UTEST(SvcbResolver, AdditionalAddressesAvoidAddressQueries) {
     const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
 
     const auto response = resolver->ResolveSvcb("_postgresql.cluster.example", deadline);
-    const auto addrs = resolver->Resolve("primary.example", deadline);
+    const auto& addrs = response.additional.at("primary.example").addrs;
 
     ASSERT_EQ(addrs.size(), 2);
     EXPECT_EQ(addrs[0].PrimaryAddressString(), "2001:db8::1");
@@ -200,33 +223,6 @@ UTEST(SvcbResolver, MissingAddressesUseNormalResolution) {
     ASSERT_EQ(addrs.size(), 1);
     EXPECT_EQ(addrs.front().PrimaryAddressString(), "192.0.2.1");
     EXPECT_GT(address_queries, 0);
-}
-
-UTEST(SvcbResolver, AdditionalAddressesKeepTheirOwnTtl) {
-    Mock mock{[](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
-        if (query.type == Mock::RecordType::kSvcb) {
-            return {
-                Mock::MakeSvcbAnswer({1, "primary.example", {}}, 60),
-                {Mock::RecordType::kA,
-                 engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.1"),
-                 30,
-                 "primary.example",
-                 Mock::DnsAnswer::Section::kAdditional}
-            };
-        }
-        throw std::runtime_error{"SERVFAIL"};
-    }};
-    auto resolver = MakeResolver(mock);
-    utils::datetime::MockNowSet({});
-    const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
-    resolver->ResolveSvcb("_postgresql.cluster.example", deadline);
-    resolver->Resolve("primary.example", deadline);
-    EXPECT_EQ(resolver->GetLookupSourceCounters().cached_stale.Load(), 0);
-
-    utils::datetime::MockSleep(std::chrono::seconds{31});
-    resolver->Resolve("primary.example", deadline);
-
-    EXPECT_EQ(resolver->GetLookupSourceCounters().cached_stale.Load(), 1);
 }
 
 UTEST(SvcbResolver, RecordsAndMinimumTtl) {

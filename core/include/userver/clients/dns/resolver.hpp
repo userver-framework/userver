@@ -57,9 +57,8 @@ public:
     /// Unlike @ref clients::dns::Resolver::Resolve, this bypasses /etc/hosts and the address cache. The
     /// caller owns TTL handling. Only records at the requested owner are returned;
     /// following CNAMEs and AliasMode records is not implemented.
-    /// Target addresses in Additional populate the address cache with their TTL.
-    /// IP hints are returned as SvcParams for the caller; they never populate
-    /// the shared address cache.
+    /// Additional addresses and IP hints are returned only to this caller;
+    /// neither populates the shared address cache. Additional may be incomplete.
     /// @throws clients::dns::InvalidConfigException when built with c-ares older than 1.28.
     /// @throws clients::dns::NotResolvedException on DNS errors, an empty RRset or deadline expiry.
     SvcbResponse ResolveSvcb(const std::string& name, engine::Deadline deadline);

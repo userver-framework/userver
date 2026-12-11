@@ -149,9 +149,9 @@ namespace components {
 /// Candidates have canonical hostname/port order. Priority is not a primary hint
 /// or a split-brain tie-breaker in this draft. Unknown optional metadata is ignored.
 /// Supports `port` (defaulting to the bootstrap port or 5432), `ipv4hint` and
-/// `ipv6hint`. Additional A/AAAA avoid separate address queries while fresh;
-/// hints permit immediate connection with A/AAAA verification in background.
-/// Hints are private to the discovered DSNs, never inserted into the shared DNS
+/// `ipv6hint`. Additional A/AAAA and hints permit immediate connection while
+/// ordinary A/AAAA resolution verifies the potentially incomplete suggestions.
+/// Suggestions are private to discovered DSNs, never inserted into the shared DNS
 /// cache. While hints remain unverified, discovery retries within five seconds.
 /// Existing known addresses take precedence over hints. FQDNs remain in the DSNs
 /// for TLS verification. Unsupported mandatory parameters, ALPN and ECH records
