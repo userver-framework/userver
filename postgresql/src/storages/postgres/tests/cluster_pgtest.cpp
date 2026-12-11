@@ -143,7 +143,7 @@ protected:
         pg::DsnList discovered;
         pg::detail::SvcbDiscovery discovery{
             "_postgresql.svcb.test",
-            {backends.front()},
+            backends,
             resolver,
             [&](const pg::DsnList& dsns) { discovered = dsns; }
         };

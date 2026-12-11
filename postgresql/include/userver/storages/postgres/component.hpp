@@ -131,7 +131,9 @@ namespace components {
 /// Set `dns-svcb-names` to one SVCB owner name per shard to discover cluster
 /// membership, for example `_postgresql.cluster.example.com`. Requires the async
 /// DNS resolver and c-ares >= 1.28; older versions remain supported without this
-/// option. The initial DSNs are bootstrap addresses and must have identical
+/// option. Each shard requires at least two bootstrap DSNs, preventing the
+/// existing single-DSN mode from assuming a primary during DNS failures.
+/// The initial DSNs must have identical
 /// non-endpoint options within each shard. Their credentials, database and TLS
 /// settings from the first DSN are preserved, including on secdist updates.
 /// Stale `hostaddr` values are removed. Hostname verification, when enabled,

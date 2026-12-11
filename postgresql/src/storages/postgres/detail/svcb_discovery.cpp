@@ -120,8 +120,10 @@ std::optional<std::string> NormalizeHost(std::string host) {
 }
 
 void ValidateBootstrap(const DsnList& bootstrap) {
-    if (bootstrap.empty()) {
-        throw clients::dns::InvalidConfigException{"SVCB discovery needs a bootstrap DSN"};
+    if (bootstrap.size() < 2) {
+        throw clients::dns::InvalidConfigException{
+            "dns-svcb-names requires at least two bootstrap DSNs to avoid Standalone mode"
+        };
     }
     const auto expected = detail::WithEndpoint(bootstrap.front(), "bootstrap.invalid", "5432");
     for (const auto& dsn : bootstrap) {

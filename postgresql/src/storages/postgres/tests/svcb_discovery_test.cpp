@@ -27,6 +27,10 @@ using Mock = utest::DnsServerMock;
 
 const pg::Dsn kBootstrap{"host=bootstrap.example port=5433 dbname=app user=alice password=secret"};
 
+pg::DsnList Bootstrap(const pg::Dsn& first = kBootstrap) {
+    return {first, pg::detail::WithEndpoint(first, "standby-bootstrap.example", "5433")};
+}
+
 Response Membership() {
     return {
         {{2, "replica.example", {}}, {1, "primary.example", {{3, std::string{"\x19\x20", 2}}}}},
@@ -194,7 +198,7 @@ protected:
               return result;
           }),
           resolver_(engine::current_task::GetTaskProcessor(), MakeConfig()),
-          discovery_("_postgresql.example", {kBootstrap}, resolver_, [this](const pg::DsnList& dsns) {
+          discovery_("_postgresql.example", Bootstrap(), resolver_, [this](const pg::DsnList& dsns) {
               applied_ = dsns;
               ++updates_;
           }) {}
@@ -235,6 +239,21 @@ UTEST_F(PostgresSvcbDiscovery, PrepareDiscoversBeforeClusterConstruction) {
     EXPECT_EQ(updates_, 0);
     discovery_.Start("test-svcb-prepared");
     EXPECT_EQ(updates_, 0);
+}
+
+UTEST_F(PostgresSvcbDiscovery, SingleBootstrapIsRejectedBeforeClusterConstruction) {
+    UEXPECT_THROW((pg::detail::SvcbDiscovery{
+        "_postgresql.example", {kBootstrap}, resolver_, [](const pg::DsnList&) {}
+    }), clients::dns::InvalidConfigException);
+}
+
+UTEST_F(PostgresSvcbDiscovery, SingleBootstrapUpdateKeepsLastGoodMembership) {
+    discovery_.Refresh();
+    const auto before = applied_;
+
+    UEXPECT_THROW(discovery_.UpdateBootstrap({kBootstrap}), clients::dns::InvalidConfigException);
+
+    EXPECT_EQ(applied_, before);
 }
 
 UTEST_F(PostgresSvcbDiscovery, OutsideTargetKeepsLastGoodMembership) {
@@ -278,7 +297,7 @@ TEST(PostgresSvcb, SuffixMatchingRespectsLabelBoundaries) {
 UTEST_F(PostgresSvcbDiscovery, ExplicitSuffixAllowsConfiguredTargetNamespace) {
     pg::DsnList applied;
     pg::detail::SvcbDiscovery discovery{
-        "_postgresql.cluster.test", {kBootstrap}, resolver_,
+        "_postgresql.cluster.test", Bootstrap(), resolver_,
         [&](const pg::DsnList& dsns) { applied = dsns; }, {"EXAMPLE."}
     };
 
@@ -311,7 +330,7 @@ UTEST_F(PostgresSvcbDiscovery, SecretsUpdatePreservesDiscoveredAddresses) {
         "host=new-bootstrap.example port=5433 dbname=app user=alice password=rotated sslmode=verify-full"
     };
 
-    discovery_.UpdateBootstrap({rotated});
+    discovery_.UpdateBootstrap(Bootstrap(rotated));
 
     EXPECT_EQ(applied_, pg::detail::MakeSvcbDsnList(rotated, response_));
     EXPECT_EQ(updates_, 2);
