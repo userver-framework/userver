@@ -9,7 +9,7 @@
             <a
               href="de/d6a/md_en_2index.html"
               class="info__logo"
-              title="Сlick on me to go to the documentation 😉"
+              title="Click on me to go to the documentation 😉"
               id="landing_logo_id"
             ></a>
           </div>

@@ -1301,12 +1301,6 @@ html.dark-mode page-feedback-popup {
   box-shadow: 0 6px 10px 0 rgba(128, 128, 128, 0.1);
 }
 
-@media (hover: hover) and (prefers-color-scheme: dark) {
-  page-feedback>input:hover {
-    filter: brightness(0.7);
-  }
-}
-
 @media (hover: hover) {
   page-feedback>input:hover {
     filter: brightness(2.5);
