@@ -1,10 +1,13 @@
 #include <storages/postgres/tests/util_pgtest.hpp>
 
 #include <ares_version.h>
-#include <atomic>
+#include <libpq-fe.h>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 
@@ -23,6 +26,7 @@
 #include <userver/storages/postgres/utest/cluster_local.hpp>
 #include <userver/utils/statistics/metrics_storage.hpp>
 #include <userver/utils/trx_tracker.hpp>
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -92,6 +96,27 @@ class PostgreSvcbCluster : public PostgreSQLBase {
 protected:
     enum class AddressSource { kAdditional, kHints, kNamesOnly };
 
+    clients::dns::AddrVector ResolveBackend(const pg::Dsn& dsn, clients::dns::Resolver& resolver) {
+        const auto resolved = pg::ResolveDsnHostaddrs(dsn, resolver, MakeDeadline());
+        char* error = nullptr;
+        const std::unique_ptr<PQconninfoOption, decltype(&PQconninfoFree)> options{
+            PQconninfoParse(resolved.GetUnderlying().c_str(), &error), &PQconninfoFree
+        };
+        const std::unique_ptr<char, decltype(&PQfreemem)> error_holder{error, &PQfreemem};
+        if (!options) {
+            throw std::runtime_error{"Cannot parse the PostgreSQL test DSN"};
+        }
+        clients::dns::AddrVector result;
+        for (auto* opt = options.get(); opt->keyword; ++opt) {
+            if (std::string_view{opt->keyword} == "hostaddr" && opt->val) {
+                for (const auto& address : utils::text::Split(opt->val, ",")) {
+                    result.push_back(engine::io::Sockaddr::MakeIPSocketAddress(address));
+                }
+            }
+        }
+        return result;
+    }
+
     void CheckDiscovery(AddressSource source) {
         using Mock = utest::DnsServerMock;
         auto backends = GetDsnListFromEnv();
@@ -99,41 +124,59 @@ protected:
             backends.push_back(backends.front());
         }
         Mock::DnsAnswerVector answers;
+        clients::dns::Resolver bootstrap_resolver{GetTaskProcessor(), ::userver::static_config::DnsClient{}};
+        std::map<std::string, clients::dns::AddrVector> targets;
         for (std::size_t i = 0; i < backends.size(); ++i) {
             const auto target = "node-" + std::to_string(i) + ".svcb.test";
+            const auto host = pg::OptionsFromDsn(backends[i]).host;
+            if (host.starts_with('/') || host.starts_with('@')) {
+                GTEST_SKIP() << "SVCB DNS tests require a TCP PostgreSQL test DSN";
+            }
+            const auto addresses = ResolveBackend(backends[i], bootstrap_resolver);
+            if (addresses.empty()) {
+                GTEST_SKIP() << "The PostgreSQL test DSN has no TCP addresses";
+            }
+            targets.emplace(target, addresses);
             const auto port_string = pg::OptionsFromDsn(backends[i]).port;
             const auto port = static_cast<std::uint16_t>(port_string.empty() ? 5432 : std::stoi(port_string));
             clients::dns::SvcbRecord record{static_cast<std::uint16_t>(i == 1 ? 1 : 2), target, {}};
             record.params[3] = {static_cast<char>(port >> 8), static_cast<char>(port)};
-            if (source == AddressSource::kHints) {
-                record.params[4] = std::string{"\x7f\0\0\1", 4};
+            for (const auto& address : addresses) {
+                const auto ipv4 = address.Domain() == engine::io::AddrDomain::kInet;
+                if (source == AddressSource::kHints) {
+                    if (ipv4) {
+                        const auto& raw = address.As<sockaddr_in>()->sin_addr;
+                        record.params[4].append(reinterpret_cast<const char*>(&raw), sizeof(raw));
+                    } else {
+                        const auto& raw = address.As<sockaddr_in6>()->sin6_addr;
+                        record.params[6].append(reinterpret_cast<const char*>(&raw), sizeof(raw));
+                    }
+                }
+                if (source == AddressSource::kAdditional) {
+                    answers.push_back({ipv4 ? Mock::RecordType::kA : Mock::RecordType::kAAAA,
+                        address, 60, target, Mock::DnsAnswer::Section::kAdditional});
+                }
             }
             answers.push_back(Mock::MakeSvcbAnswer(record, 60));
-            if (source == AddressSource::kAdditional) {
-                answers.push_back(
-                    {Mock::RecordType::kA,
-                     engine::io::Sockaddr::MakeIPv4LoopbackAddress(),
-                     60,
-                     target,
-                     Mock::DnsAnswer::Section::kAdditional}
-                );
-            }
         }
-        std::atomic<int> address_queries{0};
         engine::SingleConsumerEvent address_query;
         Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
             if (query.type == Mock::RecordType::kSvcb) {
                 return answers;
             }
-            ++address_queries;
             address_query.Send();
             if (source != AddressSource::kNamesOnly) {
                 throw std::runtime_error{"Address queries are unavailable"};
             }
-            if (query.type == Mock::RecordType::kA) {
-                return {{query.type, engine::io::Sockaddr::MakeIPv4LoopbackAddress(), 60}};
+            Mock::DnsAnswerVector result;
+            for (const auto& address : targets.at(query.name)) {
+                const auto type = address.Domain() == engine::io::AddrDomain::kInet
+                    ? Mock::RecordType::kA : Mock::RecordType::kAAAA;
+                if (query.type == type) {
+                    result.push_back({type, address, 60});
+                }
             }
-            return {};
+            return result;
         }};
         ::userver::static_config::DnsClient config;
         config.hosts_file_path = "/dev/null";
