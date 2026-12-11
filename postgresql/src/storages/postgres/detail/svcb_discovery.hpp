@@ -4,6 +4,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include <userver/clients/dns/resolver_fwd.hpp>
 #include <userver/clients/dns/svcb.hpp>
@@ -17,13 +18,20 @@ namespace storages::postgres::detail {
 
 // Experimental PostgreSQL binding: all compatible ServiceMode records describe
 // cluster membership; priority is not used for role selection or ordering.
-DsnList MakeSvcbDsnList(const Dsn& bootstrap, const clients::dns::SvcbResponse& response);
+DsnList MakeSvcbDsnList(
+    const Dsn& bootstrap,
+    const clients::dns::SvcbResponse& response,
+    const std::vector<std::string>& target_suffixes = {}
+);
 
 class SvcbDiscovery final {
 public:
     using Apply = std::function<void(const DsnList&)>;
 
-    SvcbDiscovery(std::string owner, DsnList bootstrap, clients::dns::Resolver& resolver, Apply apply);
+    SvcbDiscovery(
+        std::string owner, DsnList bootstrap, clients::dns::Resolver& resolver, Apply apply,
+        std::vector<std::string> target_suffixes = {}
+    );
     ~SvcbDiscovery();
 
     void Start(std::string task_name);
@@ -36,6 +44,7 @@ public:
 
 private:
     const std::string owner_;
+    std::vector<std::string> target_suffixes_;
     clients::dns::Resolver& resolver_;
     const Apply apply_;
     engine::Mutex mutex_;

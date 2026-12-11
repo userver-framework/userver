@@ -203,7 +203,8 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
             owner,
             std::move(cluster_desc[shard]),
             *resolver,
-            [&cluster = *database_->clusters_[shard]](const pg::DsnList& dsns) { cluster.SetDsnList(dsns); }
+            [&cluster = *database_->clusters_[shard]](const pg::DsnList& dsns) { cluster.SetDsnList(dsns); },
+            config["dns-svcb-target-suffixes"].As<std::vector<std::string>>({})
         );
         discovery->Start(name_ + "/svcb/" + std::to_string(shard));
         svcb_discovery_.push_back(std::move(discovery));

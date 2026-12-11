@@ -105,7 +105,10 @@ void ValidateBootstrap(const DsnList& bootstrap) {
 
 }  // namespace
 
-DsnList MakeSvcbDsnList(const Dsn& bootstrap, const clients::dns::SvcbResponse& response) {
+DsnList MakeSvcbDsnList(
+    const Dsn& bootstrap, const clients::dns::SvcbResponse& response,
+    const std::vector<std::string>& target_suffixes
+) {
     auto default_port = OptionsFromDsn(bootstrap).port;
     if (default_port.empty()) {
         default_port = "5432";
@@ -123,6 +126,11 @@ DsnList MakeSvcbDsnList(const Dsn& bootstrap, const clients::dns::SvcbResponse& 
         auto host = NormalizeHost(record.target);
         if (!host) {
             continue;
+        }
+        if (!target_suffixes.empty() && std::none_of(target_suffixes.begin(), target_suffixes.end(), [&](const auto& suffix) {
+                return *host == suffix || host->ends_with('.' + suffix);
+            })) {
+            throw clients::dns::NotResolvedException{"SVCB target is outside dns-svcb-target-suffixes"};
         }
         auto port = default_port;
         if (const auto it = record.params.find(kPort); it != record.params.end()) {
@@ -146,8 +154,12 @@ DsnList MakeSvcbDsnList(const Dsn& bootstrap, const clients::dns::SvcbResponse& 
     return result;
 }
 
-SvcbDiscovery::SvcbDiscovery(std::string owner, DsnList bootstrap, clients::dns::Resolver& resolver, Apply apply)
+SvcbDiscovery::SvcbDiscovery(
+    std::string owner, DsnList bootstrap, clients::dns::Resolver& resolver, Apply apply,
+    std::vector<std::string> target_suffixes
+)
     : owner_(std::move(owner)),
+      target_suffixes_(std::move(target_suffixes)),
       resolver_(resolver),
       apply_(std::move(apply)),
       bootstrap_(std::move(bootstrap)),
@@ -156,6 +168,20 @@ SvcbDiscovery::SvcbDiscovery(std::string owner, DsnList bootstrap, clients::dns:
         throw clients::dns::InvalidConfigException{"dns-svcb-names entries must not be empty"};
     }
     ValidateBootstrap(bootstrap_);
+    if (target_suffixes_.empty()) {
+        const auto dot = owner_.find('.');
+        if (dot == std::string::npos) {
+            throw clients::dns::InvalidConfigException{"SVCB owner needs a parent domain or dns-svcb-target-suffixes"};
+        }
+        target_suffixes_.push_back(owner_.substr(dot + 1));
+    }
+    for (auto& suffix : target_suffixes_) {
+        auto normalized = NormalizeHost(suffix);
+        if (!normalized) {
+            throw clients::dns::InvalidConfigException{"Invalid dns-svcb-target-suffixes entry"};
+        }
+        suffix = std::move(*normalized);
+    }
 }
 
 SvcbDiscovery::~SvcbDiscovery() { task_.Stop(); }
@@ -184,7 +210,7 @@ void SvcbDiscovery::Start(std::string task_name) {
 std::chrono::milliseconds SvcbDiscovery::Refresh() {
     auto response = resolver_.ResolveSvcb(owner_, engine::Deadline::FromDuration(kLookupTimeout));
     std::lock_guard lock{mutex_};
-    auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response);
+    auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response, target_suffixes_);
     if (dsns != applied_) {
         apply_(dsns);
         applied_ = std::move(dsns);
@@ -200,7 +226,7 @@ std::chrono::milliseconds SvcbDiscovery::Refresh() {
 void SvcbDiscovery::UpdateBootstrap(DsnList bootstrap) {
     ValidateBootstrap(bootstrap);
     std::lock_guard lock{mutex_};
-    auto dsns = last_response_ ? detail::MakeSvcbDsnList(bootstrap.front(), *last_response_) : bootstrap;
+    auto dsns = last_response_ ? detail::MakeSvcbDsnList(bootstrap.front(), *last_response_, target_suffixes_) : bootstrap;
     if (dsns != applied_) {
         apply_(dsns);
         applied_ = std::move(dsns);

@@ -192,7 +192,7 @@ protected:
               return result;
           }),
           resolver_(engine::current_task::GetTaskProcessor(), MakeConfig()),
-          discovery_("_postgresql.cluster.example", {kBootstrap}, resolver_, [this](const pg::DsnList& dsns) {
+          discovery_("_postgresql.example", {kBootstrap}, resolver_, [this](const pg::DsnList& dsns) {
               applied_ = dsns;
               ++updates_;
           }) {}
@@ -207,7 +207,7 @@ protected:
 
     std::atomic<bool> fail_{false};
     std::atomic<bool> empty_{false};
-    const Response response_{Membership()};
+    Response response_{Membership()};
     Mock mock_;
     clients::dns::Resolver resolver_;
     pg::DsnList applied_;
@@ -224,6 +224,36 @@ UTEST_F(PostgresSvcbDiscovery, FailedLookupKeepsLastGoodMembership) {
 
     EXPECT_EQ(applied_, before);
     EXPECT_EQ(updates_, 1);
+}
+
+UTEST_F(PostgresSvcbDiscovery, OutsideTargetKeepsLastGoodMembership) {
+    discovery_.Refresh();
+    const auto before = applied_;
+    response_.records.push_back({2, "outside.example.evil", {}});
+
+    UEXPECT_THROW(discovery_.Refresh(), clients::dns::NotResolvedException);
+
+    EXPECT_EQ(applied_, before);
+    EXPECT_EQ(updates_, 1);
+}
+
+TEST(PostgresSvcb, SuffixMatchingRespectsLabelBoundaries) {
+    auto response = Membership();
+    response.records.push_back({2, "badexample", {}});
+
+    EXPECT_THROW(pg::detail::MakeSvcbDsnList(kBootstrap, response, {"example"}), clients::dns::NotResolvedException);
+}
+
+UTEST_F(PostgresSvcbDiscovery, ExplicitSuffixAllowsConfiguredTargetNamespace) {
+    pg::DsnList applied;
+    pg::detail::SvcbDiscovery discovery{
+        "_postgresql.cluster.test", {kBootstrap}, resolver_,
+        [&](const pg::DsnList& dsns) { applied = dsns; }, {"EXAMPLE."}
+    };
+
+    discovery.Refresh();
+
+    EXPECT_EQ(applied, pg::detail::MakeSvcbDsnList(kBootstrap, Membership()));
 }
 
 UTEST_F(PostgresSvcbDiscovery, EmptyAnswerKeepsLastGoodMembership) {

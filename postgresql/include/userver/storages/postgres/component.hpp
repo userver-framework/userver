@@ -135,7 +135,11 @@ namespace components {
 /// non-endpoint options within each shard. Their credentials, database and TLS
 /// settings from the first DSN are preserved, including on secdist updates.
 /// Stale `hostaddr` values are removed. Hostname verification, when enabled,
-/// uses the advertised targets. Use trusted DNS and authenticated connections.
+/// uses only targets within `dns-svcb-target-suffixes`; the default is the parent
+/// domain of each SVCB owner. Matching is case-insensitive at label boundaries.
+/// This experimental binding delegates identity to the allowed target namespace,
+/// not the RFC 9460 original-service TLS identity. Trust DNS and all allowed
+/// suffixes; do not use a shared suffix to isolate mutually untrusted tenants.
 ///
 /// This experimental PostgreSQL binding uses all compatible ServiceMode records
 /// as members, not just the lowest priority. Roles, replication lag and RTT are

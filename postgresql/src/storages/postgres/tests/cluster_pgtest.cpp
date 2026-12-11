@@ -142,7 +142,7 @@ protected:
         clients::dns::Resolver resolver{GetTaskProcessor(), config};
         pg::DsnList discovered;
         pg::detail::SvcbDiscovery discovery{
-            "_postgresql.cluster.svcb.test",
+            "_postgresql.svcb.test",
             {backends.front()},
             resolver,
             [&](const pg::DsnList& dsns) { discovered = dsns; }

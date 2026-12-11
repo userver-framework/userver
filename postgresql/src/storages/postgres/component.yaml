@@ -67,6 +67,14 @@ properties:
         default: []
         items:
             type: string
+    dns-svcb-target-suffixes:
+        type: array
+        description: |
+            Trusted DNS suffixes for SVCB targets, with label-boundary matching.
+            Empty uses the parent domain of each SVCB owner. Only used with dns-svcb-names.
+        default: []
+        items:
+            type: string
     persistent-prepared-statements:
         type: boolean
         description: cache prepared statements or not
