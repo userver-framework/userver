@@ -71,7 +71,8 @@ properties:
         type: array
         description: |
             Trusted DNS suffixes for SVCB targets, with label-boundary matching.
-            Empty uses the parent domain of each SVCB owner. Only used with dns-svcb-names.
+            Empty uses the owner domain without leading service labels (e.g. _5432._postgresql).
+            Only used with dns-svcb-names.
         default: []
         items:
             type: string

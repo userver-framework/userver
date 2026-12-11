@@ -442,6 +442,17 @@ UTEST_F(PostgresSvcbDiscovery, ExplicitSuffixAllowsConfiguredTargetNamespace) {
     EXPECT_EQ(applied, pg::detail::MakeSvcbDsnList(kBootstrap, Membership()));
 }
 
+UTEST_F(PostgresSvcbDiscovery, DefaultSuffixSkipsAllLeadingServiceLabels) {
+    pg::DsnList applied;
+    pg::detail::SvcbDiscovery discovery{
+        "_5432._postgresql.example", Bootstrap(), resolver_, [&](const pg::DsnList& dsns) { applied = dsns; }
+    };
+
+    discovery.Refresh();
+
+    EXPECT_EQ(applied, pg::detail::MakeSvcbDsnList(kBootstrap, Membership()));
+}
+
 UTEST_F(PostgresSvcbDiscovery, EmptyAnswerKeepsLastGoodMembership) {
     discovery_.Refresh();
     const auto before = applied_;

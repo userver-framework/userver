@@ -269,11 +269,17 @@ SvcbDiscovery::SvcbDiscovery(
     }
     ValidateBootstrap(bootstrap_);
     if (target_suffixes_.empty()) {
-        const auto dot = owner_.find('.');
-        if (dot == std::string::npos) {
-            throw clients::dns::InvalidConfigException{"SVCB owner needs a parent domain or dns-svcb-target-suffixes"};
-        }
-        target_suffixes_.push_back(owner_.substr(dot + 1));
+        std::string_view suffix{owner_};
+        do {
+            const auto dot = suffix.find('.');
+            if (dot == std::string_view::npos) {
+                throw clients::dns::InvalidConfigException{
+                    "SVCB owner needs a parent domain or dns-svcb-target-suffixes"
+                };
+            }
+            suffix.remove_prefix(dot + 1);
+        } while (suffix.starts_with('_'));
+        target_suffixes_.emplace_back(suffix);
     }
     for (auto& suffix : target_suffixes_) {
         auto normalized = NormalizeHost(suffix);

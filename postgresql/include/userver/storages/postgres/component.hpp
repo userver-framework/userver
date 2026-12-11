@@ -138,7 +138,8 @@ namespace components {
 /// settings from the first DSN are preserved, including on secdist updates.
 /// Stale `hostaddr` values are removed. Hostname verification, when enabled,
 /// uses only targets within `dns-svcb-target-suffixes`; the default is the parent
-/// domain of each SVCB owner. Matching is case-insensitive at label boundaries.
+/// domain after removing leading service labels (e.g. `_5432._postgresql`).
+/// Matching is case-insensitive at label boundaries.
 /// This experimental binding delegates identity to the allowed target namespace,
 /// not the RFC 9460 original-service TLS identity. Trust DNS and all allowed
 /// suffixes; do not use a shared suffix to isolate mutually untrusted tenants.
