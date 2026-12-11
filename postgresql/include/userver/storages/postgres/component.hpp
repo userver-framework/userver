@@ -155,8 +155,10 @@ namespace components {
 /// cache. While hints remain unverified, discovery retries within five seconds.
 /// Existing known addresses take precedence over hints. FQDNs remain in the DSNs
 /// for TLS verification. Unsupported mandatory parameters, ALPN and ECH records
-/// are skipped. CNAME, AliasMode, root targets and RRsets with fewer than two
-/// compatible endpoints are not supported in this draft. The last restriction
+/// are skipped. Malformed recognized parameters reject the entire RRset, retaining
+/// last-good membership instead of silently removing the affected endpoint.
+/// CNAME, AliasMode, root targets and RRsets with fewer than two compatible
+/// endpoints are not supported in this draft. The last restriction
 /// avoids switching to the existing one-DSN mode, which assumes a primary.
 ///
 /// Lookups have a one-second deadline. Refreshes follow the RRset TTL (bounded

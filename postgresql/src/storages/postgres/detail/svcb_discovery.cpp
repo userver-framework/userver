@@ -71,18 +71,45 @@ bool HasSupportedParameters(const clients::dns::SvcbRecord& record) {
         return true;
     }
     const auto& keys = mandatory->second;
-    if (keys.empty() || keys.size() % 2) {
-        return false;
-    }
-    std::uint16_t previous = 0;
     for (std::size_t i = 0; i < keys.size(); i += 2) {
         const auto key = ReadUint16(std::string_view{keys}.substr(i, 2));
-        if (key <= previous || (key != kPort && key != kIpv4Hint && key != kIpv6Hint) || !record.params.count(key)) {
+        if ((key != kPort && key != kIpv4Hint && key != kIpv6Hint) || !record.params.count(key)) {
             return false;
         }
-        previous = key;
     }
     return true;
+}
+
+void ValidateParameters(const clients::dns::SvcbRecord& record) {
+    for (const auto& [key, value] : record.params) {
+        bool valid = true;
+        if (key == kPort) {
+            valid = value.size() == sizeof(std::uint16_t);
+        } else if (key == kIpv4Hint || key == kIpv6Hint) {
+            const auto size = key == kIpv4Hint ? sizeof(in_addr) : sizeof(in6_addr);
+            valid = !value.empty() && value.size() % size == 0;
+        } else if (key == kNoDefaultAlpn) {
+            valid = value.empty();
+        } else if (key == kAlpn) {
+            valid = !value.empty();
+            for (std::size_t i = 0; valid && i < value.size();) {
+                const auto length = static_cast<unsigned char>(value[i++]);
+                valid = length > 0 && length <= value.size() - i;
+                i += length;
+            }
+        } else if (key == kMandatory) {
+            valid = !value.empty() && value.size() % sizeof(std::uint16_t) == 0;
+            std::uint16_t previous = kMandatory;
+            for (std::size_t i = 0; valid && i < value.size(); i += sizeof(std::uint16_t)) {
+                const auto current = ReadUint16(std::string_view{value}.substr(i, sizeof(std::uint16_t)));
+                valid = current > previous;
+                previous = current;
+            }
+        }
+        if (!valid) {
+            throw clients::dns::NotResolvedException{"Malformed SVCB parameter; rejecting the entire RRset"};
+        }
+    }
 }
 
 std::optional<std::string> NormalizeHost(std::string host) {
@@ -147,6 +174,7 @@ DsnList MakeSvcbDsnList(
     // Keep membership canonical, including across priority-only DNS changes.
     std::map<std::pair<std::string, std::string>, clients::dns::AddrVector> endpoints;
     for (const auto& record : response.records) {
+        ValidateParameters(record);
         if (!record.priority) {
             throw clients::dns::NotResolvedException{"SVCB AliasMode is not supported"};
         }
@@ -164,7 +192,7 @@ DsnList MakeSvcbDsnList(
         }
         auto port = default_port;
         if (const auto it = record.params.find(kPort); it != record.params.end()) {
-            if (it->second.size() != 2 || !ReadUint16(it->second)) {
+            if (!ReadUint16(it->second)) {
                 continue;
             }
             port = std::to_string(ReadUint16(it->second));

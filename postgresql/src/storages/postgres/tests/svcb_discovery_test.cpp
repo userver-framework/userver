@@ -150,10 +150,8 @@ INSTANTIATE_TEST_SUITE_P(
     ::testing::Values(
         Record{2, "other.example", {{0, std::string{"\xff\x00", 2}}, {65280, "unknown mandatory"}}},
         Record{2, "other.example", {{0, std::string{"\x00\x03", 2}}}},
-        Record{2, "other.example", {{0, std::string{"\x00\x03\x00", 3}}}},
-        Record{2, "other.example", {{3, "bad port"}}},
         Record{2, "other.example", {{3, std::string{"\0\0", 2}}}},
-        Record{2, "other.example", {{1, "unsupported alpn"}}},
+        Record{2, "other.example", {{1, std::string{"\x02h2", 3}}}},
         Record{2, "other.example", {{5, "unsupported ech"}}},
         Record{2, "other.example user=mallory", {}},
         Record{2, ".", {}}
@@ -168,6 +166,24 @@ TEST(PostgresSvcb, MandatoryPortIsSupported) {
 
     EXPECT_EQ(pg::GetHostPort(dsns.front()), "primary.example:6432");
 }
+
+class MalformedSvcb : public ::testing::TestWithParam<Record> {};
+
+TEST_P(MalformedSvcb, RejectsEntireMembership) {
+    auto response = Membership();
+    response.records.push_back(GetParam());
+
+    EXPECT_THROW(pg::detail::MakeSvcbDsnList(kBootstrap, response), clients::dns::NotResolvedException);
+}
+
+INSTANTIATE_TEST_SUITE_P(PostgresSvcb, MalformedSvcb, ::testing::Values(
+    Record{2, "other.example", {{0, ""}}},
+    Record{2, "other.example", {{0, std::string{"\0\3\0", 3}}}},
+    Record{2, "other.example", {{0, std::string{"\0\3\0\3", 4}}, {3, std::string{"\x15\x38", 2}}}},
+    Record{2, "other.example", {{3, "bad port"}}},
+    Record{2, "other.example", {{0, std::string{"\xff\0", 2}}, {4, "bad"}, {65280, "future"}}},
+    Record{2, "other.example", {{1, std::string{"\x05h2", 3}}}}
+));
 
 TEST(PostgresSvcb, MandatoryAddressHintsAreSupported) {
     auto response = Membership();
@@ -242,6 +258,18 @@ UTEST_F(PostgresSvcbDiscovery, FailedLookupKeepsLastGoodMembership) {
     EXPECT_EQ(discovery_.Refresh(), std::chrono::seconds{1});
     const auto before = applied_;
     fail_ = true;
+
+    UEXPECT_THROW(discovery_.Refresh(), clients::dns::NotResolvedException);
+
+    EXPECT_EQ(applied_, before);
+    EXPECT_EQ(updates_, 1);
+}
+
+UTEST_F(PostgresSvcbDiscovery, MalformedRecordDoesNotShrinkLastGoodMembership) {
+    response_.records.push_back({2, "third.example", {}});
+    discovery_.Refresh();
+    const auto before = applied_;
+    response_.records.back().params[3] = "bad";
 
     UEXPECT_THROW(discovery_.Refresh(), clients::dns::NotResolvedException);
 
