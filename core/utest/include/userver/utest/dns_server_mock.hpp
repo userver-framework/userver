@@ -35,12 +35,20 @@ public:
     };
 
     struct DnsAnswer {
+        enum class Section {
+            kAnswer,      ///< Answer section, the default.
+            kAdditional,  ///< Additional section, with an explicit record owner.
+        };
+
         // For SVCB, a string is raw RDATA (also useful for malformed responses).
         using AnswerData = std::variant<std::monostate, engine::io::Sockaddr, std::string>;
 
         RecordType type{RecordType::kInvalid};
         AnswerData data;
         int ttl{0};
+        /// Explicit owner, or the query name when empty.
+        std::string name{};
+        Section section{Section::kAnswer};
     };
 
     using DnsAnswerVector = std::vector<DnsAnswer>;

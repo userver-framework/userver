@@ -22,7 +22,9 @@ constexpr std::uint16_t kMandatory = 0;
 constexpr std::uint16_t kAlpn = 1;
 constexpr std::uint16_t kNoDefaultAlpn = 2;
 constexpr std::uint16_t kPort = 3;
+constexpr std::uint16_t kIpv4Hint = 4;
 constexpr std::uint16_t kEch = 5;
+constexpr std::uint16_t kIpv6Hint = 6;
 constexpr auto kLookupTimeout = std::chrono::seconds{1};
 constexpr auto kRetryPeriod = std::chrono::seconds{5};
 
@@ -47,7 +49,7 @@ bool HasSupportedParameters(const clients::dns::SvcbRecord& record) {
     std::uint16_t previous = 0;
     for (std::size_t i = 0; i < keys.size(); i += 2) {
         const auto key = ReadUint16(std::string_view{keys}.substr(i, 2));
-        if (key <= previous || key != kPort || !record.params.count(key)) {
+        if (key <= previous || (key != kPort && key != kIpv4Hint && key != kIpv6Hint) || !record.params.count(key)) {
             return false;
         }
         previous = key;

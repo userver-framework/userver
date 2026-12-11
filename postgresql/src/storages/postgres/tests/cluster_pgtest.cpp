@@ -1,10 +1,20 @@
 #include <storages/postgres/tests/util_pgtest.hpp>
 
+#include <ares_version.h>
+#include <atomic>
+#include <cstdint>
+#include <stdexcept>
+#include <string>
+
 #include <gtest/gtest.h>
 
+#include <userver/clients/dns/resolver.hpp>
+#include <userver/engine/single_consumer_event.hpp>
+#include <userver/utest/dns_server_mock.hpp>
 #include <userver/utest/utest.hpp>
 
 #include <storages/postgres/detail/connection.hpp>
+#include <storages/postgres/detail/svcb_discovery.hpp>
 #include <storages/postgres/postgres_config.hpp>
 #include <userver/dynamic_config/test_helpers.hpp>
 #include <userver/storages/postgres/cluster.hpp>
@@ -51,7 +61,8 @@ pg::Cluster CreateCluster(
     engine::TaskProcessor& bg_task_processor,
     size_t max_size,
     testsuite::TestsuiteTasks& testsuite_tasks,
-    pg::ConnectionSettings conn_settings = kCachePreparedStatements
+    pg::ConnectionSettings conn_settings = kCachePreparedStatements,
+    clients::dns::Resolver* resolver = nullptr
 ) {
     auto source = dynamic_config::GetDefaultSource();
     auto settings = pg::utest::MakeDefaultClusterSettings();
@@ -59,7 +70,7 @@ pg::Cluster CreateCluster(
     settings.conn_settings = conn_settings;
     return pg::Cluster(
         dsns,
-        nullptr,
+        resolver,
         bg_task_processor,
         settings,
         {kTestCmdCtl, {}, {}},
@@ -75,6 +86,92 @@ pg::Cluster CreateCluster(
 }  // namespace
 
 class PostgreCluster : public PostgreSQLBase {};
+
+#if ARES_VERSION >= 0x011c00
+class PostgreSvcbCluster : public PostgreSQLBase {
+protected:
+    enum class AddressSource { kAdditional, kHints, kNamesOnly };
+
+    void CheckDiscovery(AddressSource source) {
+        using Mock = utest::DnsServerMock;
+        auto backends = GetDsnListFromEnv();
+        if (backends.size() == 1) {
+            backends.push_back(backends.front());
+        }
+        Mock::DnsAnswerVector answers;
+        for (std::size_t i = 0; i < backends.size(); ++i) {
+            const auto target = "node-" + std::to_string(i) + ".svcb.test";
+            const auto port_string = pg::OptionsFromDsn(backends[i]).port;
+            const auto port = static_cast<std::uint16_t>(port_string.empty() ? 5432 : std::stoi(port_string));
+            clients::dns::SvcbRecord record{static_cast<std::uint16_t>(i == 1 ? 1 : 2), target, {}};
+            record.params[3] = {static_cast<char>(port >> 8), static_cast<char>(port)};
+            if (source == AddressSource::kHints) {
+                record.params[4] = std::string{"\x7f\0\0\1", 4};
+            }
+            answers.push_back(Mock::MakeSvcbAnswer(record, 60));
+            if (source == AddressSource::kAdditional) {
+                answers.push_back(
+                    {Mock::RecordType::kA,
+                     engine::io::Sockaddr::MakeIPv4LoopbackAddress(),
+                     60,
+                     target,
+                     Mock::DnsAnswer::Section::kAdditional}
+                );
+            }
+        }
+        std::atomic<int> address_queries{0};
+        engine::SingleConsumerEvent address_query;
+        Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
+            if (query.type == Mock::RecordType::kSvcb) {
+                return answers;
+            }
+            ++address_queries;
+            address_query.Send();
+            if (source != AddressSource::kNamesOnly) {
+                throw std::runtime_error{"Address queries are unavailable"};
+            }
+            if (query.type == Mock::RecordType::kA) {
+                return {{query.type, engine::io::Sockaddr::MakeIPv4LoopbackAddress(), 60}};
+            }
+            return {};
+        }};
+        ::userver::static_config::DnsClient config;
+        config.hosts_file_path = "/dev/null";
+        config.network_custom_servers = {mock.GetServerAddress()};
+        config.network_attempts = 1;
+        clients::dns::Resolver resolver{GetTaskProcessor(), config};
+        pg::DsnList discovered;
+        pg::detail::SvcbDiscovery discovery{
+            "_postgresql.cluster.svcb.test",
+            {backends.front()},
+            resolver,
+            [&](const pg::DsnList& dsns) { discovered = dsns; }
+        };
+        discovery.Refresh();
+        testsuite::TestsuiteTasks testsuite_tasks{true};
+        auto cluster =
+            CreateCluster(discovered, GetTaskProcessor(), 1, testsuite_tasks, kCachePreparedStatements, &resolver);
+
+        const auto result = cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_is_in_recovery()");
+
+        EXPECT_FALSE(result.AsSingleRow<bool>());
+        EXPECT_EQ(pg::OptionsFromDsn(discovered.front()).host, "node-1.svcb.test");
+        if (source == AddressSource::kAdditional) {
+            EXPECT_EQ(address_queries, 0);
+        } else {
+            EXPECT_TRUE(address_query.WaitForEventFor(utest::kMaxTestWaitTime));
+        }
+    }
+};
+
+UTEST_F(PostgreSvcbCluster, ConnectUsingAdditionalWithoutAddressQueries) { CheckDiscovery(AddressSource::kAdditional); }
+
+UTEST_F(PostgreSvcbCluster, ConnectUsingHintsWhenAddressQueriesFail) { CheckDiscovery(AddressSource::kHints); }
+
+UTEST_F(PostgreSvcbCluster, ConnectUsingNormalResolutionWhenAddressesAreMissing) {
+    CheckDiscovery(AddressSource::kNamesOnly);
+}
+#endif
 
 UTEST_F(PostgreCluster, ClusterEmptyPool) {
     testsuite::TestsuiteTasks testsuite_tasks{true};

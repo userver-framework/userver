@@ -1,11 +1,13 @@
 #include <clients/dns/net_resolver.hpp>
 
+#include <netinet/in.h>
 #include <sys/select.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstring>
 #include <exception>
 #include <fstream>
 #include <limits>
@@ -33,6 +35,7 @@
 #include <userver/utils/mock_now.hpp>
 #include <userver/utils/periodic_task.hpp>
 #include <userver/utils/str_icase.hpp>
+#include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -47,6 +50,59 @@ std::exception_ptr MakeNotResolvedException(std::string_view name, std::string_v
 }
 
 #if ARES_VERSION >= 0x011c00
+std::string CanonicalDnsName(std::string name) {
+    if (!name.empty() && name.back() == '.') {
+        name.pop_back();
+    }
+    if (!utils::text::IsAscii(name)) {
+        throw NotResolvedException{"Non-ASCII SVCB address owner"};
+    }
+    utils::text::AsciiToLower(name);
+    return name;
+}
+
+void ReadSvcbAdditional(const ares_dns_record_t& response, SvcbResponse& result) {
+    for (const auto& record : result.records) {
+        if (record.priority && record.target != ".") {
+            result.additional.try_emplace(CanonicalDnsName(record.target));
+        }
+    }
+    const auto count = ::ares_dns_record_rr_cnt(&response, ARES_SECTION_ADDITIONAL);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto* rr = ::ares_dns_record_rr_get_const(&response, ARES_SECTION_ADDITIONAL, i);
+        const auto it = result.additional.find(CanonicalDnsName(::ares_dns_rr_get_name(rr)));
+        if (it == result.additional.end() || ::ares_dns_rr_get_class(rr) != ARES_CLASS_IN) {
+            continue;
+        }
+        engine::io::Sockaddr addr;
+        if (::ares_dns_rr_get_type(rr) == ARES_REC_TYPE_A) {
+            auto* sa = addr.As<sockaddr_in>();
+            sa->sin_family = AF_INET;
+            sa->sin_addr = *::ares_dns_rr_get_addr(rr, ARES_RR_A_ADDR);
+        } else if (::ares_dns_rr_get_type(rr) == ARES_REC_TYPE_AAAA) {
+            auto* sa = addr.As<sockaddr_in6>();
+            sa->sin6_family = AF_INET6;
+            const auto* raw = ::ares_dns_rr_get_addr6(rr, ARES_RR_AAAA_ADDR);
+            static_assert(sizeof(sa->sin6_addr) == sizeof(*raw));
+            std::memcpy(&sa->sin6_addr, raw, sizeof(*raw));
+        } else {
+            continue;
+        }
+        auto& addresses = it->second;
+        const auto ttl = std::chrono::seconds{::ares_dns_rr_get_ttl(rr)};
+        addresses.ttl = addresses.addrs.empty() ? ttl : std::min(addresses.ttl, ttl);
+        addresses.addrs.push_back(addr);
+    }
+    for (auto it = result.additional.begin(); it != result.additional.end();) {
+        if (it->second.addrs.empty()) {
+            it = result.additional.erase(it);
+        } else {
+            impl::SortAddrs(it->second.addrs);
+            ++it;
+        }
+    }
+}
+
 SvcbResponse ReadSvcbResponse(const ares_dns_record_t& response, std::string_view owner) {
     SvcbResponse result;
     result.ttl = std::chrono::seconds::max();
@@ -89,6 +145,7 @@ SvcbResponse ReadSvcbResponse(const ares_dns_record_t& response, std::string_vie
     if (result.records.empty()) {
         throw NotResolvedException{"Empty SVCB RRset"};
     }
+    ReadSvcbAdditional(response, result);
     return result;
 }
 #endif

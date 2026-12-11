@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include <userver/clients/dns/common.hpp>
+
 USERVER_NAMESPACE_BEGIN
 
 namespace clients::dns {
@@ -29,6 +31,13 @@ struct SvcbResponse {
     std::vector<SvcbRecord> records;
     /// Minimum TTL of the returned records.
     std::chrono::seconds ttl{0};
+    /// An address RRset from Additional, with its minimum TTL.
+    struct Addresses {
+        AddrVector addrs;
+        std::chrono::seconds ttl{0};
+    };
+    /// ServiceMode target addresses, keyed by lower-case name without a trailing dot.
+    std::map<std::string, Addresses> additional{};
 };
 
 }  // namespace clients::dns

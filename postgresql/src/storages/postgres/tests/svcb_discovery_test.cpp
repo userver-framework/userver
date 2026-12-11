@@ -149,6 +149,17 @@ TEST(PostgresSvcb, MandatoryPortIsSupported) {
     EXPECT_EQ(pg::GetHostPort(dsns.front()), "primary.example:6432");
 }
 
+TEST(PostgresSvcb, MandatoryAddressHintsAreSupported) {
+    auto response = Membership();
+    response.records.back().params[0] = std::string{"\0\4\0\6", 4};
+    response.records.back().params[4] = std::string{"\x7f\0\0\1", 4};
+    response.records.back().params[6] = std::string(16, '\0');
+
+    const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response);
+
+    EXPECT_EQ(pg::GetHostPort(dsns.front()), "primary.example:6432");
+}
+
 TEST(PostgresSvcb, AliasModeRejectsTheRrset) {
     auto response = Membership();
     response.records.push_back({0, "alias.example", {}});

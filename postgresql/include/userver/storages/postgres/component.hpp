@@ -142,8 +142,11 @@ namespace components {
 /// still checked through PostgreSQL without changes to the discovery algorithm.
 /// Lower priority is passed as a preferred-primary hint by ordering the candidate
 /// DSNs first; it never assigns a role. Unknown optional metadata is ignored.
-/// Only the `port` SvcParam is supported; if absent, the bootstrap
-/// port (or 5432) is used. Unsupported mandatory parameters, ALPN and ECH records
+/// Supports `port` (defaulting to the bootstrap port or 5432), `ipv4hint` and
+/// `ipv6hint`. Additional A/AAAA avoid separate address queries while fresh;
+/// hints permit immediate connection with A/AAAA verification in background.
+/// Existing known addresses take precedence over hints. FQDNs remain in the DSNs
+/// for TLS verification. Unsupported mandatory parameters, ALPN and ECH records
 /// are skipped. CNAME, AliasMode, root targets and RRsets with fewer than two
 /// compatible endpoints are not supported in this draft. The last restriction
 /// avoids switching to the existing one-DSN mode, which assumes a primary.

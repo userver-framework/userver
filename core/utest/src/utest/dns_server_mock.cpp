@@ -2,6 +2,7 @@
 
 #include <netinet/in.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
@@ -96,7 +97,9 @@ public:
     }
 
     DnsMessageWriter& operator<<(const DnsServerMock::DnsAnswer& answer) {
-        if (cname_.empty() || answer.type == DnsServerMock::RecordType::kCname) {
+        if (!answer.name.empty()) {
+            *this << answer.name;
+        } else if (cname_.empty() || answer.type == DnsServerMock::RecordType::kCname) {
             *this << kNameBackref;
         } else {
             *this << cname_;
@@ -238,11 +241,22 @@ size_t UpdateForAnswer(
     writer.Skip(2);  // txn id
     writer << static_cast<uint16_t>(GetNetworkUint16(data + 2) | kResponseFlag);
     writer.Skip(2);  // queries count
-    writer << static_cast<uint16_t>(answers.size());
-    writer.Skip(original_size - 8);
+    const auto additional_count = std::count_if(answers.begin(), answers.end(), [](const auto& answer) {
+        return answer.section == DnsServerMock::DnsAnswer::Section::kAdditional;
+    });
+    writer << static_cast<uint16_t>(answers.size() - additional_count);
+    writer << uint16_t{0};  // authority count
+    writer << static_cast<uint16_t>(additional_count);
+    writer.Skip(original_size - 12);
 
-    for (const auto& answer : answers) {
-        writer << answer;
+    for (const auto section :
+         {DnsServerMock::DnsAnswer::Section::kAnswer, DnsServerMock::DnsAnswer::Section::kAdditional})
+    {
+        for (const auto& answer : answers) {
+            if (answer.section == section) {
+                writer << answer;
+            }
+        }
     }
     return writer.CurrentPosition();
 }
