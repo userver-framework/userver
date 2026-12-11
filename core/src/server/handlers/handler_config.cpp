@@ -5,6 +5,7 @@
 #include <server/server_config.hpp>
 
 #include <server/http/parse_http_status.hpp>
+#include <userver/formats/json/masking.hpp>
 #include <userver/formats/parse/common_containers.hpp>
 #include <userver/logging/level_serialization.hpp>
 
@@ -13,8 +14,35 @@ USERVER_NAMESPACE_BEGIN
 namespace server::handlers {
 
 namespace {
+
 const std::string kFallbackHandlerPath{"<fallback>"};
+
+std::optional<formats::json::MaskingRules> ParseBodyMasking(const yaml_config::YamlConfig& yaml) {
+    if (yaml.IsMissing()) {
+        return std::nullopt;
+    }
+
+    const auto mode_name = yaml["list_mode"].As<std::string>("blacklist");
+    formats::json::MaskingListMode mode;
+    if (mode_name == "blacklist") {
+        mode = formats::json::MaskingListMode::kBlacklist;
+    } else if (mode_name == "whitelist") {
+        mode = formats::json::MaskingListMode::kWhitelist;
+    } else {
+        throw std::runtime_error(fmt::format(
+            "Invalid JSON masking list_mode '{}' at {}: expected blacklist or whitelist",
+            mode_name,
+            yaml.GetPath()
+        ));
+    }
+
+    return formats::json::MaskingRules{
+        yaml["paths"].As<std::vector<formats::json::MaskingPath>>(),
+        {.mode = mode, .stub = yaml["stub"].As<std::optional<std::string>>()}
+    };
 }
+
+}  // namespace
 
 UrlTrailingSlashOption Parse(const yaml_config::YamlConfig& yaml, formats::parse::To<UrlTrailingSlashOption>) {
     const auto& value = yaml.As<std::string>();
@@ -108,6 +136,9 @@ HandlerConfig ParseHandlerConfigsWithDefaults(
 
     config.enable_write_statistics = value["enable_write_statistics"].As<bool>(config.enable_write_statistics);
     config.always_log_request_span = value["always-log-request-span"].As<bool>(false);
+
+    config.json_request_body_masking = ParseBodyMasking(value["json_request_body_masking"]);
+    config.json_response_body_masking = ParseBodyMasking(value["json_response_body_masking"]);
 
     return config;
 }

@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <optional>
 #include <string>
-#include <string_view>
 
 #include <userver/dynamic_config/snapshot.hpp>
 #include <userver/formats/json/masking.hpp>
@@ -13,21 +12,19 @@ USERVER_NAMESPACE_BEGIN
 
 namespace server::handlers::impl {
 
-struct HttpBodyLoggingSettings final {
+struct BodyLoggingConfig final {
     std::optional<std::size_t> limit;
-    std::optional<formats::json::MaskingRules> masking;
+    std::optional<formats::json::MaskingRules> rules;
 };
 
-struct HttpLoggingSettings final {
-    HttpBodyLoggingSettings request;
-    HttpBodyLoggingSettings response;
+struct HandlerLoggingConfig final {
+    BodyLoggingConfig request;
+    BodyLoggingConfig response;
 };
 
-using HttpServerLogs = utils::impl::TransparentMap<std::string, HttpLoggingSettings>;
+using HttpServerLogs = utils::impl::TransparentMap<std::string, HandlerLoggingConfig>;
 
 extern const dynamic_config::Key<HttpServerLogs> kHttpServerLogs;
-
-std::string MaskBodyForLogging(std::string_view body, const formats::json::MaskingRules& rules, std::size_t limit);
 
 }  // namespace server::handlers::impl
 
