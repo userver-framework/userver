@@ -34,9 +34,24 @@ namespace fs {
 #ifdef __linux__
 namespace {
 
-bool IsFilepathHidden(const std::string& path) {
-    auto filename = std::filesystem::path(path).filename().string();
-    return filename[0] == '.';
+// The cached directory itself may be hidden, so only the components below it are
+// inspected: a hidden directory hides everything inside it
+bool IsHiddenBelow(std::string_view path, std::string_view dir) {
+    if (path.size() <= dir.size()) {
+        return false;
+    }
+    auto rest = path.substr(dir.size());
+    while (!rest.empty()) {
+        if (rest.front() == '.') {
+            return true;
+        }
+        const auto slash = rest.find('/');
+        if (slash == std::string_view::npos) {
+            return false;
+        }
+        rest.remove_prefix(slash + 1);
+    }
+    return false;
 }
 
 }  // namespace
@@ -111,7 +126,7 @@ void FsCacheClient::HandleDeleteDirectory(engine::io::sys_linux::Inotify& inotif
 }
 
 void FsCacheClient::HandleCreate(const std::string& path) {
-    if (IsFilepathHidden(path)) {
+    if (IsHiddenBelow(path, dir_)) {
         return;
     }
 

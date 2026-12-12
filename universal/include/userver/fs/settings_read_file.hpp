@@ -12,7 +12,7 @@ namespace fs {
 /// @brief filesystem support
 enum class SettingsReadFile {
     kNone = 0,
-    /// Skip hidden files,
+    /// Skip hidden files and hidden directories with everything inside them,
     kSkipHidden = 1 << 0,
 };
 

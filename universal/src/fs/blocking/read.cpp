@@ -47,11 +47,13 @@ FileInfoWithDataMap ReadRecursiveFilesInfoWithData(
          it != std::filesystem::recursive_directory_iterator();
          ++it)
     {
-        // only files
-        if (it->status().type() != std::filesystem::file_type::regular) {
+        if ((flags & SettingsReadFile::kSkipHidden) && IsHiddenFile(it->path())) {
+            // A hidden directory hides its whole subtree, so do not descend into it
+            it.disable_recursion_pending();
             continue;
         }
-        if ((flags & SettingsReadFile::kSkipHidden) && IsHiddenFile(it->path())) {
+        // only files
+        if (it->status().type() != std::filesystem::file_type::regular) {
             continue;
         }
         FileInfoWithData info{};

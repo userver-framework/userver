@@ -130,6 +130,25 @@ UTEST_MT(FsCacheClient, SkipsHiddenFiles, 3) {
     EXPECT_FALSE(cache.TryGetFile("/.hidden.txt"));
 }
 
+UTEST_MT(FsCacheClient, SkipsFilesInsideHiddenDirectories, 3) {
+    utils::datetime::MockNowSet({});
+
+    const auto dir = fs::blocking::TempDirectory::Create();
+    fs::blocking::CreateDirectories(dir.GetPath() + "/.git");
+    fs::blocking::RewriteFileContents(dir.GetPath() + "/.git/config", "initial");
+
+    const fs::FsCacheClient cache{UpdatingSettings(dir.GetPath())};
+    EXPECT_FALSE(cache.TryGetFile("/.git/config"));
+    WaitUntilWatcherReady(cache, dir.GetPath());
+
+    fs::blocking::RewriteFileContents(dir.GetPath() + "/.git/config", "updated");
+
+    // Wait for an update queued after the write into the hidden directory.
+    fs::blocking::RewriteFileContents(dir.GetPath() + "/watcher-ready.txt", "updated");
+    WaitUntilCached(cache, "/watcher-ready.txt", "updated");
+    EXPECT_FALSE(cache.TryGetFile("/.git/config"));
+}
+
 UTEST_MT(FsCacheClient, DetectsFileDelete, 3) {
     utils::datetime::MockNowSet({});
 
