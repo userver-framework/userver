@@ -122,6 +122,25 @@ UTEST_F(ConfigurationLogTest, CustomOptionValuesAreHidden) {
     }
 }
 
+TEST(ProducerConfigurationTest, RejectsErrorOnlyDeliveryReports) {
+    kafka::impl::ProducerConfiguration config{};
+    for (const auto* value : {"true", "T", "1"}) {
+        SCOPED_TRACE(value);
+        config.rd_kafka_options["delivery.report.only.error"] = value;
+        UEXPECT_THROW_MSG(
+            kafka::impl::Configuration("kafka-producer", config, {.brokers = "127.0.0.1:9092"}),
+            std::runtime_error,
+            "delivery.report.only.error"
+        );
+    }
+}
+
+TEST(ProducerConfigurationTest, AcceptsAllDeliveryReports) {
+    kafka::impl::ProducerConfiguration config{};
+    config.rd_kafka_options["delivery.report.only.error"] = "false";
+    UEXPECT_NO_THROW(kafka::impl::Configuration("kafka-producer", config, {.brokers = "127.0.0.1:9092"}));
+}
+
 UTEST_F(ConfigurationTest, Consumer) {
     std::optional<kafka::impl::Configuration> configuration;
     UEXPECT_NO_THROW(configuration.emplace(MakeConsumerConfiguration("kafka-consumer")));

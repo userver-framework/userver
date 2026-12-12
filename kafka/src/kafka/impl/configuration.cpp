@@ -376,6 +376,12 @@ void Configuration::SetConsumer(const ConsumerConfiguration& configuration) {
 }
 
 void Configuration::SetProducer(const ProducerConfiguration& configuration) {
+    if (GetOption("delivery.report.only.error") == "true") {
+        throw std::runtime_error{
+            "Kafka producer requires delivery reports for successful sends. Set 'delivery.report.only.error' to false."
+        };
+    }
+
     SetOption("delivery.timeout.ms", configuration.delivery_timeout);
     SetOption("queue.buffering.max.ms", configuration.queue_buffering_max);
     SetOption("enable.idempotence", configuration.enable_idempotence ? "true" : "false");
