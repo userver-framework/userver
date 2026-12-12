@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -24,6 +25,7 @@
 #include <userver/engine/run_standalone.hpp>
 #include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/engine/task/local_variable.hpp>
 #include <userver/fs/blocking/file_descriptor.hpp>
 #include <userver/http/common_headers.hpp>
 #include <userver/server/component.hpp>
@@ -33,6 +35,7 @@
 #include <userver/server/request/request_context.hpp>
 #include <userver/utest/http_client.hpp>
 #include <userver/utest/utest.hpp>
+#include <userver/utils/any_storage.hpp>
 #include <userver/yaml_config/merge_schemas.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -44,6 +47,17 @@ constexpr auto kHeadersWaitTimeout = std::chrono::seconds{2};
 constexpr auto kAbortCheckDelay = server::net::kDefaultAbortCheckDelay;
 constexpr std::string_view kInitialConfigNonStreamedMode = "initial-config-not-streamed";
 constexpr std::string_view kInitialConfigStreamedMode = "initial-config-streamed";
+
+struct HandlerDataLifetimeCheck final {
+    std::weak_ptr<int> data;
+    std::string mode;
+
+    // Task-local variables are destroyed after the handler task's payload, while the connection still owns the request.
+    ~HandlerDataLifetimeCheck() { EXPECT_TRUE(data.expired()) << "Request mode: " << mode; }
+};
+
+const utils::AnyStorageDataTag<server::request::StorageContext, std::shared_ptr<int>> kHandlerData;
+engine::TaskLocalVariable<HandlerDataLifetimeCheck> kHandlerDataLifetimeCheck;
 
 enum class InitialConfigPoint : std::uint8_t {
     kNonStreamingHandler,
@@ -89,9 +103,13 @@ public:
         : HttpHandlerBase(config, context)
     {}
 
-    bool IsStreamed(const server::http::HttpRequest& request, server::request::RequestContext&) const override {
+    bool IsStreamed(const server::http::HttpRequest& request, server::request::RequestContext& context) const override {
         ++is_streamed_calls_;
         const auto& mode = request.GetArg("mode");
+        if (mode == "not-streamed" || mode == "ok" || mode == "throw-before-headers") {
+            kHandlerDataLifetimeCheck->mode = mode;
+            kHandlerDataLifetimeCheck->data = context.SetData(kHandlerData, std::make_shared<int>(42));
+        }
         if (mode == "throw-in-is-streamed") {
             throw std::runtime_error("is-streamed");
         }

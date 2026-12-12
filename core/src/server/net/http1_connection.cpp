@@ -15,8 +15,10 @@
 #include <userver/engine/wait_any.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/server/request/request_config.hpp>
+#include <userver/server/request/request_context.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/fast_scope_guard.hpp>
+#include <userver/utils/impl/internal_tag.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -85,6 +87,11 @@ void Http1Connection::ProcessRequest(std::shared_ptr<http::HttpRequest>&& reques
     }
 
     stats_.active_request_count.Add(1);
+
+    // Keep handler data until the request task and any WebSocket callback have finished.
+    const utils::FastScopeGuard reset_handler_data{[&request_ptr]() noexcept {
+        request_ptr->GetContext(utils::impl::InternalTag{}).ResetHandlerData(utils::impl::InternalTag{});
+    }};
 
     {
         auto task = HandleQueueItem(request_ptr);

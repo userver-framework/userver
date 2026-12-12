@@ -33,9 +33,11 @@
 #include <userver/server/http/http_request.hpp>
 #include <userver/server/http/http_response_body_stream.hpp>
 #include <userver/server/request/request_config.hpp>
+#include <userver/server/request/request_context.hpp>
 #include <userver/utest/utest.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/fast_scope_guard.hpp>
+#include <userver/utils/impl/internal_tag.hpp>
 #include <userver/utils/regex.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -241,7 +243,11 @@ public:
 
     engine::TaskWithResult<void> StartRequestTask(std::shared_ptr<server::http::HttpRequest> request) const override {
         return engine::AsyncNoTracing([this, request = std::move(request)] {
-            auto& access_tskv_log_extra = request->GetAccessTskvLogExtra();
+            auto& context = request->GetContext(utils::impl::InternalTag{});
+            const utils::FastScopeGuard reset_handler_data{[&context]() noexcept {
+                context.ResetHandlerData(utils::impl::InternalTag{});
+            }};
+            auto& access_tskv_log_extra = context.GetAccessTskvLogExtra();
             access_tskv_log_extra.AddField(access_tskv_registry_.GetFieldKey(kExplicitFieldName), kExplicitValue);
 
             auto& response = server::http::GetHttpResponseImpl(*request);

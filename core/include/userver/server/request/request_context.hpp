@@ -10,8 +10,10 @@
 
 #include <userver/compiler/impl/lifetime.hpp>
 #include <userver/dynamic_config/fwd.hpp>
+#include <userver/logging/access_tskv_log_extra.hpp>
 #include <userver/server/request/storage_context.hpp>
 #include <userver/utils/fast_pimpl.hpp>
+#include <userver/utils/impl/internal_tag.hpp>
 #include <userver/utils/statistics/labels.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -106,6 +108,20 @@ public:
     /// then the sharded metrics won't be written
     void SetHandlerMetricsShard(std::string_view path, utils::statistics::LabelsSpan labels);
 
+    /// @brief Additional fields for the HTTP access-tskv log.
+    /// @note For a WebSocket upgrade, add fields for the HTTP 101 access log entry in HTTP middleware or in
+    /// @ref server::handlers::WebsocketHandlerBase::HandleHandshake. The entry is written before
+    /// @ref server::handlers::WebsocketHandlerBase::Handle starts.
+    [[nodiscard]] logging::AccessTskvLogExtra& GetAccessTskvLogExtra() noexcept USERVER_IMPL_LIFETIME_BOUND;
+
+    /// @overload
+    [[nodiscard]] const logging::AccessTskvLogExtra& GetAccessTskvLogExtra() const noexcept USERVER_IMPL_LIFETIME_BOUND;
+
+    /// @cond
+    // After request processing, only the access log fields remain available.
+    void ResetHandlerData(utils::impl::InternalTag) noexcept;
+    /// @endcond
+
     // TODO : TAXICOMMON-8252
     impl::InternalRequestContext& GetInternalContext() noexcept;
 
@@ -113,8 +129,8 @@ private:
     utils::AnyStorage<StorageContext>& GetStorageContext() noexcept USERVER_IMPL_LIFETIME_BOUND;
     const utils::AnyStorage<StorageContext>& GetStorageContext() const noexcept USERVER_IMPL_LIFETIME_BOUND;
 
-    class Impl;
-    static constexpr std::size_t kPimplSize = 48;
+    struct Impl;
+    static constexpr std::size_t kPimplSize = 104;
     utils::FastPimpl<Impl, kPimplSize, alignof(void*)> impl_;
 };
 

@@ -21,6 +21,10 @@ components_manager:
                     level: debug
                     overflow_behavior: discard  # Drop logs if the system is too busy to write them down.
 
+        default-handler-middleware-pipeline-builder:
+            append:
+              - handshake-origin-middleware
+
         websocket-handler:  # Finally! Websocket handler.
             path: /chat  # Registering handlers '/*' find files.
             method: GET  # Handle only GET requests.

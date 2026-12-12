@@ -4,7 +4,7 @@
 
 #include <server/http/http_response_impl.hpp>
 #include <server/http/multipart_form_data_parser.hpp>
-#include <userver/logging/access_tskv_log_extra.hpp>
+#include <userver/server/request/request_context.hpp>
 #include <userver/utils/assert.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -81,7 +81,7 @@ struct HttpRequest::Impl {
     engine::TaskProcessor* task_processor{nullptr};
     const handlers::HttpHandlerBase* handler{nullptr};
 
-    logging::AccessTskvLogExtra access_tskv_log_extra;
+    request::RequestContext request_context;
 };
 
 }  // namespace server::http

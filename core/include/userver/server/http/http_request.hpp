@@ -9,11 +9,11 @@
 #include <type_traits>
 #include <vector>
 
+#include <userver/compiler/impl/lifetime.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
 
 #include <userver/engine/io/sockaddr.hpp>
 #include <userver/http/url.hpp>
-#include <userver/logging/access_tskv_log_extra.hpp>
 #include <userver/server/http/form_data_arg.hpp>
 #include <userver/server/http/http_method.hpp>
 #include <userver/server/http/http_response.hpp>
@@ -28,6 +28,10 @@ USERVER_NAMESPACE_BEGIN
 namespace server::handlers {
 class HttpHandlerBase;
 }  // namespace server::handlers
+
+namespace server::request {
+class RequestContext;
+}  // namespace server::request
 
 namespace engine::io {
 class RwBase;
@@ -304,13 +308,12 @@ public:
     /// Get approximate time point of request handling start
     std::chrono::steady_clock::time_point GetStartTime() const;
 
-    /// @brief Additional fields for the HTTP access-tskv log.
-    [[nodiscard]] logging::AccessTskvLogExtra& GetAccessTskvLogExtra() noexcept;
-
-    /// @overload
-    [[nodiscard]] const logging::AccessTskvLogExtra& GetAccessTskvLogExtra() const noexcept;
-
     /// @cond
+    [[nodiscard]] request::RequestContext& GetContext(utils::impl::InternalTag) noexcept USERVER_IMPL_LIFETIME_BOUND;
+
+    [[nodiscard]] const request::RequestContext& GetContext(utils::impl::InternalTag
+    ) const noexcept USERVER_IMPL_LIFETIME_BOUND;
+
     void MarkAsInternalServerError() const;
 
     void WriteAccessLogs(
@@ -333,11 +336,12 @@ public:
         const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry
     ) const;
 
-    using UpgradeCallback = std::function<void(std::unique_ptr<engine::io::RwBase>&&, engine::io::Sockaddr&&)>;
+    using UpgradeCallback = std::function<
+        void(std::unique_ptr<engine::io::RwBase>&&, engine::io::Sockaddr&&, request::RequestContext&)>;
 
     bool IsUpgradeWebsocket() const;
     void SetUpgradeWebsocket(UpgradeCallback cb) const;
-    void DoUpgrade(std::unique_ptr<engine::io::RwBase>&& socket, engine::io::Sockaddr&& peer_name) const;
+    void DoUpgrade(std::unique_ptr<engine::io::RwBase>&& socket, engine::io::Sockaddr&& peer_name);
     /// @endcond
 
 private:

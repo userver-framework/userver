@@ -4,6 +4,7 @@ from pytest_userver.utils import tskv
 _LOGGER_NAME = 'http-access-tskv'
 _REASON_FIELD = 'upstream_http_x_yataxi_ratelimit_reason'
 _BY_FIELD = 'upstream_http_x_yataxi_ratelimited_by'
+_HANDLER_FIELD = 'handler_field'
 _REASON_HEADER = 'X-YaTaxi-Ratelimit-Reason'
 _BY_HEADER = 'X-YaTaxi-Ratelimited-By'
 
@@ -28,7 +29,7 @@ def http_access_log_config(http_access_log_path):
         }
         components['server'].update({
             'logger_access_tskv': _LOGGER_NAME,
-            'logger_access_tskv_extra_fields': {_REASON_FIELD: {}, _BY_FIELD: {}},
+            'logger_access_tskv_extra_fields': {_REASON_FIELD: {}, _BY_FIELD: {}, _HANDLER_FIELD: {}},
             'allow-set-response-ratelimited-by': True,
         })
 
@@ -160,5 +161,6 @@ async def test_admitted_request_logs_defaults(service_client, set_rps_limit, acc
     entry = await access_log_entry(request_url)
 
     assert response.status_code == 200
+    assert entry[_HANDLER_FIELD] == 'handler_value'
     assert entry[_REASON_FIELD] == '-'
     assert entry[_BY_FIELD] == '-'

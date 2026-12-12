@@ -1,33 +1,33 @@
 #include <userver/server/request/request_context.hpp>
 
+#include <optional>
+
 #include <server/request/internal_request_context.hpp>
+#include <userver/utils/assert.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
 namespace server::request {
 
-class RequestContext::Impl final {
-public:
-    utils::AnyStorage<StorageContext>& GetStorageContext() noexcept USERVER_IMPL_LIFETIME_BOUND {
-        return storage_context_;
-    }
-    const utils::AnyStorage<StorageContext>& GetStorageContext() const noexcept USERVER_IMPL_LIFETIME_BOUND {
-        return storage_context_;
+struct RequestContext::Impl final {
+    struct HandlerData final {
+        utils::AnyStorage<StorageContext> storage_context;
+        impl::InternalRequestContext internal_context;
+    };
+
+    HandlerData& GetHandlerData() noexcept {
+        UASSERT(handler_data);
+        return *handler_data;
     }
 
-    impl::InternalRequestContext& GetInternalContext() noexcept;
-    const impl::InternalRequestContext& GetInternalContext() const noexcept;
+    const HandlerData& GetHandlerData() const noexcept {
+        UASSERT(handler_data);
+        return *handler_data;
+    }
 
-private:
-    utils::AnyStorage<StorageContext> storage_context_;
-    impl::InternalRequestContext internal_context_;
+    logging::AccessTskvLogExtra access_tskv_log_extra;
+    std::optional<HandlerData> handler_data{std::in_place};
 };
-
-impl::InternalRequestContext& RequestContext::Impl::GetInternalContext() noexcept { return internal_context_; }
-
-const impl::InternalRequestContext& RequestContext::Impl::GetInternalContext() const noexcept {
-    return internal_context_;
-}
 
 RequestContext::RequestContext() = default;
 
@@ -36,23 +36,33 @@ RequestContext::RequestContext(RequestContext&&) noexcept = default;
 RequestContext::~RequestContext() = default;
 
 const dynamic_config::Snapshot& RequestContext::GetInitialDynamicConfig() const {
-    return impl_->GetInternalContext().GetConfigSnapshot();
+    return impl_->GetHandlerData().internal_context.GetConfigSnapshot();
 }
 
 utils::AnyStorage<StorageContext>& RequestContext::GetStorageContext() noexcept USERVER_IMPL_LIFETIME_BOUND {
-    return impl_->GetStorageContext();
+    return impl_->GetHandlerData().storage_context;
 }
 
 const utils::AnyStorage<StorageContext>& RequestContext::GetStorageContext() const
     noexcept USERVER_IMPL_LIFETIME_BOUND {
-    return impl_->GetStorageContext();
+    return impl_->GetHandlerData().storage_context;
 }
 
 void RequestContext::SetHandlerMetricsShard(std::string_view path, utils::statistics::LabelsSpan labels) {
-    impl_->GetInternalContext().SetHandlerMetricsShard(path, labels);
+    GetInternalContext().SetHandlerMetricsShard(path, labels);
 }
 
-impl::InternalRequestContext& RequestContext::GetInternalContext() noexcept { return impl_->GetInternalContext(); }
+logging::AccessTskvLogExtra& RequestContext::GetAccessTskvLogExtra() noexcept { return impl_->access_tskv_log_extra; }
+
+const logging::AccessTskvLogExtra& RequestContext::GetAccessTskvLogExtra() const noexcept {
+    return impl_->access_tskv_log_extra;
+}
+
+void RequestContext::ResetHandlerData(utils::impl::InternalTag) noexcept { impl_->handler_data.reset(); }
+
+impl::InternalRequestContext& RequestContext::GetInternalContext() noexcept {
+    return impl_->GetHandlerData().internal_context;
+}
 
 }  // namespace server::request
 

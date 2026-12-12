@@ -15,6 +15,7 @@
 #include <userver/logging/impl/logger_base.hpp>
 #include <userver/logging/logger.hpp>
 #include <userver/server/handlers/exceptions.hpp>
+#include <userver/server/request/request_context.hpp>
 #include <userver/utils/algo.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/datetime.hpp>
@@ -357,8 +358,8 @@ bool HttpRequest::IsUpgradeWebsocket() const { return static_cast<bool>(pimpl_->
 
 void HttpRequest::SetUpgradeWebsocket(UpgradeCallback cb) const { pimpl_->upgrade_websocket_cb = std::move(cb); }
 
-void HttpRequest::DoUpgrade(std::unique_ptr<engine::io::RwBase>&& socket, engine::io::Sockaddr&& peer_name) const {
-    pimpl_->upgrade_websocket_cb(std::move(socket), std::move(peer_name));
+void HttpRequest::DoUpgrade(std::unique_ptr<engine::io::RwBase>&& socket, engine::io::Sockaddr&& peer_name) {
+    pimpl_->upgrade_websocket_cb(std::move(socket), std::move(peer_name), GetContext(utils::impl::InternalTag{}));
 }
 
 void HttpRequest::SetPathArgs(std::vector<std::pair<std::string, std::string>> args) {
@@ -399,10 +400,10 @@ void HttpRequest::SetStreamProducer(impl::Http2StreamEventProducer&& producer) {
     pimpl_->response.SetStreamProdicer(std::move(producer));
 }
 
-logging::AccessTskvLogExtra& HttpRequest::GetAccessTskvLogExtra() noexcept { return pimpl_->access_tskv_log_extra; }
+request::RequestContext& HttpRequest::GetContext(utils::impl::InternalTag) noexcept { return pimpl_->request_context; }
 
-const logging::AccessTskvLogExtra& HttpRequest::GetAccessTskvLogExtra() const noexcept {
-    return pimpl_->access_tskv_log_extra;
+const request::RequestContext& HttpRequest::GetContext(utils::impl::InternalTag) const noexcept {
+    return pimpl_->request_context;
 }
 
 void HttpRequest::WriteAccessLogs(
@@ -499,8 +500,9 @@ void HttpRequest::WriteAccessTskvLog(
         GetRequestTime(GetStartTime()).count(),
         GetResponseTime().count()
     )};
-    item.log_line.append(pimpl_->access_tskv_log_extra.GetString(utils::impl::InternalTag{}));
-    access_tskv_registry.AppendFields(item, pimpl_->access_tskv_log_extra);
+    const auto& log_extra = GetContext(utils::impl::InternalTag{}).GetAccessTskvLogExtra();
+    item.log_line.append(log_extra.GetString(utils::impl::InternalTag{}));
+    access_tskv_registry.AppendFields(item, log_extra);
     logger_access_tskv->Log(logging::Level::kInfo, item);
 }
 

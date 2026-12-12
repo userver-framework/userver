@@ -20,8 +20,11 @@
 #include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
 #include <userver/server/http/http_request.hpp>
 #include <userver/server/http/http_response.hpp>
+#include <userver/server/request/request_context.hpp>
 #include <userver/server/request/task_inherited_request.hpp>
 #include <userver/utils/assert.hpp>
+#include <userver/utils/fast_scope_guard.hpp>
+#include <userver/utils/impl/internal_tag.hpp>
 #include <userver/utils/statistics/metric_tag.hpp>
 
 #include <dynamic_config/variables/USERVER_RPS_CCONTROL_CUSTOM_STATUS.hpp>
@@ -166,9 +169,15 @@ engine::TaskWithResult<void> HttpRequestHandler::StartRequestTask(std::shared_pt
     const auto throttling_enabled = handler->GetConfig().throttling_enabled;
 
     auto payload = [request = std::move(http_request), handler] {
-        server::request::kTaskInheritedRequest.Set(std::static_pointer_cast<HttpRequest>(request));
+        auto& context = request->GetContext(utils::impl::InternalTag{});
+        // A WebSocket handler still needs the data after the HTTP middleware pipeline returns.
+        const utils::FastScopeGuard reset_handler_data{[&request, &context]() noexcept {
+            if (!request->IsUpgradeWebsocket()) {
+                context.ResetHandlerData(utils::impl::InternalTag{});
+            }
+        }};
 
-        request::RequestContext context;
+        server::request::kTaskInheritedRequest.Set(std::static_pointer_cast<HttpRequest>(request));
         handler->PrepareAndHandleRequest(*request, context);
 
         const auto now = std::chrono::steady_clock::now();
@@ -186,7 +195,7 @@ void HttpRequestHandler::DisableAddHandler() { handler_info_index_.SetRegistrati
 
 void HttpRequestHandler::AddThrottleAccessLogFields(HttpRequest& request) const {
     const auto& response = request.GetHttpResponse();
-    auto& log_extra = request.GetAccessTskvLogExtra();
+    auto& log_extra = request.GetContext(utils::impl::InternalTag{}).GetAccessTskvLogExtra();
 
     if (!ratelimit_reason_key_.IsUnknown()) {
         if (const auto reason_opt = response.TryGetHeader(USERVER_NAMESPACE::http::headers::kXYaTaxiRatelimitReason)) {
