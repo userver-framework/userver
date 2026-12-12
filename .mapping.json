@@ -7134,6 +7134,7 @@
   "ydb/functional_tests/basic/tests/test_deadline_propagation.py":"taxi/uservices/userver/ydb/functional_tests/basic/tests/test_deadline_propagation.py",
   "ydb/functional_tests/basic/tests/test_describe_table.py":"taxi/uservices/userver/ydb/functional_tests/basic/tests/test_describe_table.py",
   "ydb/functional_tests/basic/tests/test_distlock.py":"taxi/uservices/userver/ydb/functional_tests/basic/tests/test_distlock.py",
+  "ydb/functional_tests/basic/tests/test_grpc_channel_close_timeout.py":"taxi/uservices/userver/ydb/functional_tests/basic/tests/test_grpc_channel_close_timeout.py",
   "ydb/functional_tests/basic/tests/test_list.py":"taxi/uservices/userver/ydb/functional_tests/basic/tests/test_list.py",
   "ydb/functional_tests/basic/tests/test_operation_settings.py":"taxi/uservices/userver/ydb/functional_tests/basic/tests/test_operation_settings.py",
   "ydb/functional_tests/basic/tests/test_retry_budget_dyn_conf.py":"taxi/uservices/userver/ydb/functional_tests/basic/tests/test_retry_budget_dyn_conf.py",

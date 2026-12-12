@@ -83,6 +83,8 @@ DriverSettings ParseDriverSettings(
     result.grpc_keepalive_timeout = dbconfig["grpc-keepalive-timeout"].As<std::optional<std::chrono::milliseconds>>();
     result.grpc_keepalive_permit_without_calls =
         dbconfig["grpc-keepalive-permit-without-calls"].As<std::optional<bool>>();
+    result.grpc_channel_close_timeout =
+        dbconfig["grpc-channel-close-timeout"].As<std::optional<std::chrono::milliseconds>>();
 
     result.endpoint = MergeWithSecdist(dbsecdist.endpoint, std::move(config_endpoint), dbconfig, "endpoint");
     result.database = MergeWithSecdist(dbsecdist.database, std::move(config_database), dbconfig, "database");

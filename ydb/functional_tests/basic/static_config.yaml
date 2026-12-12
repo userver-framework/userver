@@ -104,6 +104,10 @@ components_manager:
             method: POST
             path: /ydb/upsert-row-old
             task_processor: main-task-processor
+        handler-describe-path:
+            method: POST
+            path: /ydb/describe-path
+            task_processor: main-task-processor
         handler-describe-table:
             method: POST
             path: /ydb/describe-table

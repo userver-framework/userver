@@ -1,5 +1,6 @@
 #include "driver.hpp"
 
+#include <stdexcept>
 #include <utility>
 
 #include <ydb-cpp-sdk/client/driver/driver.h>
@@ -16,6 +17,21 @@
 USERVER_NAMESPACE_BEGIN
 
 namespace ydb::impl {
+
+namespace {
+
+template <typename DriverConfig>
+void SetGrpcChannelCloseTimeout(DriverConfig& config, TDuration timeout) {
+    if constexpr (requires { config.SetGrpcChannelCloseTimeout(timeout); }) {
+        config.SetGrpcChannelCloseTimeout(timeout);
+    } else {
+        throw std::runtime_error(
+            "grpc-channel-close-timeout requires a YDB C++ SDK with SetGrpcChannelCloseTimeout support"
+        );
+    }
+}
+
+}  // namespace
 
 Driver::Driver(std::string dbname, impl::DriverSettings settings)
     : dbname_(std::move(dbname)),
@@ -71,6 +87,9 @@ Driver::Driver(std::string dbname, impl::DriverSettings settings)
     }
     if (settings.grpc_keepalive_permit_without_calls.has_value()) {
         driver_config.SetGRpcKeepAlivePermitWithoutCalls(*settings.grpc_keepalive_permit_without_calls);
+    }
+    if (settings.grpc_channel_close_timeout.has_value()) {
+        SetGrpcChannelCloseTimeout(driver_config, TDuration(*settings.grpc_channel_close_timeout));
     }
 
     AppendUserverYdbBuildInfo(driver_config);
