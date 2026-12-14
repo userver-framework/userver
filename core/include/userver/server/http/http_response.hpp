@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include <userver/engine/single_consumer_event.hpp>
 #include <userver/http/content_type.hpp>
@@ -127,6 +128,8 @@ public:
     bool ClearUserHeaders();
 
     /// @brief Sets a cookie if it was not set before.
+    ///
+    /// Set-Cookie headers are sent in the order the cookies were set.
     void SetCookie(Cookie cookie);
 
     /// @brief Remove all cookies from response.
@@ -220,6 +223,10 @@ private:
     HeadersMap system_headers_;
     HeadersMap user_headers_;
     CookiesMap cookies_;
+    // The values of cookies_ in the order they were set, for serialization.
+    // CookiesMap is node-based, so the pointers survive rehashing; anything
+    // that erases from cookies_ must drop the entry here as well.
+    std::vector<const Cookie*> cookies_order_;
 
     bool is_stream_body_{false};
     bool system_headers_ended_ = false;

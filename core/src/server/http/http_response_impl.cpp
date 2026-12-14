@@ -202,7 +202,7 @@ void HttpResponseImpl::SendResponse(engine::io::RwBase& socket) {
             (is_final_ ? impl::kClose : impl::kKeepAlive)
         );
     }
-    for (const auto& cookie : cookies_) {
+    for (const Cookie* cookie : cookies_order_) {
         const std::size_t old_size = header.size();
 
         header.resize_and_overwrite(
@@ -216,7 +216,7 @@ void HttpResponseImpl::SendResponse(engine::io::RwBase& socket) {
             }
         );
 
-        cookie.second.AppendToString(header);
+        cookie->AppendToString(header);
 
         header.append(impl::kCrlf);
     }

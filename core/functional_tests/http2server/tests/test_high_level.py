@@ -185,3 +185,24 @@ async def test_concurrent_requests_with_big_body(
     assert differ.value_at('reset-streams') == 0
     assert differ.value_at('goaway') == 0
     assert differ.value_at('streams-parse-error') == 0
+
+
+COOKIE_NAMES = [f'cookie{(i * 7) % 33}' for i in range(32, 0, -1)]
+
+
+async def test_http2_cookies_order(http2_client):
+    r = await http2_client.get(
+        DEFAULT_PATH,
+        params={'type': 'cookies', 'cookie': COOKIE_NAMES},
+    )
+    assert 200 == r.status_code
+    assert r.headers.get_list('set-cookie') == [f'{name}=1' for name in COOKIE_NAMES]
+
+
+async def test_http1_cookies_order(service_client):
+    r = await service_client.get(
+        DEFAULT_PATH,
+        params=[('type', 'cookies')] + [('cookie', name) for name in COOKIE_NAMES],
+    )
+    assert r.status == 200
+    assert r.headers.getall('Set-Cookie') == [f'{name}=1' for name in COOKIE_NAMES]
