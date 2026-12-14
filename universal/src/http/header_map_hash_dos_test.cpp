@@ -99,6 +99,14 @@ void ValidateCollisions(const HeaderMap& map, const std::vector<std::string>& co
     }
 }
 
+void CheckHeaderLookup(const HeaderMap& map, const std::vector<std::string>& keys) {
+    for (const auto& key : keys) {
+        const auto it = map.find(key);
+        ASSERT_NE(it, map.end()) << key;
+        EXPECT_EQ(it->second, key) << key;
+    }
+}
+
 }  // namespace
 
 TEST(HeaderMapHashDos, ModuloCollisions) {
@@ -110,11 +118,12 @@ TEST(HeaderMapHashDos, ModuloCollisions) {
     ValidateCollisions(map, collisions);
 
     for (const auto& s : collisions) {
-        map.emplace(s, "1");
+        map.emplace(s, s);
     }
 
     EXPECT_TRUE(TestsHelper::GetMapDanger(map).IsRed());
     EXPECT_LT(TestsHelper::GetMapMaxDisplacement(map), 10);
+    CheckHeaderLookup(map, collisions);
 }
 
 TEST(HeaderMapHashDos, HashAbuse) {
@@ -142,11 +151,12 @@ TEST(HeaderMapHashDos, HashAbuse) {
     ValidateCollisions(map, collisions);
 
     for (const auto& s : collisions) {
-        map.emplace(s, "1");
+        map.emplace(s, s);
     }
     EXPECT_TRUE(TestsHelper::GetMapDanger(map).IsRed());
     EXPECT_LT(TestsHelper::GetMapMaxDisplacement(map), 10);
     EXPECT_EQ(map.size(), kCollisionsCount);
+    CheckHeaderLookup(map, collisions);
     // hashing changed to siphash
     EXPECT_NE(danger.HashKey("["), danger.HashKey("{"));
 }

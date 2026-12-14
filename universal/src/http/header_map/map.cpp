@@ -428,6 +428,8 @@ Map::Iterator Map::InsertOrModify(
     std::string&& value,
     InsertOrModifyOccupiedAction occupied_action
 ) {
+    // ReserveOne may change the hash function and rebuild the index.
+    ReserveOne();
     return DoInsertOrModify(key, HashKey(key.GetValue()), std::move(value), occupied_action);
 }
 
@@ -436,6 +438,7 @@ Map::Iterator Map::InsertOrModify(
     std::string&& value,
     InsertOrModifyOccupiedAction occupied_action
 ) {
+    ReserveOne();
     return DoInsertOrModify(MaybeOwnedKey{header}, HashKey(header), std::move(value), occupied_action);
 }
 
@@ -445,8 +448,6 @@ Map::Iterator Map::DoInsertOrModify(
     std::string&& value,
     InsertOrModifyOccupiedAction occupied_action
 ) {
-    ReserveOne();
-
     const auto perform_occupied = [this, occupied_action](std::size_t entries_idx, std::string&& value) {
         auto& header = entries_[entries_idx].Get();
         auto& header_value = header.second;
