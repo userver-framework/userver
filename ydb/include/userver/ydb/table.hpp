@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <memory>
+#include <string>
 
 #include <ydb-cpp-sdk/client/query/client.h>
 #include <ydb-cpp-sdk/client/query/query.h>
@@ -89,6 +90,10 @@ public:
     /// settings and statistics with this client. In-flight operations can finish
     /// on the captured database while new snapshots follow the updated route.
     std::shared_ptr<TableClient> GetSnapshot() const;
+
+    /// @brief Return the configured database name or alias of the selected connection.
+    /// A client obtained with @ref ydb::TableClient::GetSnapshot keeps the same name across routing updates.
+    std::string GetDatabaseName() const;
 
     /// Query for creating/deleting tables
     void ExecuteSchemeQuery(const Query& query);

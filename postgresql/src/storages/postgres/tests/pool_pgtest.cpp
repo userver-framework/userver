@@ -122,30 +122,6 @@ void WaitForFailedConnectionAttempts(const pg::detail::ConnectionPool& pool, std
     }
 }
 
-pg::Rate TriggerCleanupWithExpiredInheritedDeadline(const std::shared_ptr<pg::detail::ConnectionPool>& pool) {
-    // Start a transaction and leave it in an "invalid" state
-    {
-        pg::Transaction trx{pg::detail::ConnectionPtr(nullptr)};
-        UEXPECT_NO_THROW(trx = pool->Begin({})) << "Start transaction in a pool";
-        UEXPECT_THROW(trx.Execute("select pg_sleep(1)"), pg::QueryCancelled) << "Fail statement on timeout";
-
-        // Set the deadline for the current task.
-        // It is important to do this right before commit (returning the connection to the pool),
-        // to verify the deadline's effect specifically on the cleanup process
-        server::request::TaskInheritedData inherited_data{};
-        inherited_data.deadline = engine::Deadline::Passed();
-        server::request::kTaskInheritedData.Set(std::move(inherited_data));
-        EXPECT_ANY_THROW(trx.Commit()) << "Connection is left in an unusable state";
-    }
-
-    // Wait for the connection to be returned to the pool
-    WaitCleanupFinished(pool);
-
-    // Reset the task deadline just in case
-    server::request::kTaskInheritedData.Erase();
-    return pool->GetStatistics().connection.error_total.Load();
-}
-
 }  // namespace
 
 namespace storages::postgres {
@@ -693,21 +669,24 @@ UTEST_P(PostgrePool, ConnectionCleanup) {
     }
 }
 
-UTEST_P(PostgrePool, CleanupTaskUseBackgroundFlagAffectsInheritedDeadlinePropagation) {
-    if (GetParam() != pg::InitMode::kSync) {
-        return;
-    }
+UTEST_F(PostgreSQLBase, PoolCleansUpConnectionAfterRequestDeadline) {
+    const auto pool = CreateCleanupPool(GetDsnFromEnv(), GetTaskProcessor(), pg::InitMode::kSync, kTestCmdCtl);
+    {
+        const auto conn = pool->Acquire(MakeDeadline());
+        conn->Execute("CREATE TEMP TABLE cleanup_test (value INTEGER)");
 
-    // statement_timeout must be shorter than network_timeout so pg_sleep hits
-    // QueryCancelled (server-side) rather than ConnectionTimeoutError (client).
-    auto background_pool = CreateCleanupPool(
-        GetDsnFromEnv(),
-        GetTaskProcessor(),
-        GetParam(),
-        pg::CommandControl{utest::kMaxTestWaitTime, std::chrono::milliseconds{10}}
-    );
-    const auto background_behavior_errors = TriggerCleanupWithExpiredInheritedDeadline(background_pool);
-    EXPECT_EQ(background_behavior_errors, 0) << "Background cleanup task should not inherit expired request deadline";
+        // Leave the transaction open so that the pool has to roll it back.
+        conn->Begin({}, pg::detail::SteadyClock::now());
+        conn->Execute("INSERT INTO cleanup_test VALUES (1)");
+
+        server::request::TaskInheritedData inherited_data{};
+        inherited_data.deadline = engine::Deadline::Passed();
+        server::request::kTaskInheritedData.Set(std::move(inherited_data));
+    }
+    server::request::kTaskInheritedData.Erase();
+
+    const auto conn = pool->Acquire(MakeDeadline());
+    EXPECT_TRUE(conn->Execute("SELECT value FROM pg_temp.cleanup_test").IsEmpty());
 }
 
 UTEST_P(PostgrePool, QueryCancel) {

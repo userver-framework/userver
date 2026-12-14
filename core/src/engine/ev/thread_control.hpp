@@ -154,7 +154,8 @@ public:
     template <typename Func>
     void RunInEvLoopBlocking(Func&& func);
 
-    bool IsInEvThread() const noexcept;
+    /// Returns true if the caller runs the event loop managed by this control.
+    bool IsCurrentThread() const noexcept;
 
 protected:
     explicit ThreadControlBase(Thread& thread) noexcept;
@@ -176,7 +177,7 @@ private:
 
 template <typename Func>
 void ThreadControlBase::RunInEvLoopAsync(Func&& func) {
-    if (IsInEvThread()) {
+    if (IsCurrentThread()) {
         func();
         return;
     }
@@ -189,7 +190,7 @@ void ThreadControlBase::RunInEvLoopAsync(Func&& func) {
 
 template <typename Func>
 void ThreadControlBase::RunInEvLoopSync(Func&& func) noexcept(noexcept(func())) {
-    if (IsInEvThread()) {
+    if (IsCurrentThread()) {
         func();
         return;
     }
@@ -202,7 +203,7 @@ void ThreadControlBase::RunInEvLoopSync(Func&& func) noexcept(noexcept(func())) 
     payload.Wait();
 
     static_assert(
-        noexcept(IsInEvThread())&& noexcept(Payload{func})&& noexcept(RunPayloadInEvLoopAsync(payload)
+        noexcept(IsCurrentThread())&& noexcept(Payload{func})&& noexcept(RunPayloadInEvLoopAsync(payload)
         )&& noexcept(payload.Wait()),
         "RunInEvLoopSync() is used in destructors. It should be noexcept if the "
         "`func` invocation is noexcept"
@@ -214,7 +215,7 @@ auto ThreadControlBase::RunInEvLoopSyncWithResult(Func&& func) -> std::invoke_re
     using Result = std::invoke_result_t<Func&>;
     static_assert(!std::is_reference_v<Result>);
 
-    if (IsInEvThread()) {
+    if (IsCurrentThread()) {
         if constexpr (std::is_void_v<Result>) {
             std::invoke(func);
             return;
@@ -248,7 +249,7 @@ auto ThreadControlBase::RunInEvLoopSyncWithResult(Func&& func) -> std::invoke_re
 
 template <typename Func>
 void ThreadControlBase::RunInEvLoopBlocking(Func&& func) {
-    if (IsInEvThread()) {
+    if (IsCurrentThread()) {
         func();
         return;
     }

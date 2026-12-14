@@ -1,3 +1,4 @@
+#include <cstddef>
 #include <string_view>
 
 #include <gmock/gmock.h>
@@ -361,6 +362,13 @@ TEST(ExtractPathView, Basic) {
     EXPECT_EQ("/aaa/bbb", http::ExtractPathView("http://service.com/aaa/bbb#abc?q=1&w=2#1231"));
 }
 
+TEST(ExtractPathView, IgnoresSlashesInQueryAndFragment) {
+    EXPECT_EQ("", http::ExtractPathView("https://example.com?next=/orders"));
+    EXPECT_EQ("", http::ExtractPathView("example.com#/orders"));
+    EXPECT_EQ("/v1", http::ExtractPathView("example.com/v1?next=https://other.example/orders"));
+    EXPECT_EQ("/v1/https://other.example", http::ExtractPathView("example.com/v1/https://other.example"));
+}
+
 TEST(ExtractHostnameView, Basic) {
     EXPECT_EQ("service.com", http::ExtractHostnameView("http://service.com"));
     EXPECT_EQ("service.com", http::ExtractHostnameView("http://service.com/"));
@@ -405,6 +413,12 @@ TEST(ExtractSchemeView, Basic) {
     EXPECT_EQ("", http::ExtractSchemeView("service.com"));
 }
 
+TEST(ExtractSchemeView, IgnoresSchemeDelimiterInsidePathQueryAndFragment) {
+    EXPECT_EQ("", http::ExtractSchemeView("example.com/v1/https://other.example/orders"));
+    EXPECT_EQ("", http::ExtractSchemeView("example.com/v1?next=https://other.example/orders"));
+    EXPECT_EQ("", http::ExtractSchemeView("example.com/v1#https://other.example/orders"));
+}
+
 TEST(ExtractFragmentView, Basic) {
     EXPECT_EQ("", http::ExtractFragmentView("http://service.com/a/b/c?q=1"));
     EXPECT_EQ("abc", http::ExtractFragmentView("http://service.com/a/b/c?q=1#abc"));
@@ -418,7 +432,12 @@ TEST(ExtractQueryView, Basic) {
     EXPECT_EQ("", http::ExtractQueryView("http://service.com/a/b/c#abc"));
     EXPECT_EQ("q=1", http::ExtractQueryView("http://service.com?q=1"));
     EXPECT_EQ("q=1", http::ExtractQueryView("http://service.com/?q=1"));
-    EXPECT_EQ("q=1", http::ExtractQueryView("http://service.com/#abc?q=1"));
+}
+
+TEST(ExtractQueryView, IgnoresQuestionMarkInFragment) {
+    EXPECT_EQ("", http::ExtractQueryView("http://service.com/#abc?q=1"));
+    EXPECT_EQ("q=1", http::ExtractQueryView("http://service.com/?q=1#abc?q=2"));
+    EXPECT_EQ("", http::ExtractQueryView("http://service.com/?#abc?q=2"));
 }
 
 TEST(DecomposeUrlIntoViews, Basic) {
@@ -458,6 +477,68 @@ TEST(DecomposeUrlIntoViews, Basic) {
         EXPECT_EQ(decomposed.query, "");
         EXPECT_EQ(decomposed.fragment, "");
     }
+}
+
+TEST(DecomposeUrlIntoViews, KeepsQueryAndFragmentOutOfThePath) {
+    const auto url = http::DecomposeUrlIntoViews("https://example.com?next=/orders#section/more");
+    EXPECT_EQ(url.scheme, "https");
+    EXPECT_EQ(url.host, "example.com");
+    EXPECT_TRUE(url.path.empty());
+    EXPECT_EQ(url.query, "next=/orders");
+    EXPECT_EQ(url.fragment, "section/more");
+}
+
+TEST(DecomposeUrlIntoViews, ComponentViewsPointIntoInput) {
+    struct TestCase {
+        std::string_view url;
+        std::size_t host_pos;
+        std::size_t path_pos;
+        std::size_t query_pos;
+        std::size_t fragment_pos;
+    };
+
+    const TestCase cases[]{
+        {"https://host:80?x=1", 8, 15, 16, 19},
+        {"/p#f?", 0, 0, 2, 3},
+        {"host", 0, 4, 4, 4},
+        {"host?", 0, 4, 5, 5},
+        {"host?#", 0, 4, 5, 6},
+        {"", 0, 0, 0, 0},
+    };
+    for (const auto& [url, host_pos, path_pos, query_pos, fragment_pos] : cases) {
+        SCOPED_TRACE(url);
+        const auto parts = http::DecomposeUrlIntoViews(url);
+
+        EXPECT_EQ(parts.scheme.data(), url.data());
+        EXPECT_EQ(parts.host.data(), url.data() + host_pos);
+        EXPECT_EQ(parts.path.data(), url.data() + path_pos);
+        EXPECT_EQ(parts.query.data(), url.data() + query_pos);
+        EXPECT_EQ(parts.fragment.data(), url.data() + fragment_pos);
+
+        EXPECT_EQ(http::ExtractSchemeView(url).data(), parts.scheme.data());
+        EXPECT_EQ(http::ExtractHostnameView(url).data(), parts.host.data());
+        EXPECT_EQ(http::ExtractPathView(url).data(), parts.path.data());
+        EXPECT_EQ(http::ExtractQueryView(url).data(), parts.query.data());
+        EXPECT_EQ(http::ExtractFragmentView(url).data(), parts.fragment.data());
+    }
+}
+
+TEST(DecomposeUrlIntoViews, IgnoresSchemeDelimiterInsideQuery) {
+    const auto url = http::DecomposeUrlIntoViews("example.com/v1?next=https://other.example/orders");
+    EXPECT_TRUE(url.scheme.empty());
+    EXPECT_EQ(url.host, "example.com");
+    EXPECT_EQ(url.path, "/v1");
+    EXPECT_EQ(url.query, "next=https://other.example/orders");
+    EXPECT_TRUE(url.fragment.empty());
+}
+
+TEST(DecomposeUrlIntoViews, KeepsQuestionMarkInFragmentAfterIpv6Authority) {
+    const auto url = http::DecomposeUrlIntoViews("https://user:pass@[::1]:8443/v1#section?details=1");
+    EXPECT_EQ(url.scheme, "https");
+    EXPECT_EQ(url.host, "[::1]");
+    EXPECT_EQ(url.path, "/v1");
+    EXPECT_TRUE(url.query.empty());
+    EXPECT_EQ(url.fragment, "section?details=1");
 }
 
 TEST(UrlDocs, UrlEncodeExample) {

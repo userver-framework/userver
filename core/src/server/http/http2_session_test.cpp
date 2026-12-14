@@ -4,7 +4,10 @@
 #include <server/http/http_response_impl.hpp>
 #include <server/net/stats.hpp>
 
+#include <string_view>
+
 #include <fmt/format.h>
+#include <gmock/gmock.h>
 #include <nghttp2/nghttp2.h>
 #include <curl-ev/easy.hpp>
 
@@ -244,7 +247,27 @@ UTEST_F(Http2SessionTest, Url) {
     EXPECT_EQ(request->GetMethod(), HttpMethod::kGet);
 }
 
+UTEST_F(Http2SessionTest, Host) {
+    auto& client = GetClient();
+    const auto url = GetServer().GetBaseUrl();
+    const auto expected_host = url.substr(std::string_view{"http://"}.size());
+    auto consumer = GetConsumer();
+    ParsedRequestImplPtr request;
+
+    [[maybe_unused]] const auto response =
+        client.CreateRequest()
+            .http_version(USERVER_NAMESPACE::http::HttpVersion::k2)
+            .get(url)
+            .timeout(kTimeout)
+            .perform();
+
+    ASSERT_TRUE(consumer.Pop(request));
+    EXPECT_FALSE(request->HasHeader(USERVER_NAMESPACE::http::headers::kHost));
+    EXPECT_EQ(request->GetHost(), expected_host);
+}
+
 UTEST_F(Http2SessionTest, Headers) {
+    constexpr USERVER_NAMESPACE::http::headers::PredefinedHeader kEmptyHeader{"empty_header"};
     auto& client = GetClient();
     const auto url = GetServer().GetBaseUrl();
 
@@ -272,6 +295,9 @@ UTEST_F(Http2SessionTest, Headers) {
     EXPECT_TRUE(consumer.Pop(request));
     EXPECT_EQ(request->GetHeader("test_header"), "test_value");
     EXPECT_EQ(request->GetHeader("empty_header"), "");
+    EXPECT_THAT(request->TryGetHeader("empty_header"), testing::Optional(testing::Eq("")));
+    EXPECT_THAT(request->TryGetHeader(kEmptyHeader), testing::Optional(testing::Eq("")));
+    EXPECT_FALSE(request->TryGetHeader("missing_header"));
     EXPECT_EQ(request->GetHeader("a"), "b");
     EXPECT_EQ(request->GetHeader("CAPS"), "CAPS");
     EXPECT_EQ(request->GetHeader("double"), "double_value1");

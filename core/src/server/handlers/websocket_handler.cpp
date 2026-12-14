@@ -78,21 +78,26 @@ void WebsocketHandlerBase::HandleWebsocketRequest(
         websocket::impl::WebsocketSecAnswer(sec_websocket_key)
     );
 
-    request.SetUpgradeWebsocket([context = std::make_shared<server::request::RequestContext>(std::move(context)),
-                                 this](std::unique_ptr<engine::io::RwBase> socket, engine::io::Sockaddr&& peer_name) {
-        context->GetInternalContext().ResetConfigSnapshot();
+    request.SetUpgradeWebsocket(
+        [this](
+            std::unique_ptr<engine::io::RwBase> socket,
+            engine::io::Sockaddr&& peer_name,
+            server::request::RequestContext& ws_context
+        ) {
+            ws_context.GetInternalContext().ResetConfigSnapshot();
 
-        tracing::Span span("ws/" + HandlerName());
-        auto ws = websocket::MakeServerWebSocketConnection(std::move(socket), std::move(peer_name), config_);
-        try {
-            Handle(*ws, *context);
-        } catch (const std::exception& e) {
-            LOG_WARNING() << "Unhandled exception in ws handler: " << e;
+            tracing::Span span("ws/" + HandlerName());
+            auto ws = websocket::MakeServerWebSocketConnection(std::move(socket), std::move(peer_name), config_);
+            try {
+                Handle(*ws, ws_context);
+            } catch (const std::exception& e) {
+                LOG_WARNING() << "Unhandled exception in ws handler: " << e;
+            }
+
+            ws->AddFinalTags(span);
+            ws->AddStatistics(stats_);
         }
-
-        ws->AddFinalTags(span);
-        ws->AddStatistics(stats_);
-    });
+    );
 }
 
 std::string

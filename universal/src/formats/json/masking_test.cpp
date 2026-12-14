@@ -1,13 +1,18 @@
 #include <userver/formats/json/masking.hpp>
 
+#include <cstddef>
 #include <limits>
+#include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <fmt/format.h>
-
 #include <gtest/gtest.h>
 
-#include <userver/formats/json/exception.hpp>
+#include <userver/formats/json/serialize.hpp>
+#include <userver/utest/parameter_names.hpp>
 #include <userver/utils/text_light.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -17,142 +22,275 @@ namespace {
 
 constexpr auto kUnlimited = std::numeric_limits<std::size_t>::max();
 
-std::string Mask(
-    std::string_view input,
-    const std::vector<MaskingPath>& paths,
-    MaskingListMode mode = MaskingListMode::kBlacklist
-) {
-    auto result = MaskJson(input, MaskingRules{paths, mode}, kUnlimited);
-    EXPECT_FALSE(result.limit_reached);
-    return result.text;
-}
+struct PathCase final {
+    std::string test_name;
+    std::string input;
+    std::vector<MaskingPath> paths;
+    std::string blacklist;
+    std::string whitelist;
+};
 
-TEST(JsonMasking, ValueTypesAndSubtrees) {
-    for (const auto* scalar : {"null", "true", "false", "1", "-2.3e5", R"("secret")"}) {
-        EXPECT_EQ(Mask(scalar, {{}}), R"("...")");
+class JsonMaskingPaths : public ::testing::TestWithParam<PathCase> {};
+
+TEST_P(JsonMaskingPaths, ListModes) {
+    const auto& test = GetParam();
+    for (const auto mode : {MaskingListMode::kBlacklist, MaskingListMode::kWhitelist}) {
+        SCOPED_TRACE(mode == MaskingListMode::kBlacklist ? "blacklist" : "whitelist");
+        const auto& expected = mode == MaskingListMode::kBlacklist ? test.blacklist : test.whitelist;
+
+        const auto result = MaskJson(test.input, MaskingRules{test.paths, {.mode = mode}}, kUnlimited);
+
+        EXPECT_EQ(result.status, MaskingStatus::kSuccess);
+        EXPECT_EQ(result.text, expected);
     }
-    EXPECT_EQ(
-        Mask(R"({"token":{"a":1},"items":[1,2],"ok":true})", {{"token"}, {"items"}}),
-        R"({"token":"{...}","items":"[...]","ok":true})"
-    );
-    EXPECT_EQ(Mask("{}", {{}}), R"("{...}")");
-    EXPECT_EQ(Mask("[]", {{}}), R"("[...]")");
 }
 
-TEST(JsonMasking, PathsThroughArrays) {
-    EXPECT_EQ(
-        Mask(R"([[{"user":{"token":"a","ok":1}}],{"user":{"token":"b"}}])", {{"user", "token"}}),
-        R"([[{"user":{"token":"...","ok":1}}],{"user":{"token":"..."}}])"
-    );
-    EXPECT_EQ(Mask(R"({"items":[1,[2],{"token":3}]})", {{"items", "token"}}), R"({"items":[1,[2],{"token":"..."}]})");
+INSTANTIATE_TEST_SUITE_P(
+    Paths,
+    JsonMaskingPaths,
+    ::testing::Values(
+        PathCase{"empty_paths", R"({"a":1})", {}, R"({"a":1})", R"("{...}")"},
+        PathCase{"root_path", R"({"a":1})", {{}}, R"("{...}")", R"({"a":1})"},
+        PathCase{"ancestor_first", R"({"a":{"b":1}})", {{"a"}, {"a", "b"}}, R"({"a":"{...}"})", R"({"a":{"b":1}})"},
+        PathCase{"ancestor_last", R"({"a":{"b":1}})", {{"a", "b"}, {"a"}}, R"({"a":"{...}"})", R"({"a":{"b":1}})"},
+        PathCase{
+            "exact_over_wildcard",
+            R"({"a":{"x":1,"y":2},"b":{"x":3}})",
+            {{"*", "x"}, {"a", "y"}},
+            R"({"a":{"x":1,"y":"..."},"b":{"x":"..."}})",
+            R"({"a":{"x":"...","y":2},"b":{"x":3}})"
+        },
+        PathCase{
+            "no_wildcard_retry",
+            // An exact child suppresses wildcard fallback even when the remaining path does not match.
+            R"({"a":{"x":1},"b":{"x":2}})",
+            {{"*", "x"}, {"a", "missing", "x"}},
+            R"({"a":{"x":1},"b":{"x":"..."}})",
+            R"({"a":{"x":"..."},"b":{"x":2}})"
+        },
+        PathCase{
+            "nested_arrays",
+            R"([1,[{"user":{"id":2,"token":3}}]])",
+            {{"user", "id"}},
+            R"([1,[{"user":{"id":"...","token":3}}]])",
+            R"(["...",[{"user":{"id":2,"token":"..."}}]])"
+        },
+        PathCase{
+            "selected_subtree",
+            R"({"user":{"id":1},"other":[1]})",
+            {{"user"}},
+            R"({"user":"{...}","other":[1]})",
+            R"({"user":{"id":1},"other":"[...]"})"
+        },
+        PathCase{"incomplete_path", R"({"user":42})", {{"user", "id"}}, R"({"user":42})", R"({"user":"..."})"}
+    ),
+    utest::PrintTestName{}
+);
+
+TEST(JsonMaskingValues, SelectedValues) {
+    const MaskingRules rules{{{}}};
+    for (const auto* input : {"null", "true", "false", "1", "-2.3e5", R"("secret")"}) {
+        SCOPED_TRACE(input);
+        EXPECT_EQ(MaskJson(input, rules, kUnlimited).text, R"("...")");
+    }
+
+    EXPECT_EQ(MaskJson("{}", rules, kUnlimited).text, R"("{...}")");
+    EXPECT_EQ(MaskJson("[]", rules, kUnlimited).text, R"("[...]")");
 }
 
-TEST(JsonMasking, RootAndOverlappingPaths) {
-    const auto* input = R"({"user":{"token":1},"ok":true})";
-    EXPECT_EQ(Mask(input, {{"user"}, {"user", "token"}}), R"({"user":"{...}","ok":true})");
-    EXPECT_EQ(Mask(input, {{"user", "token"}, {"user"}}), R"({"user":"{...}","ok":true})");
-    EXPECT_EQ(Mask(input, {{"user"}, {}}), R"("{...}")");
+TEST(JsonMaskingValues, LiteralAndDuplicateKeys) {
+    const MaskingRules rules{{{"user.token"}, {std::string{"a\0b", 3}}, {"token"}}};
+
+    const auto
+        result = MaskJson(R"({"user.token":1,"user":{"token":2},"a\u0000b":3,"token":4,"token":5})", rules, kUnlimited);
+
+    EXPECT_EQ(result.status, MaskingStatus::kSuccess);
+    EXPECT_EQ(result.text, R"({"user.token":"...","user":{"token":2},"a\u0000b":"...","token":"...","token":"..."})");
 }
 
-TEST(JsonMasking, WildcardAndExactPrecedence) {
-    const auto* input = R"({"a":{"token":1,"id":2},"b":{"token":3,"id":4}})";
-    EXPECT_EQ(Mask(input, {{"*", "token"}}), R"({"a":{"token":"...","id":2},"b":{"token":"...","id":4}})");
-    EXPECT_EQ(Mask(input, {{"a", "id"}, {"*", "token"}}), R"({"a":{"token":1,"id":"..."},"b":{"token":"...","id":4}})");
-    EXPECT_EQ(
-        Mask(input, {{"a", "missing", "token"}, {"*", "token"}}),
-        R"({"a":{"token":1,"id":2},"b":{"token":"...","id":4}})"
-    );
+TEST(JsonMaskingValues, PipelineKeepsOriginalTypes) {
+    const MaskingRules first{{{"obj"}, {"arr"}}};
+    const MaskingRules last{{{"*"}}, {.stub = "X"}};
+    const auto result = MaskJson(R"({"obj":{},"arr":[],"literal":"{X}"})", first, last, kUnlimited);
+
+    EXPECT_EQ(result.status, MaskingStatus::kSuccess);
+    EXPECT_EQ(result.text, R"({"obj":"{X}","arr":"[X]","literal":"X"})");
 }
 
-TEST(JsonMasking, StrictWhitelist) {
-    const auto mode = MaskingListMode::kWhitelist;
-    EXPECT_EQ(
-        Mask(R"({"user":{"id":1,"token":2},"other":{},"array":[]})", {{"user", "id"}}, mode),
-        R"({"user":{"id":1,"token":"..."},"other":"{...}","array":"[...]"})"
-    );
-    EXPECT_EQ(Mask(R"({"user":42})", {{"user", "id"}}, mode), R"({"user":"..."})");
-    EXPECT_EQ(
-        Mask(R"({"user":[1,{"id":2,"token":3}]})", {{"user", "id"}}, mode),
-        R"({"user":["...",{"id":2,"token":"..."}]})"
-    );
-    EXPECT_EQ(Mask("42", {{"user"}}, mode), R"("...")");
-    EXPECT_EQ(Mask(R"({"user":{"id":1}})", {{"user"}}, mode), R"({"user":{"id":1}})");
-    EXPECT_EQ(Mask(R"({"user":1})", {{}}, mode), R"({"user":1})");
-    EXPECT_EQ(Mask("{}", {}, mode), R"("{...}")");
-    EXPECT_EQ(Mask("[]", {}, mode), R"("[...]")");
-    EXPECT_EQ(Mask("null", {}, mode), R"("...")");
+TEST(JsonMaskingRules, OwnsStub) {
+    std::string source = "OWNED";
+    const MaskingRules rules{{{"token"}}, {.stub = source}};
+    source.clear();
+
+    EXPECT_EQ(MaskJson(R"({"token":1})", rules, kUnlimited).text, R"({"token":"OWNED"})");
 }
 
-TEST(JsonMasking, EscapesDuplicateKeysAndNumbers) {
-    EXPECT_EQ(
-        Mask(
-            R"({"user.token":1,"user":{"token":2},"a\u0000b":3,"token":4,"token":5})",
-            {{"user.token"}, {std::string{"a\0b", 3}}, {"token"}}
-        ),
-        R"({"user.token":"...","user":{"token":2},"a\u0000b":"...","token":"...","token":"..."})"
-    );
-    const auto* numbers = "[18446744073709551616,-0,1.2300,1e+100]";
-    EXPECT_EQ(Mask(numbers, {}), numbers);
-    EXPECT_EQ(Mask(" { \"ok\" : true } \n", {}), R"({"ok":true})");
+TEST(JsonMaskingRules, RvaluesKeepSourceUsable) {
+    MaskingRules original{{{"token"}}};
+    auto constructed = std::move(original);
+    MaskingRules assigned;
+    assigned = std::move(constructed);
+
+    for (const auto* rules : {&original, &constructed, &assigned}) {
+        EXPECT_EQ(MaskJson(R"({"token":"SECRET"})", *rules, kUnlimited).text, R"({"token":"..."})");
+    }
 }
 
-TEST(JsonMasking, LimitsAreOutputPrefixes) {
-    struct TestCase final {
-        const char* name;
-        std::string input;
-    };
-    const TestCase cases[] = {
-        {"unicode_values", R"({"token":"secret","ok":"\u00a2\u20ac\ud83d\ude42","items":[1,2,3]})"},
-        {"long_string", fmt::format(R"({{"token":"secret","visible":"{}"}})", std::string(256, 's'))},
-        {"unicode_key",
-         fmt::format(R"({{"{}\u00a2\u20ac\ud83d\ude42{}":true}})", std::string(32, 'k'), std::string(32, 'k'))},
-        {"escaped_string", R"({"token":"secret","visible":"\u0000\u0000\n\t\\\"\b\f\r"})"},
-        {"long_number", fmt::format(R"({{"visible":0.{}}})", std::string(256, '1'))},
-    };
-    const MaskingRules rules{{{"token"}}};
-    for (const auto& test_case : cases) {
-        SCOPED_TRACE(test_case.name);
-        const auto full = MaskJson(test_case.input, rules, kUnlimited).text;
-        for (std::size_t limit = 0; limit <= full.size() + 1; ++limit) {
-            const auto result = MaskJson(test_case.input, rules, limit);
-            auto prefix = full.substr(0, limit);
-            utils::text::utf8::TrimTruncatedEnding(prefix);
-            EXPECT_EQ(result.text, prefix) << limit;
-            EXPECT_EQ(result.limit_reached, limit <= full.size()) << limit;
+TEST(JsonMaskingRules, InvalidStubUtf8) {
+    try {
+        const MaskingRules rules{{}, {.stub = "SECRET\xff"}};
+        FAIL() << "Invalid stub UTF-8 accepted";
+    } catch (const std::invalid_argument& ex) {
+        EXPECT_EQ(std::string_view{ex.what()}.find("SECRET"), std::string_view::npos);
+    }
+}
+
+struct BudgetCase final {
+    std::string test_name;
+    std::string input;
+    MaskingRules rules;
+    std::string expected;
+};
+
+class JsonMaskingBudget : public ::testing::TestWithParam<BudgetCase> {};
+
+TEST_P(JsonMaskingBudget, Utf8Prefixes) {
+    const auto& test = GetParam();
+    for (std::size_t limit = 0; limit <= test.expected.size() + 1; ++limit) {
+        SCOPED_TRACE(limit);
+        auto prefix = test.expected.substr(0, limit);
+        utils::text::utf8::TrimTruncatedEnding(prefix);
+
+        const auto result = MaskJson(test.input, MaskingRules{}, test.rules, limit);
+
+        EXPECT_EQ(result.text, prefix);
+        EXPECT_EQ(
+            result.status,
+            limit <= test.expected.size() ? MaskingStatus::kLimitReached : MaskingStatus::kSuccess
+        );
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Budgets,
+    JsonMaskingBudget,
+    ::testing::Values(
+        BudgetCase{
+            "copied_scalars",
+            "[null,true,false,18446744073709551616,-0,1.2300,1e+100]",
+            MaskingRules{},
+            "[null,true,false,18446744073709551616,-0,1.2300,1e+100]"
+        },
+        BudgetCase{
+            "escaped_values_and_unicode_keys",
+            R"( { "\u00a2\u20ac\ud83d\ude42" : "\u0000\n\t\\\"\b\f\r\u00a2\u20ac\ud83d\ude42" } )",
+            MaskingRules{},
+            R"({"¢€🙂":"\u0000\n\t\\\"\b\f\r¢€🙂"})"
+        },
+        BudgetCase{
+            "escaped_wrapped_stubs",
+            R"({"a":1,"b":{},"c":[]})",
+            MaskingRules{{{"*"}}, {.stub = std::string{"a\"\\\n\0", 5}.append("¢€🙂")}},
+            R"({"a":"a\"\\\n\u0000¢€🙂","b":"{a\"\\\n\u0000¢€🙂}","c":"[a\"\\\n\u0000¢€🙂]"})"
+        },
+        BudgetCase{
+            "empty_stub",
+            R"({"a":1,"b":{},"c":[]})",
+            MaskingRules{{{"*"}}, {.stub = ""}},
+            R"({"a":"","b":"{}","c":"[]"})"
         }
-    }
-}
+    ),
+    utest::PrintTestName{}
+);
 
-TEST(JsonMasking, StopsBeforeInvalidTail) {
+struct ParseErrorCase final {
+    std::string test_name;
+    std::string input;
+    std::string_view expected;
+};
+
+using JsonMaskingParseErrors = ::testing::TestWithParam<ParseErrorCase>;
+
+TEST_P(JsonMaskingParseErrors, PreserveEmittedOutput) {
+    const auto& test = GetParam();
     const MaskingRules rules{{{"token"}}};
-    const auto* input = R"({"token":"secret","ok":123, invalid SECRET})";
-    EXPECT_EQ(MaskJson(input, rules, 14).text, R"({"token":"...")");
-    EXPECT_THROW(MaskJson(input, rules, kUnlimited), ParseException);
-    EXPECT_TRUE(MaskJson("invalid", rules, 0).limit_reached);
+
+    const auto result = MaskJson(test.input, rules, kUnlimited);
+
+    EXPECT_EQ(result.status, MaskingStatus::kParseError);
+    EXPECT_EQ(result.text, test.expected);
 }
 
-TEST(JsonMasking, InvalidInputHasNoPayloadInError) {
-    for (const auto& input :
-         {std::string{},
-          std::string{"{\"SECRET\":}"},
-          std::string{"[1,]"},
-          std::string{"{} {}"},
-          std::string{"{}\0SECRET", 10},
-          std::string{"\"\xff\""}})
-    {
-        try {
-            MaskJson(input, MaskingRules{}, kUnlimited);
-            FAIL() << "Invalid JSON accepted";
-        } catch (const ParseException& ex) {
-            EXPECT_EQ(std::string_view{ex.what()}.find("SECRET"), std::string_view::npos);
+INSTANTIATE_TEST_SUITE_P(
+    /* no prefix */,
+    JsonMaskingParseErrors,
+    ::testing::Values(
+        ParseErrorCase{"empty_input", {}, {}},
+        ParseErrorCase{"missing_value", R"({"token":})", R"({"token")"},
+        ParseErrorCase{"trailing_comma", "[1,]", "[1"},
+        ParseErrorCase{"trailing_document", "{} {}", "{}"},
+        ParseErrorCase{"embedded_nul", std::string{"{}\0SECRET", 10}, "{}"},
+        ParseErrorCase{
+            "invalid_utf8",
+            std::string{"{\"token\":\"SECRET\",\"text\":\"\xff\"}"},
+            R"({"token":"...","text")"
         }
-    }
+    ),
+    utest::PrintTestName{}
+);
+
+TEST(JsonMaskingErrors, PipelineValidatesSuppressedSubtreesUntilLimit) {
+    const std::string long_key(300, 'x');
+    const auto body = fmt::format(R"({{"hidden":{{"{}":invalid}}}})", long_key);
+    const MaskingRules last{{{"hidden"}}};
+    const MaskingRules first{{{"hidden", long_key}}};
+    const std::string prefix = R"({"hidden":"{...}")";
+
+    const auto invalid = MaskJson(body, first, last, kUnlimited);
+    EXPECT_EQ(invalid.status, MaskingStatus::kParseError);
+    EXPECT_EQ(invalid.text, prefix);
+
+    const auto limited = MaskJson(body, first, last, prefix.size());
+    EXPECT_EQ(limited.status, MaskingStatus::kLimitReached);
+    EXPECT_EQ(limited.text, prefix);
 }
 
-TEST(JsonMasking, DepthLimitIncludesMaskedSubtrees) {
-    const std::string input = std::string(129, '[') + "0" + std::string(129, ']');
-    EXPECT_THROW(MaskJson(input, MaskingRules{}, kUnlimited), ParseException);
-    EXPECT_THROW(MaskJson(input, MaskingRules{{{}}}, kUnlimited), ParseException);
+TEST(JsonMaskingErrors, LimitStopsBeforeInvalidTail) {
+    const MaskingRules rules{{{"token"}}};
+    const auto result = MaskJson(R"({"token":"SECRET", invalid})", rules, 14);
+    const auto skipped = MaskJson("invalid", rules, 0);
+
+    EXPECT_EQ(result.status, MaskingStatus::kLimitReached);
+    EXPECT_EQ(result.text, R"({"token":"...")");
+    EXPECT_EQ(skipped.status, MaskingStatus::kLimitReached);
+    EXPECT_TRUE(skipped.text.empty());
+}
+
+TEST(JsonMaskingErrors, RepeatedMaskingAfterUtf8Truncation) {
+    // The hook cuts a UTF-8 code point; the next masking call receives incomplete JSON.
+    const std::string_view prefix = R"({"token":"...","text":"¢)";
+    const auto first = MaskJson(R"({"token":"SECRET","text":"¢€🙂"})", MaskingRules{{{"token"}}}, prefix.size() + 1);
+
+    ASSERT_EQ(first.status, MaskingStatus::kLimitReached);
+    ASSERT_EQ(first.text, prefix);
+
+    const auto second = MaskJson(first.text, MaskingRules{{{"token"}}, {.stub = "HIDDEN"}}, kUnlimited);
+
+    EXPECT_EQ(second.status, MaskingStatus::kParseError);
+    EXPECT_EQ(second.text, R"({"token":"HIDDEN","text")");
+}
+
+TEST(JsonMaskingErrors, DepthLimitIncludesMaskedSubtrees) {
+    const auto
+        input = fmt::format("{}0{}", std::string(kDepthParseLimit + 1, '['), std::string(kDepthParseLimit + 1, ']'));
+
+    const auto unmasked = MaskJson(input, MaskingRules{}, kUnlimited);
+    const auto masked = MaskJson(input, MaskingRules{{{}}}, kUnlimited);
+
+    EXPECT_EQ(unmasked.status, MaskingStatus::kParseError);
+    EXPECT_EQ(unmasked.text, std::string(kDepthParseLimit, '['));
+    EXPECT_EQ(masked.status, MaskingStatus::kParseError);
+    EXPECT_EQ(masked.text, R"("[...]")");
 }
 
 }  // namespace

@@ -210,8 +210,9 @@ properties:
                     type: integer
                     minimum: 0
                     description: |
-                        Maximum number of consecutive completion handoffs a worker can run
-                        before taking a task from the regular queue. Set to 0 to disable completion handoffs.
+                        Maximum number of consecutive handoffs per worker, including completion and scoped handoffs.
+                        At the limit, the next handoff candidate goes directly to the regular queue.
+                        Set to 0 to disable all handoffs.
                     defaultDescription: 3
                 spinning-iterations:
                     type: integer

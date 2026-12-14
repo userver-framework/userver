@@ -6,6 +6,7 @@
 
 #include <initializer_list>
 #include <iterator>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -23,7 +24,8 @@ class TestsHelper;
 /// @brief Internal helpers for `HeaderMap` storage and iteration.
 namespace header_map {
 class Map;
-}
+class MapEntry;
+}  // namespace header_map
 
 /// @ingroup userver_universal userver_containers
 ///
@@ -269,7 +271,20 @@ public:
     /// resizing buffer as needed.
     void OutputInHttpFormat(HeadersString& buffer) const;
 
+    /// Appends headers in HTTP format, skipping the specified case-insensitive names.
+    template <std::size_t Size>
+    void OutputInHttpFormat(HeadersString& buffer, const PredefinedHeader (&skip_headers)[Size]) const {
+        const header_map::MapEntry* skipped_entries[Size];
+        OutputInHttpFormatImpl(buffer, skip_headers, skipped_entries);
+    }
+
 private:
+    void OutputInHttpFormatImpl(
+        HeadersString& buffer,
+        std::span<const PredefinedHeader> skip_headers,
+        std::span<const header_map::MapEntry*> skipped_entries
+    ) const;
+
     friend class TestsHelper;
 
     template <typename KeyType, typename... Args>

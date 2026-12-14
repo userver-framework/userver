@@ -21,8 +21,8 @@ USERVER_NAMESPACE_BEGIN
 namespace server::handlers::impl {
 namespace {
 
-using MaskingPolicy = ::dynamic_config::userver_http_server_logs::BodyMasking;
-using GeneratedListMode = decltype(MaskingPolicy::list_mode);
+using ::dynamic_config::userver_http_server_logs::BodyMasking;
+using GeneratedListMode = decltype(BodyMasking::list_mode);
 
 formats::json::MaskingListMode ConvertListMode(GeneratedListMode mode) {
     switch (mode) {
@@ -34,22 +34,27 @@ formats::json::MaskingListMode ConvertListMode(GeneratedListMode mode) {
     UINVARIANT(false, "Unexpected HTTP body masking list mode");
 }
 
-std::optional<formats::json::MaskingRules> CompileMasking(const std::optional<MaskingPolicy>& policy) {
-    if (!policy) {
+std::optional<formats::json::MaskingRules> CompileRules(std::optional<BodyMasking> config) {
+    if (!config) {
         return std::nullopt;
     }
-    return formats::json::MaskingRules{policy->paths, ConvertListMode(policy->list_mode)};
+    return formats::json::MaskingRules{
+        config->paths,
+        {.mode = ConvertListMode(config->list_mode), .stub = std::move(config->stub)}
+    };
 }
 
 HttpServerLogs ParseHttpServerLogs(const dynamic_config::DocsMap& docs) {
-    const auto settings = ::dynamic_config::USERVER_HTTP_SERVER_LOGS.Parse(docs);
+    auto config = ::dynamic_config::USERVER_HTTP_SERVER_LOGS.Parse(docs);
     HttpServerLogs result;
-    for (const auto& [path, limits] : settings.extra) {
+    for (auto& [handler_lookup_name, handler_config] : config.extra) {
         result.emplace(
-            path,
-            HttpLoggingSettings{
-                {limits.request_body_size_log_limit, CompileMasking(limits.json_request_body_masking)},
-                {limits.response_body_size_log_limit, CompileMasking(limits.json_response_body_masking)}
+            handler_lookup_name,
+            HandlerLoggingConfig{
+                {handler_config.request_body_size_log_limit,
+                 CompileRules(std::move(handler_config.json_request_body_masking))},
+                {handler_config.response_body_size_log_limit,
+                 CompileRules(std::move(handler_config.json_response_body_masking))}
             }
         );
     }
@@ -60,52 +65,69 @@ HttpServerLogs ParseHttpServerLogs(const dynamic_config::DocsMap& docs) {
 
 const dynamic_config::Key<HttpServerLogs> kHttpServerLogs{dynamic_config::impl::InternalTag{}, &ParseHttpServerLogs};
 
-std::string MaskBodyForLogging(std::string_view body, const formats::json::MaskingRules& rules, std::size_t limit) {
-    if (body.empty()) {
-        return {};
-    }
-    try {
-        auto result = formats::json::MaskJson(body, rules, limit);
-        if (result.limit_reached) {
-            const auto suffix = fmt::format(FMT_COMPILE("...(truncated, total {} bytes)"), body.size());
-            if (suffix.size() > limit) {
-                return suffix.substr(0, limit);
-            }
-            result.text.resize(std::min(result.text.size(), limit - suffix.size()));
-            utils::text::utf8::TrimTruncatedEnding(result.text);
-            result.text += suffix;
-        }
-        return std::move(result.text);
-    } catch (const std::exception&) {
-        return "<error masking JSON body>";
-    }
-}
-
 }  // namespace server::handlers::impl
 
 namespace server::handlers {
 
 namespace {
 
-const impl::HttpLoggingSettings* FindLoggingSettings(
+const impl::HandlerLoggingConfig* FindDynamicConfig(
     const dynamic_config::Snapshot& snapshot,
     const HandlerConfig& config,
     const JsonBodyLoggingOptions& options
 ) {
-    const auto handler_name = options.handler_name_override.value_or(config.GetLowCardinalityRequestPath());
-    return utils::FindOrNullptr(snapshot[impl::kHttpServerLogs], handler_name);
+    const auto handler_lookup_name = options.handler_name_override.value_or(config.GetLowCardinalityRequestPath());
+    return utils::FindOrNullptr(snapshot[impl::kHttpServerLogs], handler_lookup_name);
+}
+
+std::string FormatMaskedBody(formats::json::MaskedJson result, std::size_t input_size, std::size_t limit) {
+    std::string_view suffix_label;
+    switch (result.status) {
+        case formats::json::MaskingStatus::kSuccess:
+            return std::move(result.text);
+        case formats::json::MaskingStatus::kLimitReached:
+            suffix_label = "truncated";
+            break;
+        case formats::json::MaskingStatus::kParseError:
+            suffix_label = "JSON parsing error";
+            break;
+    }
+
+    auto suffix = fmt::format(FMT_COMPILE("...({}, total {} bytes)"), suffix_label, input_size);
+    suffix.resize(std::min(limit, suffix.size()));
+    result.text.resize(std::min(result.text.size(), limit - suffix.size()));
+    utils::text::utf8::TrimTruncatedEnding(result.text);
+    result.text += suffix;
+    return std::move(result.text);
 }
 
 template <typename String>
-std::string MaskJsonBodyForLogging(
+std::string MaskBodyForLogging(
     String&& body,
-    const impl::HttpBodyLoggingSettings* settings,
+    const impl::BodyLoggingConfig* dynamic_config,
+    const std::optional<formats::json::MaskingRules>& static_rules,
     std::size_t static_limit
 ) {
-    if (!settings || !settings->masking) {
-        return body;
+    const auto* dynamic_rules = dynamic_config && dynamic_config->rules ? &*dynamic_config->rules : nullptr;
+    if (!static_rules && !dynamic_rules) {
+        return std::forward<String>(body);
     }
-    return impl::MaskBodyForLogging(body, *settings->masking, settings->limit.value_or(static_limit));
+    const auto limit = dynamic_config ? dynamic_config->limit.value_or(static_limit) : static_limit;
+    if (body.empty() || limit == 0) {
+        return {};
+    }
+    try {
+        formats::json::MaskedJson result;
+        if (static_rules && dynamic_rules) {
+            result = formats::json::MaskJson(body, *static_rules, *dynamic_rules, limit);
+        } else {
+            const auto& rules = static_rules ? *static_rules : *dynamic_rules;
+            result = formats::json::MaskJson(body, rules, limit);
+        }
+        return FormatMaskedBody(std::move(result), body.size(), limit);
+    } catch (const std::exception&) {
+        return "<error masking JSON body>";
+    }
 }
 
 }  // namespace
@@ -116,8 +138,13 @@ std::string MaskJsonRequestBodyForLogging(
     const HandlerConfig& config,
     JsonBodyLoggingOptions options
 ) {
-    const auto* settings = FindLoggingSettings(snapshot, config, options);
-    return MaskJsonBodyForLogging(body, settings ? &settings->request : nullptr, config.request_body_size_log_limit);
+    const auto* dynamic_config = FindDynamicConfig(snapshot, config, options);
+    return MaskBodyForLogging(
+        body,
+        dynamic_config ? &dynamic_config->request : nullptr,
+        config.json_request_body_masking,
+        config.request_body_size_log_limit
+    );
 }
 
 std::string MaskJsonRequestBodyForLogging(
@@ -126,10 +153,11 @@ std::string MaskJsonRequestBodyForLogging(
     const HandlerConfig& config,
     JsonBodyLoggingOptions options
 ) {
-    const auto* settings = FindLoggingSettings(snapshot, config, options);
-    return MaskJsonBodyForLogging(
+    const auto* dynamic_config = FindDynamicConfig(snapshot, config, options);
+    return MaskBodyForLogging(
         std::move(body),
-        settings ? &settings->request : nullptr,
+        dynamic_config ? &dynamic_config->request : nullptr,
+        config.json_request_body_masking,
         config.request_body_size_log_limit
     );
 }
@@ -140,8 +168,13 @@ std::string MaskJsonResponseBodyForLogging(
     const HandlerConfig& config,
     JsonBodyLoggingOptions options
 ) {
-    const auto* settings = FindLoggingSettings(snapshot, config, options);
-    return MaskJsonBodyForLogging(body, settings ? &settings->response : nullptr, config.response_data_size_log_limit);
+    const auto* dynamic_config = FindDynamicConfig(snapshot, config, options);
+    return MaskBodyForLogging(
+        body,
+        dynamic_config ? &dynamic_config->response : nullptr,
+        config.json_response_body_masking,
+        config.response_data_size_log_limit
+    );
 }
 
 std::string MaskJsonResponseBodyForLogging(
@@ -150,10 +183,11 @@ std::string MaskJsonResponseBodyForLogging(
     const HandlerConfig& config,
     JsonBodyLoggingOptions options
 ) {
-    const auto* settings = FindLoggingSettings(snapshot, config, options);
-    return MaskJsonBodyForLogging(
+    const auto* dynamic_config = FindDynamicConfig(snapshot, config, options);
+    return MaskBodyForLogging(
         std::move(body),
-        settings ? &settings->response : nullptr,
+        dynamic_config ? &dynamic_config->response : nullptr,
+        config.json_response_body_masking,
         config.response_data_size_log_limit
     );
 }

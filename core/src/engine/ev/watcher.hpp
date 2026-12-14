@@ -166,7 +166,7 @@ auto Watcher<EvType>::StopWithinEvCallback() noexcept {
         "StopWithinEvCallback() is called from noexcept functions and should be noexcept"
     );
 
-    UASSERT(thread_control_.IsInEvThread());
+    UASSERT(thread_control_.IsCurrentThread());
     StopImpl();
     static_assert(
         noexcept(StopImpl()),
@@ -190,7 +190,7 @@ void Watcher<EvType>::StopAsync() noexcept {
 
 template <typename EvType>
 WatcherEpoch Watcher<EvType>::GetEpochWithinEvCallback() const noexcept {
-    UASSERT(thread_control_.IsInEvThread());
+    UASSERT(thread_control_.IsCurrentThread());
     return delivered_epoch_;
 }
 

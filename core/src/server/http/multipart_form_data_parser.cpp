@@ -179,7 +179,7 @@ bool ParseContentDisposition(std::string_view content_disposition, FormDataArgIn
     auto str = content_disposition;
     auto value = ReadToken(str);
     if (!IEquals(value, kFormData)) {
-        LOG_WARNING() << "Bad Content-Disposition: '" << kFormData << "' expected '" << value << "' found";
+        LOG_WARNING() << "Bad Content-Disposition: expected '" << kFormData << "'";
         return false;
     }
     SkipOptionalSpaces(str);
@@ -224,7 +224,6 @@ bool ProcessMultipartFormDataHeader(std::string_view name, std::string_view valu
     static constexpr utils::StringLiteral kContentDisposition = "Content-Disposition";
     static constexpr utils::StringLiteral kContentType = "Content-Type";
 
-    LOG_TRACE() << "Process header: name=" << name << ", value=" << value;
     if (IEquals(name, kContentDisposition)) {
         arg_info.arg.content_disposition = value;
         if (!ParseContentDisposition(arg_info.arg.content_disposition, arg_info)) {
@@ -253,7 +252,6 @@ bool ParseMultipartFormDataHeaders(std::string_view& body, FormDataArgInfo& arg_
             return false;
         }
 
-        LOG_TRACE() << "header_name_parsed, unparsed body part=" << body;
         auto header_value = ReadHeaderValue(body);
         if (!SkipCrLf(body, crlf)) {
             return false;
@@ -325,7 +323,6 @@ bool ParseMultipartFormDataValue(
     if (arg_info.name == kCharset) {
         charset = arg_info.arg.value;
     } else {
-        LOG_TRACE() << "add arg_info.name=" << arg_info.name << ", arg_info.arg=" << arg_info.arg.ToDebugString();
         form_data_args[arg_info.name].push_back(std::move(arg_info.arg));
     }
     body.remove_prefix(pos);
@@ -341,7 +338,7 @@ bool ParseMultipartFormDataBody(
     bool strict_cr_lf
 ) {
     std::size_t remaining_charset_bytes = body.size();
-    LOG_TRACE() << "body=" << body << ", body.size()=" << body.size();
+    LOG_TRACE() << "Parsing multipart form data, body size=" << body.size();
     std::string_view crlf = "\r\n";
     if (boundary.size() + 2 <= body.size() && body[0] == '-' && body[1] == '-' &&
         body.substr(2, boundary.size()) == boundary)
@@ -388,7 +385,7 @@ bool ParseMultipartFormDataBody(
             if (!body.empty()) {
                 LOG_INFO() << "Extra (" << body.size() << ") characters in request body";
             }
-            for (auto& [name, args] : form_data_args) {
+            for (auto& [_, args] : form_data_args) {
                 UASSERT(!args.empty());
                 for (auto& arg : args) {
                     if (charset) {
@@ -399,7 +396,6 @@ bool ParseMultipartFormDataBody(
                         remaining_charset_bytes -= charset->size();
                         arg.default_charset = charset;
                     }
-                    LOG_TRACE() << "form_data arg, name: " << name << ", arg: " << arg.ToDebugString();
                 }
             }
             return true;
@@ -413,7 +409,6 @@ bool ParseMultipartFormDataBody(
         if (!ParseMultipartFormDataHeaders(body, arg_info, crlf)) {
             return false;
         }
-        LOG_TRACE() << "ParseMultipartFormDataHeaders finished, body=" << body << ", body.size()=" << body.size();
         if (!ParseMultipartFormDataValue(body, boundary, std::move(arg_info), charset, form_data_args, crlf)) {
             return false;
         }

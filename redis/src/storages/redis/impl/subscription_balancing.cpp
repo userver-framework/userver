@@ -268,7 +268,7 @@ SubscriptionBalancePlan PlanSubscriptionBalance(
             ++result.inactive;
             continue;
         }
-        if (available_servers.size() < 2) {
+        if (available_servers.empty() || (available_servers.size() == 1 && !session.started_at)) {
             continue;
         }
         bool has_valid_loads = true;

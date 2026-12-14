@@ -44,7 +44,7 @@ TimerPool::TaskHandle TimerPool::TimerData::GetHandle() const {
 
 void TimerManager::OnTimer(struct ev_loop*, ev_timer* timer, int) {
     auto& timerd = *static_cast<TimerPool::TimerData*>(timer->data);
-    UASSERT(timerd.thread_control->IsInEvThread());
+    UASSERT(timerd.thread_control->IsCurrentThread());
     timerd.stopped = true;
     auto expected = timerd.expected;
     if (!timerd.revision.compare_exchange_strong(expected, timerd.expected + 1)) {
@@ -59,7 +59,7 @@ void TimerManager::OnTimer(struct ev_loop*, ev_timer* timer, int) {
 
 void TimerPool::TimerInitPayload::DoPerformAndRelease() {
     auto& timerd = timerd_;
-    UASSERT(timerd.thread_control->IsInEvThread());
+    UASSERT(timerd.thread_control->IsCurrentThread());
     timerd.timer_init_payload.reset();
     if (timerd.started.exchange(true)) {
         Release(timerd);
@@ -73,7 +73,7 @@ void TimerPool::TimerInitPayload::DoPerformAndRelease() {
 
 void TimerPool::TimerCancelPayload::DoPerformAndRelease() {
     auto& timerd = timerd_;
-    UASSERT(timerd.thread_control->IsInEvThread());
+    UASSERT(timerd.thread_control->IsCurrentThread());
     if (!timerd.stopped) {
         timerd.thread_control->Stop(timerd.timer);
     }

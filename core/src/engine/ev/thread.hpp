@@ -19,6 +19,9 @@ namespace engine::ev {
 // Avoid ev_async_send on timers that have bigger timeouts
 inline constexpr std::chrono::microseconds kMinDurationToDefer{19500};
 
+/// Returns true if the calling thread runs a userver event loop.
+bool IsEvThread() noexcept;
+
 class Thread final {
 public:
     struct UseDefaultEvLoop {};
@@ -40,7 +43,8 @@ public:
     // delay up to ~1ms.
     void RunInEvLoopDeferred(AsyncPayloadBase& payload, Deadline deadline) noexcept;
 
-    bool IsInEvThread() const;
+    /// Returns true if the caller runs the event loop owned by this thread.
+    bool IsCurrentThread() const;
 
     std::uint8_t GetCurrentLoadPercent() const;
     const std::string& GetName() const;

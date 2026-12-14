@@ -59,7 +59,7 @@ public:
 
 private:
     class Impl;
-    utils::FastPimpl<Impl, 160, 16> impl_;
+    utils::FastPimpl<Impl, 160, 8> impl_;
 };
 
 }  // namespace engine::impl

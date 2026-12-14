@@ -9,11 +9,13 @@
 
 #include <engine/io/tests/net_listener.hpp>
 #include <userver/engine/async.hpp>
+#include <userver/engine/io/socket.hpp>
 #include <userver/http/common_headers.hpp>
 #include <userver/server/http/http_request_builder.hpp>
 #include <userver/server/http/http_response.hpp>
 #include <userver/server/http/http_response_body_stream.hpp>
 #include <userver/utest/utest.hpp>
+#include <userver/utils/text_light.hpp>
 
 #include <server/request/response_data_accounter.hpp>
 
@@ -32,6 +34,32 @@ struct ResponseContext final {
           response(server::http::GetHttpResponseImpl(*request))
     {}
 };
+
+std::string SendAndReadResponse(server::http::HttpResponseImpl& response) {
+    const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+    auto [server, client] = engine::io::tests::TcpListener{}.MakeSocketPair(deadline);
+    auto send_task = engine::AsyncNoTracing(
+        [&response](engine::io::Socket socket) { response.SendResponse(socket); },
+        std::move(server)
+    );
+
+    std::string reply(4096, '\0');
+    reply.resize(client.RecvAll(reply.data(), reply.size(), deadline));
+    send_task.Get();
+    return reply;
+}
+
+std::vector<std::string_view> GetContentLengthValues(std::string_view reply) {
+    constexpr std::string_view kPrefix = "Content-Length:";
+    const auto headers = reply.substr(0, reply.find("\r\n\r\n"));
+    std::vector<std::string_view> values;
+    for (const auto line : utils::text::SplitIntoStringViewVector(headers, "\r\n")) {
+        if (utils::text::ICaseStartsWith(line, kPrefix)) {
+            values.push_back(utils::text::TrimView(line.substr(kPrefix.size())));
+        }
+    }
+    return values;
+}
 
 TEST(HttpResponse, ThrottleHostnameDisabledByDefault) {
     server::request::ResponseDataAccounter accounter;
@@ -262,33 +290,40 @@ TEST(HttpResponse, ExtractDataMovesOwnedBody) {
 }
 
 UTEST(HttpResponse, Smoke) {
-    const auto test_deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
-
     server::request::ResponseDataAccounter accounter;
-    auto request = server::http::HttpRequestBuilder{accounter}.Build();
-    auto& response = server::http::GetHttpResponseImpl(*request);
+    const ResponseContext context{accounter};
+    auto& response = context.response;
 
     constexpr std::string_view kBody = "test data";
     response.SetData(std::string{kBody});
     response.SetStatus(server::http::HttpStatus::kOk);
+    response.SetHeader(http::headers::kContentLength, "12345");
 
-    auto [server, client] = engine::io::tests::TcpListener{}.MakeSocketPair(test_deadline);
-    auto send_task = engine::AsyncNoTracing(
-        [](auto&& response, auto&& socket) { response.SendResponse(socket); },
-        std::ref(response),
-        std::move(server)
-    );
-
-    std::vector<char> buffer(4096, '\0');
-    const auto reply_size = client.RecvAll(buffer.data(), buffer.size(), test_deadline);
-
-    const std::string_view reply{buffer.data(), reply_size};
+    const auto reply = SendAndReadResponse(response);
     constexpr std::string_view expected_header = "HTTP/1.1 200 OK\r\n";
     ASSERT_EQ(reply.substr(0, expected_header.size()), expected_header);
-    const auto expected_content_length = fmt::format("\r\n{}: {}\r\n", http::headers::kContentLength, kBody.size());
-    EXPECT_THAT(reply, testing::HasSubstr(expected_content_length));
+    EXPECT_THAT(GetContentLengthValues(reply), testing::ElementsAre("9"));
+    EXPECT_EQ(response.GetHeader(http::headers::kContentLength), "12345");
 
     EXPECT_EQ(reply.substr(reply.size() - 4 - kBody.size()), fmt::format("\r\n\r\n{}", kBody));
+}
+
+UTEST(HttpResponse, StreamedContentLength) {
+    server::request::ResponseDataAccounter accounter;
+    const ResponseContext context{accounter};
+    auto& response = context.response;
+    response.SetSystemHeadersEnd();
+    response.SetHeader(http::headers::kContentLength, "12345");
+    {
+        server::http::ResponseBodyStream stream{response};
+        stream.SetEndOfHeaders();
+        stream.PushBodyChunk("body", engine::Deadline{});
+    }
+
+    const auto reply = SendAndReadResponse(response);
+    EXPECT_THAT(reply, testing::HasSubstr("\r\nTransfer-Encoding: chunked\r\n"));
+    EXPECT_THAT(GetContentLengthValues(reply), testing::IsEmpty());
+    EXPECT_EQ(response.GetHeader(http::headers::kContentLength), "12345");
 }
 
 UTEST(HttpResponse, FollowsRequestFieldsSetAfterConstruction) {
@@ -415,13 +450,30 @@ UTEST(HttpResponse, NoStreamedBodyForHeadRequest) {
     EXPECT_EQ(reply.substr(headers_end + kHeadersEnd.size()), "");
 }
 
-TEST(HttpResponse, GetHeaderDoesntThrow) {
+
+TEST(HttpResponse, Headers) {
+    constexpr http::headers::PredefinedHeader kMissingHeader{"nonexistent-header"};
     server::request::ResponseDataAccounter accounter{};
     auto request = server::http::HttpRequestBuilder{accounter}.Build();
-    const auto& response = request->GetHttpResponse();
+    auto& response = server::http::GetHttpResponseImpl(*request);
+    response.SetHeader(http::headers::kContentType, "text/plain");
+    response.SetHeader(http::headers::kETag, "");
 
     const auto& header = response.GetHeader("nonexistent-header");
+    const auto present_header = response.TryGetHeader("CONTENT-TYPE");
+    const auto present_predefined_header = response.TryGetHeader(http::headers::kContentType);
+    const auto empty_header = response.TryGetHeader("etag");
+    const auto empty_predefined_header = response.TryGetHeader(http::headers::kETag);
+    const auto missing_header = response.TryGetHeader("nonexistent-header");
+    const auto missing_predefined_header = response.TryGetHeader(kMissingHeader);
+
     EXPECT_TRUE(header.empty());
+    EXPECT_THAT(present_header, testing::Optional(testing::Eq("text/plain")));
+    EXPECT_THAT(present_predefined_header, testing::Optional(testing::Eq("text/plain")));
+    EXPECT_THAT(empty_header, testing::Optional(testing::Eq("")));
+    EXPECT_THAT(empty_predefined_header, testing::Optional(testing::Eq("")));
+    EXPECT_FALSE(missing_header);
+    EXPECT_FALSE(missing_predefined_header);
 }
 
 USERVER_NAMESPACE_END

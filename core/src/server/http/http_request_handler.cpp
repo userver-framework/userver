@@ -15,11 +15,16 @@
 #include <userver/dynamic_config/value.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/http/common_headers.hpp>
+#include <userver/logging/access_tskv_log_extra.hpp>
 #include <userver/logging/component.hpp>
+#include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
 #include <userver/server/http/http_request.hpp>
 #include <userver/server/http/http_response.hpp>
+#include <userver/server/request/request_context.hpp>
 #include <userver/server/request/task_inherited_request.hpp>
 #include <userver/utils/assert.hpp>
+#include <userver/utils/fast_scope_guard.hpp>
+#include <userver/utils/impl/internal_tag.hpp>
 #include <userver/utils/statistics/metric_tag.hpp>
 
 #include <dynamic_config/variables/USERVER_RPS_CCONTROL_CUSTOM_STATUS.hpp>
@@ -31,9 +36,13 @@ namespace server::http {
 HttpRequestHandler::HttpRequestHandler(
     const components::ComponentContext& component_context,
     const ServerConfig& config,
+    const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry,
     bool is_monitor
 )
-    : is_monitor_(is_monitor),
+    : access_tskv_registry_(access_tskv_registry),
+      ratelimit_reason_key_(access_tskv_registry.GetFieldKey("upstream_http_x_yataxi_ratelimit_reason")),
+      ratelimited_by_key_(access_tskv_registry.GetFieldKey("upstream_http_x_yataxi_ratelimited_by")),
+      is_monitor_(is_monitor),
       server_name_(config.server_name),
       allow_set_response_ratelimited_by_(config.allow_set_response_ratelimited_by),
       rate_limit_(utils::TokenBucket::MakeUnbounded()),
@@ -153,14 +162,22 @@ engine::TaskWithResult<void> HttpRequestHandler::StartRequestTask(std::shared_pt
         return StartFailsafeTask(std::move(http_request));
     }
     if (!CheckRequestAdmission(*http_request)) {
+        // Rejected requests do not run the middleware pipeline.
+        AddThrottleAccessLogFields(*http_request);
         return StartFailsafeTask(std::move(http_request));
     }
     const auto throttling_enabled = handler->GetConfig().throttling_enabled;
 
     auto payload = [request = std::move(http_request), handler] {
-        server::request::kTaskInheritedRequest.Set(std::static_pointer_cast<HttpRequest>(request));
+        auto& context = request->GetContext(utils::impl::InternalTag{});
+        // A WebSocket handler still needs the data after the HTTP middleware pipeline returns.
+        const utils::FastScopeGuard reset_handler_data{[&request, &context]() noexcept {
+            if (!request->IsUpgradeWebsocket()) {
+                context.ResetHandlerData(utils::impl::InternalTag{});
+            }
+        }};
 
-        request::RequestContext context;
+        server::request::kTaskInheritedRequest.Set(std::static_pointer_cast<HttpRequest>(request));
         handler->PrepareAndHandleRequest(*request, context);
 
         const auto now = std::chrono::steady_clock::now();
@@ -175,6 +192,23 @@ engine::TaskWithResult<void> HttpRequestHandler::StartRequestTask(std::shared_pt
 }  // namespace http
 
 void HttpRequestHandler::DisableAddHandler() { handler_info_index_.SetRegistrationFinished(); }
+
+void HttpRequestHandler::AddThrottleAccessLogFields(HttpRequest& request) const {
+    const auto& response = request.GetHttpResponse();
+    auto& log_extra = request.GetContext(utils::impl::InternalTag{}).GetAccessTskvLogExtra();
+
+    if (!ratelimit_reason_key_.IsUnknown()) {
+        if (const auto reason_opt = response.TryGetHeader(USERVER_NAMESPACE::http::headers::kXYaTaxiRatelimitReason)) {
+            log_extra.AddField(ratelimit_reason_key_, reason_opt.value());
+        }
+    }
+
+    if (!ratelimited_by_key_.IsUnknown()) {
+        if (const auto by_opt = response.TryGetHeader(USERVER_NAMESPACE::http::headers::kXYaTaxiRatelimitedBy)) {
+            log_extra.AddField(ratelimited_by_key_, by_opt.value());
+        }
+    }
+}
 
 void HttpRequestHandler::AddHandler(const handlers::HttpHandlerBase& handler, engine::TaskProcessor& task_processor) {
     if (is_monitor_ != handler.IsMonitor()) {

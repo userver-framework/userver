@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <userver/engine/task/task_processor_fwd.hpp>
+#include <userver/logging/access_tskv_log_key.hpp>
 #include <userver/server/congestion_control/limiter.hpp>
 #include <userver/server/congestion_control/sensor.hpp>
 #include <userver/server/http/http_status.hpp>
@@ -28,6 +29,11 @@ public:
 
     /// @brief Return immutable defaults used when constructing handler configurations.
     virtual const server::ServerConfig& GetConfig() const = 0;
+
+    /// @brief Resolve a field from `logger_access_tskv_extra_fields`.
+    /// An unconfigured name produces a key for which
+    /// @ref logging::AccessTskvLogKey::IsUnknown returns true.
+    virtual logging::AccessTskvLogKey GetAccessTskvLogKey(std::string_view name) const = 0;
 
     /// @brief Return the common middleware pipeline for the selected endpoint.
     virtual std::vector<std::string> GetCommonMiddlewares(bool is_monitor) const = 0;

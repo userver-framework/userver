@@ -291,7 +291,7 @@ bool Shard::AsyncCommand(CommandPtr command) {
 }
 
 void Shard::Clean() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (!command_admission_.Close()) {
         return;
     }
@@ -306,7 +306,7 @@ void Shard::Clean() {
 }
 
 bool Shard::ProcessCreation(const std::shared_ptr<engine::ev::ThreadPool>& redis_thread_pool) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     auto need_to_create = GetConnectionInfosToCreate();
 
     std::vector<ConnectionStatus> add_clean_wait;
@@ -347,7 +347,7 @@ bool Shard::ProcessCreation(const std::shared_ptr<engine::ev::ThreadPool>& redis
 }
 
 bool Shard::ProcessStateUpdate() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     std::vector<ConnectionStatus> erase_clean_wait;
     bool instances_changed = false;
     bool new_connected = false;
@@ -413,7 +413,7 @@ bool Shard::ProcessStateUpdate() {
 }
 
 bool Shard::SetConnectionInfo(std::vector<ConnectionInfoInt> info_array) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     if (info_array == connection_infos_) {
         return false;
     }
@@ -455,7 +455,7 @@ boost::signals2::signal<void(ServerId, Redis::State)>& Shard::SignalInstanceStat
 boost::signals2::signal<void(ServerId, bool)>& Shard::SignalInstanceReady() { return signal_instance_ready_; }
 
 void Shard::SetCommandsBufferingSettings(CommandsBufferingSettings commands_buffering_settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
 
     for (const auto& instance : instances_) {
         instance.instance->SetCommandsBufferingSettings(commands_buffering_settings);
@@ -468,7 +468,7 @@ void Shard::SetCommandsBufferingSettings(CommandsBufferingSettings commands_buff
 }
 
 void Shard::SetReplicationMonitoringSettings(const ReplicationMonitoringSettings& replication_monitoring_settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
 
     for (const auto& instance : instances_) {
         instance.instance->SetReplicationMonitoringSettings(replication_monitoring_settings);
@@ -480,7 +480,7 @@ void Shard::SetReplicationMonitoringSettings(const ReplicationMonitoringSettings
 }
 
 void Shard::SetRetryBudgetSettings(const utils::RetryBudgetSettings& retry_budget_settings) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
 
     for (const auto& instance : instances_) {
         instance.instance->SetRetryBudgetSettings(retry_budget_settings);
@@ -494,7 +494,7 @@ void Shard::SetRetryBudgetSettings(const utils::RetryBudgetSettings& retry_budge
 }
 
 std::vector<ConnectionInfoInt> Shard::GetConnectionInfosToCreate() const {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
 
     auto need_to_create = connection_infos_;
 
@@ -509,7 +509,7 @@ std::vector<ConnectionInfoInt> Shard::GetConnectionInfosToCreate() const {
 }
 
 bool Shard::UpdateCleanWaitQueue(std::vector<ConnectionStatus>&& add_clean_wait) {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     bool instances_changed = false;
     std::vector<ConnectionStatus> erase_instance;
 
@@ -540,7 +540,7 @@ bool Shard::UpdateCleanWaitQueue(std::vector<ConnectionStatus>&& add_clean_wait)
 }
 
 void Shard::PublishReadState() {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     read_state_.Assign(ReadState{instances_, last_ready_time_});
 }
 

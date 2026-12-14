@@ -25,7 +25,16 @@ const auto kDeferredInterval = kMinDurationToDefer - utils::datetime::SteadyCoar
 // Check the time at least twice per collect interval
 const auto kCpuStatsThrottle = static_cast<std::size_t>(kCpuStatsCollectInterval / kDeferredInterval / 2);
 
+struct ThreadState {
+    bool is_ev_thread{false};
+};
+
+// A coroutine can move between workers, all of which have this flag clear.
+constinit thread_local ThreadState thread_state;
+
 }  // namespace
+
+bool IsEvThread() noexcept { return thread_state.is_ev_thread; }
 
 Thread::Thread(const std::string& thread_name)
     : Thread(thread_name, EventLoop::EvLoopType::kNewLoop)
@@ -49,7 +58,7 @@ Thread::~Thread() { StopEventLoop(); }
 void Thread::RunInEvLoopAsync(AsyncPayloadBase& payload) noexcept {
     RegisterInEvLoop(payload);
 
-    if (!IsInEvThread()) {
+    if (!IsCurrentThread()) {
         ev_async_send(GetEvLoop(), &watch_update_);
     }
 }
@@ -62,7 +71,7 @@ void Thread::RunInEvLoopDeferred(AsyncPayloadBase& payload, Deadline deadline) n
     );
     RegisterInEvLoop(payload);
 
-    if (IsInEvThread() || ev_async_pending(&watch_update_)) {
+    if (IsCurrentThread() || ev_async_pending(&watch_update_)) {
         return;
     }
 
@@ -75,7 +84,7 @@ void Thread::RunInEvLoopDeferred(AsyncPayloadBase& payload, Deadline deadline) n
 }
 
 void Thread::RegisterInEvLoop(AsyncPayloadBase& payload) {
-    if (IsInEvThread()) {
+    if (IsCurrentThread()) {
         payload.PerformAndRelease();
         return;
     }
@@ -83,7 +92,7 @@ void Thread::RegisterInEvLoop(AsyncPayloadBase& payload) {
     func_queue_.Push(payload);
 }
 
-bool Thread::IsInEvThread() const { return (std::this_thread::get_id() == thread_.get_id()); }
+bool Thread::IsCurrentThread() const { return (std::this_thread::get_id() == thread_.get_id()); }
 
 std::uint8_t Thread::GetCurrentLoadPercent() const { return cpu_stats_storage_.GetCurrentLoadPercent(); }
 
@@ -117,6 +126,7 @@ void Thread::Start() {
     is_running_ = true;
     thread_ = std::thread([this] {
         utils::SetCurrentThreadName(name_);
+        thread_state.is_ev_thread = true;
         RunEvLoop();
     });
 }

@@ -6,9 +6,15 @@
 
 #include <userver/tracing/span.hpp>
 
+namespace grpc {
+class ClientContext;
+}  // namespace grpc
+
 USERVER_NAMESPACE_BEGIN
 
 namespace ugrpc::client::impl {
+
+void AddTracingMetadata(grpc::ClientContext& client_context, const tracing::Span& span);
 
 void SetStatusForSpan(tracing::Span& span, const grpc::Status& status) noexcept;
 

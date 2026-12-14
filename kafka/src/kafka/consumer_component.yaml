@@ -47,11 +47,12 @@ properties:
             description: topic name
     max_batch_size:
         type: integer
-        description: maximum number of messages consumer waits for new messages before calling a callback
+        description: maximum number of messages in a batch passed to the callback
+        minimum: 1
         default: 1
     poll_timeout:
         type: string
-        description: maximum amount of time consumer waits for new messages before calling a callback
+        description: maximum time to wait for a batch before calling the callback, at least 1ms
         default: 1s
     message_key_log_format:
         type: string

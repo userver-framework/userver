@@ -1,5 +1,6 @@
 #include <server/net/connection_base.hpp>
 
+#include <userver/engine/impl/handoff_scope.hpp>
 #include <userver/engine/io/tls_wrapper.hpp>
 
 #include <server/http/http_response_impl.hpp>
@@ -140,7 +141,10 @@ engine::TaskWithResult<void> ConnectionBase::StartRequestTask(const std::shared_
 
 engine::TaskWithResult<void> ConnectionBase::HandleQueueItem(const std::shared_ptr<http::HttpRequest>& request
 ) noexcept {
-    auto request_task = StartRequestTask(request);
+    auto request_task = [this, &request] {
+        const engine::impl::HandoffScope handoff_scope;
+        return StartRequestTask(request);
+    }();
 
     if (engine::current_task::IsCancelRequested()) {
         // We could've packed all remaining requests into a vector and cancel them

@@ -10,6 +10,7 @@
 #include <userver/http/common_headers.hpp>
 #include <userver/http/header_map.hpp>
 #include <userver/utils/rand.hpp>
+#include <userver/utils/small_string.hpp>
 #include <userver/utils/str_icase.hpp>
 
 #include <http/tests/header_map_tests_helper.hpp>
@@ -457,6 +458,19 @@ TEST(HeaderMap, InsertFromIterators) {
         map.insert(vec.begin(), vec.end());
         validate(map);
     }
+}
+
+TEST(HeaderMap, OutputInHttpFormatSkipsHeaders) {
+    const HeaderMap map{
+        {"content-length", "123"},
+        {"Content-Type", "text/plain"},
+        {"DATE", "Thu, 01 Jan 1970 00:00:00 GMT"},
+    };
+    HeadersString buffer{"HTTP/1.1 200 OK\r\n"};
+
+    map.OutputInHttpFormat(buffer, {kDate, kServer, kContentLength, kDate});
+
+    EXPECT_EQ(buffer, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n");
 }
 
 TEST(HeaderMap, ParseFromSerializeToJson) {

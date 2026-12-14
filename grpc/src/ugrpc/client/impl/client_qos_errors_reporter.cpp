@@ -60,8 +60,8 @@ void ClientQosErrorsReporter::ValidateAndReportClientQosErrors(
             );
         } else {
             LOG_WARNING(
-                "Invalid RPC method path format in '{}' config: '{}'. Reason: {}. Expected format: "
-                "'path.to.ServiceName/MethodName' (without leading slash). This QOS configuration will be "
+                "Invalid RPC method path format in '{}' config: '{}'. Reason: {}. Expected 'ServiceName/MethodName' "
+                "or 'path.to.ServiceName/MethodName' (without a leading slash). This QOS configuration will be "
                 "ignored.",
                 config_name,
                 method_path,

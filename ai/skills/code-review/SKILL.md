@@ -12,8 +12,8 @@ description: >
 
 Apply these rules to reviews and self-review alongside the project's coding and
 contribution requirements. Read outside the diff as needed, but report only issues
-introduced by the change. Verify findings against code, tests, and documentation;
-do not report speculation or repeat an existing discussion without a new regression.
+introduced by the change. Verify findings against code, tests, and
+documentation. Avoid speculative findings and duplicate threads.
 
 For each finding, identify the defect, provide concrete evidence, explain
 the consequence, and ask the author to address it. Leave implementation choices
@@ -39,6 +39,16 @@ Allow variations in case, whitespace, and comment syntax without requiring
 Templates such as `.jinja` remain in scope even if they contain a future output
 banner; ordinary references to generation do not make a file generated.
 
+## Follow-up on review issues
+
+Close the issue if a person in the thread explicitly says the behavior is
+intentional, no change is needed, or an exception applies to this case. This
+applies even when the code is unchanged. You may briefly acknowledge the
+decision in the thread.
+
+Keep the issue open if you can show that the reasoning contains a material error
+and the defect remains. Explain the error and its consequence in the same thread.
+
 ## Review coverage
 
 Complete the full review in the current task. After each finding or progress
@@ -47,9 +57,8 @@ If an item cannot be verified with the available evidence, record the missing
 evidence and immediately proceed to the next item. Before finishing, ensure
 every changed file in scope and every potential finding has been accounted for.
 
-List the Markdown rules in
-[scripts/docs/en/userver/development/rules/](../../rules/)
-(relative to the userver repository root) and assess each topic against the full
-in-scope diff and relevant context. Read every applicable rule in full, one at
-a time. In working notes, mark each topic as checked, not applicable (with a
-reason), or unverified (with the missing evidence). Report only verified findings.
+List the numbered Markdown rules in userver's `ai/rules/` and assess each topic
+against the full in-scope diff and relevant context. Read every applicable rule
+in full, one at a time. In working notes, mark each topic as checked, not
+applicable (with a reason), or unverified (with the missing evidence). Report
+only verified findings.

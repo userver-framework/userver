@@ -20,8 +20,8 @@ If you agree with these principles, please read and adopt our CLA. By providing 
 
 ## Pull request guidelines
 
-Use the [PR title and description conventions](scripts/docs/en/userver/development/rules/6-pull-requests.md#pr-titles-and-descriptions)
-when preparing a contribution. PR must be reviewed by the skill [code-review](scripts/docs/en/userver/development/skills/code-review/SKILL.md).
+Use the [PR title and description conventions](https://github.com/userver-framework/userver/blob/develop/ai/rules/0006-pull-requests.md#pr-titles-and-descriptions)
+when preparing a contribution. PR must be reviewed by the skill [code-review](https://github.com/userver-framework/userver/blob/develop/ai/skills/code-review/SKILL.md).
 
 
 ## Other questions

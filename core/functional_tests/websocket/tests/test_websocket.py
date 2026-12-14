@@ -115,7 +115,7 @@ async def test_origin(service_client, service_port):
         origin='localhost',
     ) as chat:
         response = await chat.recv()
-        assert response == 'localhost'
+        assert response == 'localhost/after-next'
 
 
 async def test_duplex(websocket_client):

@@ -23,16 +23,16 @@ TEST_F(ValidationTest, InvalidPaths) {
     EXPECT_EQ(IsValidRpcMethodPath("Service"), RpcPathValidationError::kMissingSlash);
     EXPECT_EQ(IsValidRpcMethodPath("Service/Method/Extra"), RpcPathValidationError::kTooManySlashes);
     EXPECT_EQ(IsValidRpcMethodPath("Service/"), RpcPathValidationError::kEmptyMethod);
-    EXPECT_EQ(IsValidRpcMethodPath("NoDotsInService/Method"), RpcPathValidationError::kMissingDotInService);
-    EXPECT_EQ(IsValidRpcMethodPath("Service-Name/Method"), RpcPathValidationError::kMissingDotInService);
-    EXPECT_EQ(IsValidRpcMethodPath("1Service/Method"), RpcPathValidationError::kMissingDotInService);
+    EXPECT_EQ(IsValidRpcMethodPath("Service./Method"), RpcPathValidationError::kInvalidFormat);
+    EXPECT_EQ(IsValidRpcMethodPath("Service-Name/Method"), RpcPathValidationError::kInvalidFormat);
+    EXPECT_EQ(IsValidRpcMethodPath("1Service/Method"), RpcPathValidationError::kInvalidFormat);
 }
 
 TEST_F(ValidationTest, EdgeCases) {
     EXPECT_EQ(IsValidRpcMethodPath("a.b/c"), std::nullopt);
     EXPECT_EQ(IsValidRpcMethodPath("_a._b/_c"), std::nullopt);
     EXPECT_EQ(IsValidRpcMethodPath("/"), RpcPathValidationError::kLeadingSlash);
-    EXPECT_EQ(IsValidRpcMethodPath("a/b"), RpcPathValidationError::kMissingDotInService);
+    EXPECT_EQ(IsValidRpcMethodPath("a/b"), std::nullopt);
 }
 
 // Tests for IsMethodForService function

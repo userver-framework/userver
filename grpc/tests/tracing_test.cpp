@@ -4,6 +4,8 @@
 #include <string_view>
 #include <vector>
 
+#include <gmock/gmock.h>
+
 #include <userver/engine/task/current_task.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/tracing/manager.hpp>
@@ -85,11 +87,16 @@ private:
             ugrpc::impl::ToGrpcString(span.GetSpanIdForChildLogs().value_or(std::string_view{}))
         );
 
-        context.AddInitialMetadata(kClientTraceIdEcho, GetMetadataValue(client_meta, ugrpc::impl::kXYaTraceId));
-        context.AddInitialMetadata(kClientSpanIdEcho, GetMetadataValue(client_meta, ugrpc::impl::kXYaSpanId));
-        context.AddInitialMetadata(kClientLinkEcho, GetMetadataValue(client_meta, ugrpc::impl::kXYaRequestId));
-        context.AddInitialMetadata(kClientTraceparentEcho, GetMetadataValue(client_meta, ugrpc::impl::kTraceParent));
-        context.AddInitialMetadata(kClientTracestateEcho, GetMetadataValue(client_meta, ugrpc::impl::kTraceState));
+        const auto echo_header = [&](const grpc::string& key, const grpc::string& echo_key) {
+            if (const auto value = utils::FindOptionalRef(client_meta, key)) {
+                context.AddInitialMetadata(echo_key, ugrpc::impl::ToGrpcString(*value));
+            }
+        };
+        echo_header(ugrpc::impl::kXYaTraceId, kClientTraceIdEcho);
+        echo_header(ugrpc::impl::kXYaSpanId, kClientSpanIdEcho);
+        echo_header(ugrpc::impl::kXYaRequestId, kClientLinkEcho);
+        echo_header(ugrpc::impl::kTraceParent, kClientTraceparentEcho);
+        echo_header(ugrpc::impl::kTraceState, kClientTracestateEcho);
     }
 };
 
@@ -199,6 +206,74 @@ UTEST_F(GrpcTracing, BackgroundTaskPreservesOtelContext) {
                 EXPECT_EQ(GetMetadataValue(metadata, kClientTracestateEcho), "vendor=abc,foo=bar");
             }).Get();
         }
+    }
+}
+
+using GrpcTracingMetadata = utest::LogCaptureFixture<GrpcTracing>;
+
+UTEST_F(GrpcTracingMetadata, ReportsSkippedHeadersInOneWarning) {
+    const auto span = tracing::Span::MakeSpan("parent", "invalid\ttrace", "", "invalid\tlink");
+    tracing::SetInheritedOtelTracingData("vendor=ok", "01");
+    GetLogCapture().Clear();
+
+    auto future = GetClient().AsyncSayHello(sample::ugrpc::GreetingRequest{});
+    UEXPECT_NO_THROW(future.Get());
+
+    const auto& metadata = future.GetContext().GetClientContext().GetServerInitialMetadata();
+    EXPECT_FALSE(metadata.contains(kClientTraceIdEcho));
+    EXPECT_TRUE(metadata.contains(kClientSpanIdEcho));
+    EXPECT_FALSE(metadata.contains(kClientLinkEcho));
+    EXPECT_FALSE(metadata.contains(kClientTraceparentEcho));
+    EXPECT_FALSE(metadata.contains(kClientTracestateEcho));
+
+    const auto warning = utest::GetSingleLog(GetLogCapture().Filter([](const utest::LogRecord& log) {
+        return log.GetLevel() == logging::Level::kWarning;
+    }));
+    EXPECT_THAT(warning.GetText(), testing::HasSubstr("x-yatraceid"));
+    EXPECT_THAT(warning.GetText(), testing::HasSubstr("x-yarequestid"));
+    EXPECT_THAT(warning.GetText(), testing::HasSubstr("traceparent"));
+    EXPECT_THAT(warning.GetText(), testing::HasSubstr("tracestate"));
+    EXPECT_THAT(warning.GetText(), testing::Not(testing::HasSubstr("x-yaspanid")));
+}
+
+UTEST_F(GrpcTracing, SkipsInvalidTracestate) {
+    const tracing::Span span("parent");
+    tracing::SetInheritedOtelTracingData("vendor=non-printable\t", "01");
+
+    auto future = GetClient().AsyncSayHello(sample::ugrpc::GreetingRequest{});
+    UEXPECT_NO_THROW(future.Get());
+
+    const auto& metadata = future.GetContext().GetClientContext().GetServerInitialMetadata();
+    EXPECT_FALSE(metadata.contains(kClientTracestateEcho));
+    EXPECT_TRUE(metadata.contains(kClientTraceIdEcho));
+    EXPECT_TRUE(metadata.contains(kClientTraceparentEcho));
+}
+
+UTEST_F(GrpcTracingMetadata, ValidHeadersDoNotWarn) {
+    const tracing::Span span("parent");
+    SetDefaultLoggerLevel(logging::Level::kWarning);
+    GetLogCapture().Clear();
+
+    UEXPECT_NO_THROW(GetClient().SayHello(sample::ugrpc::GreetingRequest{}));
+
+    EXPECT_TRUE(GetLogCapture().GetAll().empty());
+}
+
+UTEST_F(GrpcTracing, OmitsInvalidTracingMetadata) {
+    auto parent = tracing::Span::MakeSpan("parent", "invalid\ttrace", "invalid\tspan", "invalid\tlink");
+    // Make the RPC span propagate the supplied parent span ID.
+    parent.SetLocalLogLevel(logging::Level::kWarning);
+    ASSERT_EQ(parent.GetSpanIdForPropagation(), "invalid\tspan");
+    tracing::SetInheritedOtelTracingData("vendor=invalid\tstate", "01");
+
+    auto future = GetClient().AsyncSayHello(sample::ugrpc::GreetingRequest{});
+    UEXPECT_NO_THROW(future.Get());
+
+    const auto& metadata = future.GetContext().GetClientContext().GetServerInitialMetadata();
+    for (const auto& key :
+         {kClientTraceIdEcho, kClientSpanIdEcho, kClientLinkEcho, kClientTraceparentEcho, kClientTracestateEcho})
+    {
+        EXPECT_FALSE(metadata.contains(key)) << key;
     }
 }
 

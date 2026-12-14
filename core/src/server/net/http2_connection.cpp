@@ -178,7 +178,12 @@ void Http2Connection::SendResponse(http::HttpRequest& request) noexcept {
     stats_.active_request_count.Subtract(1);
     ++stats_.requests_processed_count;
 
-    request.WriteAccessLogs(request_handler_.LoggerAccess(), request_handler_.LoggerAccessTskv(), GetPeerName());
+    request.WriteAccessLogs(
+        request_handler_.LoggerAccess(),
+        request_handler_.LoggerAccessTskv(),
+        GetPeerName(),
+        request_handler_.GetAccessTskvLogExtraRegistry()
+    );
 }
 
 bool Http2Connection::IsIdle() const noexcept { return handler_tasks_.empty(); }

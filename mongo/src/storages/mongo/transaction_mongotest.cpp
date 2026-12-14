@@ -7,6 +7,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -82,30 +83,48 @@ struct SecondaryInfo {
     std::size_t member_count;
 };
 
-SecondaryInfo GetSecondaryInfo() {
-    MongoTransactionAdmin admin(GetTestsuiteMongoUri("admin"));
-    auto hello = admin.Execute(bson::MakeDoc("hello", 1));
-    if (hello["msg"].As<std::string>("") == "isdbgrid") {
-        const auto shards = admin.Execute(bson::MakeDoc("listShards", 1));
-        const auto host = shards["shards"][0]["host"].As<std::string>();
-        const auto separator = host.find('/');
-        if (separator == std::string::npos) {
-            throw std::runtime_error("Transaction test requires a replica set shard");
-        }
-        MongoTransactionAdmin
-            shard(fmt::format("mongodb://{}/admin?replicaSet={}", host.substr(separator + 1), host.substr(0, separator))
-            );
-        hello = shard.Execute(bson::MakeDoc("hello", 1));
+SecondaryInfo GetSecondaryInfoFromReplicaSet(MongoTransactionAdmin& admin) {
+    const auto status = admin.Execute(bson::MakeDoc("replSetGetStatus", 1));
+    const auto members = status["members"];
+
+    // Pausing a sync source can also stall the secondaries that replicate from it.
+    std::unordered_set<std::string> sync_sources;
+    for (const auto& member : members) {
+        sync_sources.insert(member["syncSourceHost"].As<std::string>(""));
     }
 
-    const auto primary = hello["primary"].As<std::string>();
-    const auto hosts = hello["hosts"].As<std::vector<std::string>>();
-    for (const auto& host : hosts) {
-        if (host != primary) {
-            return {.uri = fmt::format("mongodb://{}/admin?directConnection=true", host), .member_count = hosts.size()};
+    for (const auto& member : members) {
+        if (member["stateStr"].As<std::string>() != "SECONDARY") {
+            continue;
+        }
+
+        const auto host = member["name"].As<std::string>();
+        if (!sync_sources.contains(host)) {
+            return {
+                .uri = fmt::format("mongodb://{}/admin?directConnection=true", host),
+                .member_count = members.GetSize(),
+            };
         }
     }
-    throw std::runtime_error("Transaction test requires a secondary");
+    throw std::runtime_error("Transaction test requires a secondary that is not a sync source");
+}
+
+SecondaryInfo GetSecondaryInfo() {
+    MongoTransactionAdmin admin(GetTestsuiteMongoUri("admin"));
+    const auto hello = admin.Execute(bson::MakeDoc("hello", 1));
+    if (hello["msg"].As<std::string>("") != "isdbgrid") {
+        return GetSecondaryInfoFromReplicaSet(admin);
+    }
+
+    const auto shards = admin.Execute(bson::MakeDoc("listShards", 1));
+    const auto host = shards["shards"][0]["host"].As<std::string>();
+    const auto separator = host.find('/');
+    if (separator == std::string::npos) {
+        throw std::runtime_error("Transaction test requires a replica set shard");
+    }
+    MongoTransactionAdmin
+        shard(fmt::format("mongodb://{}/admin?replicaSet={}", host.substr(separator + 1), host.substr(0, separator)));
+    return GetSecondaryInfoFromReplicaSet(shard);
 }
 
 class PausedMongoSecondary final {

@@ -5,9 +5,11 @@
 
 #include <chrono>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
+#include <userver/compiler/impl/lifetime.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
 
 #include <userver/engine/io/sockaddr.hpp>
@@ -18,6 +20,7 @@
 #include <userver/utils/datetime/wall_coarse_clock.hpp>
 #include <userver/utils/impl/internal_tag.hpp>
 #include <userver/utils/impl/transparent_hash.hpp>
+#include <userver/utils/optional_ref.hpp>
 #include <userver/utils/str_icase.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -26,16 +29,26 @@ namespace server::handlers {
 class HttpHandlerBase;
 }  // namespace server::handlers
 
+namespace server::request {
+class RequestContext;
+}  // namespace server::request
+
 namespace engine::io {
 class RwBase;
 }
+
+namespace logging::impl {
+
+class AccessTskvLogExtraRegistry;
+
+}  // namespace logging::impl
 
 /// Server parts of the HTTP protocol implementation.
 namespace server::http {
 
 namespace impl {
 class Http2StreamEventProducer;
-}
+}  // namespace impl
 
 /// @brief HTTP Request data.
 /// @note do not create HttpRequest by hand in tests,
@@ -86,7 +99,8 @@ public:
     std::chrono::duration<double> GetResponseTime() const;
     /// @endcond
 
-    /// @return Host from the URL.
+    /// @return Host from the `Host` or `:authority` (for HTTP2) header.
+    /// If `:authority` is missing in the HTTP2 request, value of `Host` header is returned.
     const std::string& GetHost() const;
 
     /// @return Request remote (peer's) address
@@ -154,6 +168,21 @@ public:
         return USERVER_NAMESPACE::http::MakeUrl(GetRequestPath(), args);
     }
 
+    /// @brief Make multipart fields available for the current request body.
+    /// The handler adapter calls this before @ref server::handlers::HttpHandlerBase::ParseRequestData.
+    /// Middleware that reads multipart fields earlier must call this method after
+    /// decoding and transforming the body. Place that middleware downstream of
+    /// the exception handler to translate parse errors into HTTP responses.
+    /// Call this before sharing the request with concurrent readers.
+    ///
+    /// The parsed fields borrow the body until request destruction. After a
+    /// successful multipart parse, repeated calls are a no-op and attempts to
+    /// replace or extract the body trigger @ref UINVARIANT. Other content types
+    /// yield an empty set of fields and leave the body mutable.
+    /// @throws server::handlers::RequestParseError for malformed multipart data.
+    /// @throws server::handlers::ClientError if the multipart body is still encoded.
+    void ParseMultipartFormData();
+
     /// @return First argument value with name arg_name from multipart/form-data
     /// request or an empty FormDataArg if no such argument.
     const FormDataArg& GetFormDataArg(std::string_view arg_name) const;
@@ -198,6 +227,16 @@ public:
     /// @overload
     const std::string& GetHeader(const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name) const;
 
+    /// @return A reference to the header with case insensitive name header_name,
+    /// or an empty OptionalRef if no such header. A present empty value is preserved.
+    /// @note Header modifications may invalidate the reference.
+    utils::OptionalRef<const std::string> TryGetHeader(std::string_view header_name) const;
+
+    /// @overload
+    utils::OptionalRef<const std::string> TryGetHeader(
+        const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name
+    ) const;
+
     /// @return true if header with case insensitive name header_name exists,
     /// false otherwise.
     bool HasHeader(std::string_view header_name) const;
@@ -240,11 +279,15 @@ public:
     /// @return HTTP body.
     const std::string& RequestBody() const;
 
+    /// @pre The body has not been fixed by @ref server::http::HttpRequest::ParseMultipartFormData.
     /// @return moved out HTTP body. `this` is modified.
     std::string ExtractRequestBody();
 
-    /// @cond
+    /// @brief Replace the current HTTP body.
+    /// @pre The body has not been fixed by @ref server::http::HttpRequest::ParseMultipartFormData.
     void SetRequestBody(std::string body);
+
+    /// @cond
     void ParseArgsFromBody();
     bool IsFinal() const noexcept;
     /// @endcond
@@ -266,12 +309,18 @@ public:
     std::chrono::steady_clock::time_point GetStartTime() const;
 
     /// @cond
+    [[nodiscard]] request::RequestContext& GetContext(utils::impl::InternalTag) noexcept USERVER_IMPL_LIFETIME_BOUND;
+
+    [[nodiscard]] const request::RequestContext& GetContext(utils::impl::InternalTag
+    ) const noexcept USERVER_IMPL_LIFETIME_BOUND;
+
     void MarkAsInternalServerError() const;
 
     void WriteAccessLogs(
         const logging::TextLoggerPtr& logger_access,
         const logging::TextLoggerPtr& logger_access_tskv,
-        const std::string& remote_address
+        const std::string& remote_address,
+        const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry
     ) const;
 
     void WriteAccessLog(
@@ -283,14 +332,16 @@ public:
     void WriteAccessTskvLog(
         const logging::TextLoggerPtr& logger_access_tskv,
         utils::datetime::WallCoarseClock::time_point tp,
-        const std::string& remote_address
+        const std::string& remote_address,
+        const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry
     ) const;
 
-    using UpgradeCallback = std::function<void(std::unique_ptr<engine::io::RwBase>&&, engine::io::Sockaddr&&)>;
+    using UpgradeCallback = std::function<
+        void(std::unique_ptr<engine::io::RwBase>&&, engine::io::Sockaddr&&, request::RequestContext&)>;
 
     bool IsUpgradeWebsocket() const;
     void SetUpgradeWebsocket(UpgradeCallback cb) const;
-    void DoUpgrade(std::unique_ptr<engine::io::RwBase>&& socket, engine::io::Sockaddr&& peer_name) const;
+    void DoUpgrade(std::unique_ptr<engine::io::RwBase>&& socket, engine::io::Sockaddr&& peer_name);
     /// @endcond
 
 private:
@@ -310,7 +361,7 @@ private:
     friend class HttpRequestHandler;
 
     struct Impl;
-    utils::FastPimpl<Impl, 2096, 16> pimpl_;
+    utils::FastPimpl<Impl, 2144, 16> pimpl_;
 };
 
 }  // namespace server::http

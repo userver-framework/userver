@@ -418,6 +418,7 @@ USERVER_NAMESPACE_END
 
 // std::hash support
 template <class Tag, class T, USERVER_NAMESPACE::utils::StrongTypedefOps Ops>
+requires requires(const std::hash<T>& hash, const T& value) { hash(value); }
 struct std::hash<USERVER_NAMESPACE::utils::StrongTypedef<Tag, T, Ops>> : std::hash<T> {
     std::size_t operator()(const USERVER_NAMESPACE::utils::StrongTypedef<Tag, T, Ops>& v
     ) const noexcept(noexcept(std::declval<const std::hash<T>>()(std::declval<const T&>()))) {

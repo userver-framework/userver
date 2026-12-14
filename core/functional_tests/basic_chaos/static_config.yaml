@@ -58,6 +58,9 @@ components_manager:
 
         testsuite-support:
 
+        congestion-control:
+            load-enabled: false
+
         http-client:
         http-client-core:
             fs-task-processor: main-task-processor

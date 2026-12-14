@@ -3,7 +3,10 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 
@@ -68,13 +71,39 @@ void StreamingJsonMasking(
         }
         paths = {{selected_field}};
     }
-    const formats::json::MaskingRules rules{paths, mode};
+    const formats::json::MaskingRules rules{paths, {.mode = mode}};
 
     for (auto _ : state) {
         auto result = formats::json::MaskJson(input, rules, limit);
         benchmark::DoNotOptimize(result);
     }
 }
+
+void CompareMaskingPipeline(benchmark::State& state, bool pipeline) {
+    std::string input = "[";
+    for (int i = 0; i < 10000; ++i) {
+        input += R"({"id":1,"secret":"value"},)";
+    }
+    input.back() = ']';
+    const formats::json::MaskingRules first{{{"id"}, {"secret"}}, {.mode = formats::json::MaskingListMode::kWhitelist}};
+    const formats::json::MaskingRules last{{{"secret"}}};
+    constexpr std::size_t kLimit = 128;
+
+    for (auto _ : state) {
+        auto result =
+            pipeline
+                ? formats::json::MaskJson(input, first, last, kLimit)
+                : formats::json::MaskJson(
+                      formats::json::MaskJson(input, first, std::numeric_limits<std::size_t>::max()).text,
+                      last,
+                      kLimit
+                  );
+        benchmark::DoNotOptimize(result);
+    }
+}
+
+BENCHMARK_CAPTURE(CompareMaskingPipeline, streaming, true);
+BENCHMARK_CAPTURE(CompareMaskingPipeline, serial, false);
 
 void RegisterMaskingBenchmark(
     std::string_view shape,

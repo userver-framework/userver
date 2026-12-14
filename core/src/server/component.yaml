@@ -10,6 +10,17 @@ properties:
         type: string
         description: set to logger name from components::Logging component to write access logs in TSKV format into it; do not
             set to avoid writing access logs
+    logger_access_tskv_extra_fields:
+        type: object
+        description: additional fields included in every access tskv log record after the standard fields; names must be lowercase
+        default: {}
+        properties: {}
+        additionalProperties:
+            type: object
+            description: |
+                settings for an additional access tskv log field
+            additionalProperties: false
+            properties: {}
     max_response_size_in_flight:
         type: integer
         description: drop incoming requests if the handler allows throttling and the size of waiting for send responses in bytes

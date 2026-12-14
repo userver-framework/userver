@@ -1,12 +1,20 @@
+#include <string_view>
+
+#include <ydb-cpp-sdk/client/scheme/scheme.h>
+
 #include <userver/clients/dns/component.hpp>
 #include <userver/clients/http/component_list.hpp>
 #include <userver/components/component.hpp>
+#include <userver/components/component_context.hpp>
 #include <userver/components/minimal_server_component_list.hpp>
+#include <userver/drivers/subscribable_futures.hpp>
 #include <userver/dynamic_config/snapshot.hpp>
 #include <userver/dynamic_config/storage/component.hpp>
 #include <userver/dynamic_config/updater/component_list.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/formats/json.hpp>
 #include <userver/server/component.hpp>
+#include <userver/server/handlers/http_handler_json_base.hpp>
 #include <userver/server/handlers/server_monitor.hpp>
 #include <userver/server/handlers/tests_control.hpp>
 #include <userver/storages/secdist/component.hpp>
@@ -61,6 +69,33 @@ private:
     USERVER_NAMESPACE::dynamic_config::Source config_source_;
 };
 
+class DescribePathHandler final : public server::handlers::HttpHandlerJsonBase {
+public:
+    static constexpr std::string_view kName = "handler-describe-path";
+
+    DescribePathHandler(const components::ComponentConfig& config, const components::ComponentContext& context)
+        : HttpHandlerJsonBase(config, context),
+          ydb_(context.FindComponent<ydb::YdbComponent>())
+    {}
+
+    formats::json::
+        Value
+        HandleRequestJsonThrow(const server::http::HttpRequest&, const formats::json::Value&, server::request::RequestContext&)
+            const override {
+        NYdb::NScheme::TSchemeClient client(ydb_.GetNativeDriver("discovery-test"));
+        auto result =
+            client.DescribePath("/local", NYdb::NScheme::TDescribePathSettings{}.ClientTimeout(TDuration::Seconds(10)));
+        drivers::WaitForSubscribableFuture(result);
+        return formats::json::MakeObject(
+            "client_cancelled",
+            result.GetValue().GetStatus() == NYdb::EStatus::CLIENT_CANCELLED
+        );
+    }
+
+private:
+    const ydb::YdbComponent& ydb_;
+};
+
 /// [DoWork]
 void SampleDistLock::DoWork() {
     while (!engine::current_task::ShouldCancel()) {
@@ -101,6 +136,7 @@ int main(int argc, char* argv[]) {
             .Append<server::handlers::ServerMonitor>()
             .Append<sample::SelectRowsHandler>()
             .Append<sample::DescribeTableHandler>()
+            .Append<sample::DescribePathHandler>()
             .Append<sample::SelectListHandler>()
             .Append<sample::UpsertRowHandler>()
             .Append<sample::UpsertRowOldHandler>()

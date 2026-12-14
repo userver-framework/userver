@@ -27,18 +27,21 @@ public:
     }
 
     void TryAppendAwaiter(AwaiterPtr& awaiter, std::uintptr_t context) override {
+        auto& task = awaiter->CastToTaskContext();
         for (auto& target : targets_) {
             if (target.IsEmpty()) {
                 continue;
             }
             auto& awaitable = target.GetAwaitable(utils::impl::InternalTag{});
 
-            utils::FastScopeGuard disable_wakeups([&]() noexcept {
-                DoDisableWakeups(utils::span{targets_.data(), &target}, *awaiter, context);
+            auto awaiter_copy = task.AsAwaiterPtr();
+            utils::FastScopeGuard disable_wakeups([this, &target, &task, &awaiter_copy, context]() noexcept {
+                task.ReleaseLocalAwaiter(std::move(awaiter_copy));
+                auto removed = DoDisableWakeups(utils::span{targets_.data(), &target}, task, context);
+                task.ReleaseLocalAwaiter(std::move(removed));
             });
 
             // TryAppendAwaiter might throw.
-            auto awaiter_copy = awaiter->CastToTaskContext().AsAwaiterPtr();
             awaitable.TryAppendAwaiter(awaiter_copy, context);
             if (awaiter_copy != nullptr) {  // target is ready.
                 return;
@@ -49,15 +52,15 @@ public:
 
         // Mark that the compound awaitable is not ready. A possible optimization (not performed currently)
         // is to pass `awaiter` to the last target directly instead of copying it.
-        awaiter = nullptr;
+        task.ReleaseLocalAwaiter(std::move(awaiter));
     }
 
     AwaiterPtr RemoveAwaiter(Awaiter& awaiter, std::uintptr_t context) noexcept override {
-        return DoDisableWakeups(targets_, awaiter, context);
+        return DoDisableWakeups(targets_, awaiter.CastToTaskContext(), context);
     }
 
 private:
-    AwaiterPtr DoDisableWakeups(utils::span<AwaitableToken> targets, Awaiter& awaiter, std::uintptr_t context) const
+    static AwaiterPtr DoDisableWakeups(utils::span<AwaitableToken> targets, TaskContext& task, std::uintptr_t context)
         noexcept {
         AwaiterPtr compound_removal_result;
         bool removed_before_notification = true;
@@ -68,13 +71,14 @@ private:
             }
             auto& awaitable = target.GetAwaitable(utils::impl::InternalTag{});
 
-            auto removal_result = awaitable.RemoveAwaiter(awaiter, context);
-            removed_before_notification &= (removal_result != nullptr);
-            compound_removal_result = std::move(removal_result);
+            task.ReleaseLocalAwaiter(std::move(compound_removal_result));
+            compound_removal_result = awaitable.RemoveAwaiter(task, context);
+            removed_before_notification &= (compound_removal_result != nullptr);
         }
 
         if (!removed_before_notification) {
-            compound_removal_result = nullptr;
+            task.ReleaseLocalAwaiter(std::move(compound_removal_result));
+            return {};
         }
         return compound_removal_result;
     }

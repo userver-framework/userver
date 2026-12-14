@@ -269,6 +269,36 @@ TEST_F(SubscriptionBalancePlanner, SessionStartsAtThresholdAndStopsAtTarget) {
     EXPECT_TRUE(Cycle(kNow + 120s).moves.empty());
 }
 
+TEST_F(SubscriptionBalancePlanner, FreshLoadFromLastAvailableNodeEndsSession) {
+    server_loads.at(hot).load = 110;
+    server_loads.at(cold).load = 90;
+    subscription_candidates.front().subscribed_at = kNow;
+    ASSERT_EQ(Cycle(kNow).sessions_started, 1);
+
+    server_pools.front() = {hot};
+    server_loads.erase(hot);
+    EXPECT_EQ(Cycle(kNow + 30s).active_pools, 1);
+
+    const auto now = kNow + 60s;
+    server_loads.emplace(hot, SubscriptionLoadSample{100, now - balancing_settings.load_max_age - 1ms});
+    const auto stale = Plan(true, 0.5, LastIndex, now);
+    EXPECT_EQ(stale.missing_load, 1);
+    EXPECT_EQ(stale.active_pools, 1);
+
+    server_loads.at(hot).timestamp = now;
+    auto stopped = Plan(true, 0.5, LastIndex, now);
+    EXPECT_EQ(stopped.target_stops, 1);
+    EXPECT_EQ(stopped.active_pools, 0);
+
+    pool_sessions = std::move(stopped.pool_sessions);
+    server_pools.front().push_back(cold);
+    server_loads.at(hot).load = 103;
+    server_loads.at(cold).load = 97;
+    const auto recovered = Cycle(kNow + 90s);
+    EXPECT_EQ(recovered.active_pools, 0);
+    EXPECT_TRUE(recovered.moves.empty());
+}
+
 TEST_F(SubscriptionBalancePlanner, ReleaseTimeoutIsNotExtendedByMoves) {
     balancing_settings.release_timeout = 3min;
     ASSERT_EQ(Cycle(kNow).sessions_started, 1);

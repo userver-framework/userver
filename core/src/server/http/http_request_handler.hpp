@@ -9,6 +9,7 @@
 #include <userver/engine/mutex.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
 #include <userver/engine/task/task_with_result.hpp>
+#include <userver/logging/access_tskv_log_key.hpp>
 #include <userver/server/handlers/handler_base.hpp>
 #include <userver/server/http/http_request.hpp>
 #include <userver/utils/statistics/metrics_storage.hpp>
@@ -29,6 +30,7 @@ public:
     HttpRequestHandler(
         const components::ComponentContext& component_context,
         const ServerConfig& config,
+        const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry,
         bool is_monitor
     );
 
@@ -47,6 +49,9 @@ public:
 
     const logging::TextLoggerPtr& LoggerAccess() const noexcept override { return logger_access_; }
     const logging::TextLoggerPtr& LoggerAccessTskv() const noexcept override { return logger_access_tskv_; }
+    const logging::impl::AccessTskvLogExtraRegistry& GetAccessTskvLogExtraRegistry() const override {
+        return access_tskv_registry_;
+    }
 
     void SetRpsRatelimit(std::optional<size_t> rps);
 
@@ -55,8 +60,13 @@ public:
 private:
     engine::TaskWithResult<void> StartFailsafeTask(std::shared_ptr<http::HttpRequest> http_request) const;
 
+    void AddThrottleAccessLogFields(HttpRequest& request) const;
+
     logging::TextLoggerPtr logger_access_;
     logging::TextLoggerPtr logger_access_tskv_;
+    const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry_;
+    const logging::AccessTskvLogKey ratelimit_reason_key_;
+    const logging::AccessTskvLogKey ratelimited_by_key_;
 
     HandlerInfoIndex handler_info_index_;
 

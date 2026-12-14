@@ -52,6 +52,25 @@ UTEST_F(SQLiteCursorTest, Works) {
     EXPECT_EQ(cursor_rows, db_rows);
 }
 
+UTEST_F(SQLiteCursorTest, ReadsUncommittedRowsFromTransactionAndSavepoint) {
+    auto client = CreateClient();
+    auto transaction = client->Begin(OperationType::kReadWrite, {});
+    transaction.Execute("INSERT INTO test VALUES (1, 'first')").AsExecutionResult();
+
+    std::vector<Row> rows;
+    const auto collect = [&rows](Row&& row) { rows.push_back(std::move(row)); };
+    transaction.GetCursor<Row>(1, "SELECT id, value FROM test WHERE id = ?", 1).ForEach(collect);
+
+    auto savepoint = transaction.Save("cursor_test");
+    savepoint.Execute("INSERT INTO test VALUES (2, 'second')").AsExecutionResult();
+    savepoint.GetCursor<Row>(1, "SELECT id, value FROM test WHERE id = ?", 2).ForEach(collect);
+
+    const std::vector<Row> expected{{1, "first"}, {2, "second"}};
+    EXPECT_EQ(rows, expected);
+    savepoint.Release();
+    transaction.Commit();
+}
+
 }  // namespace storages::sqlite::tests
 
 USERVER_NAMESPACE_END

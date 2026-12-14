@@ -139,47 +139,55 @@ The key is the handler path as written in the static config, with path parameter
 (`/v1/orders/{order_id}`, not `/v1/orders/42`); query parameters are not included. A path that matches no handler
 of the service is reported at config update via a warning in the logs and the `invalid_request_path` alert.
 
-A dynamic value of `0` disables logging of the corresponding body. Handlers not listed in the config continue using
-their static limits.
+A dynamic value of `0` omits the corresponding body contents; a truncation marker remains for nonempty bodies.
+Handlers not listed in the config continue using their static limits.
 
 ### Masking JSON request and response bodies
 
-Use `json_request_body_masking` and `json_response_body_masking` in
-@ref USERVER_HTTP_SERVER_LOGS to configure rules for an exact handler path.
-Policy options:
+Set `json_request_body_masking` and `json_response_body_masking` in the handler static config
+or @ref USERVER_HTTP_SERVER_LOGS. Each policy accepts:
 
 - `paths` (required): fields to select, for example `[["user", "phone"]]`.
 - `list_mode`: `blacklist` (the default) masks selected subtrees;
   `whitelist` preserves them and masks everything else.
+- `stub`: replacement string, defaulting to `...` when absent from both configs.
+  A dynamic stub overrides the static stub, including an empty string.
 
-Masked scalars become `"..."`, objects `"{...}"`, and arrays `"[...]"`.
-See the config schema for wildcard and array path behavior.
+Static and dynamic policies apply independently. A field stays visible only if both policies allow it.
+The whitelist runs first for mixed modes. For matching modes, the static policy runs first.
+With the default stub, masked scalars become `"..."`, objects `"{...}"`, and arrays `"[...]"`.
+Custom stubs use the same wrapping and JSON escaping.
 
-Generated handlers skip binary-only body formats. Setting a masking rule explicitly
-opts the body into JSON processing, including responses without a typed schema object
-and framework error responses.
+Generated handlers apply these policies automatically, except for binary-only body formats.
+An explicit policy also applies to untyped and framework error responses.
+Custom logging hooks run first and should return complete JSON; masking cannot restore values they removed.
+For handwritten handlers, call @ref server::handlers::MaskJsonRequestBodyForLogging or
+@ref server::handlers::MaskJsonResponseBodyForLogging with the request's initial dynamic-config snapshot
+and the handler config.
 
-Custom logging hooks run first. Dynamic rules cannot restore values hidden by a hook.
-Hooks must return complete JSON when masking is enabled. Parsing failures produce
-`<error masking JSON body>`.
-
-Processing stops at the body log limit. The UTF-8-safe prefix may be incomplete JSON.
-Its `...(truncated, total N bytes)` suffix also fits within the limit; `N` is the byte size
-after custom hooks, before JSON masking. Very small limits may truncate the suffix itself.
-
-For handwritten handlers, opt in from the logging hooks using:
-
-- @ref server::handlers::MaskJsonRequestBodyForLogging
-- @ref server::handlers::MaskJsonResponseBodyForLogging
+Masking stops at the log limit and preserves a UTF-8-safe prefix, which may be incomplete JSON.
+It appends `...(truncated, total N bytes)` on truncation or `...(JSON parsing error, total N bytes)` on a parse error;
+`N` is the input size after custom hooks. The prefix and suffix together fit the limit.
+Very small limits shorten the suffix. With masking enabled, a direct call at zero returns an empty string;
+standard HTTP logging skips the hook and keeps a truncation marker for nonempty bodies.
+The prefix can include values the rules allow. For example, a blacklist of object fields leaves a root number visible
+even if parsing fails on trailing data.
+Unexpected failures produce `<error masking JSON body>`.
 
 Set @ref server::handlers::JsonBodyLoggingOptions::handler_name_override to select masking settings by a custom name
-instead of the handler path. This is useful for handlers that dispatch multiple logical routes internally.
-Slash-prefixed keys are validated against registered static handler paths when @ref USERVER_HTTP_SERVER_LOGS is
-updated; other custom names are not validated. The override limit is applied while masking; final limiting of unmasked
-bodies still uses the configured handler path.
+instead of the handler path. Unknown names use static settings. Only slash-prefixed names are validated against
+registered handler paths. The override affects masking; unmasked bodies still use the handler path's log limit.
 
-For custom JSON masking, use @ref formats::json::MaskJson with reusable
-@ref formats::json::MaskingRules.
+#### Standalone JSON masking
+
+Use @ref formats::json::MaskJson with reusable @ref formats::json::MaskingRules.
+Set the list mode through @ref formats::json::MaskingOptions::mode instead of passing a positional enum.
+
+When migrating, replace `result.limit_reached` with `result.status == formats::json::MaskingStatus::kLimitReached`.
+Parse errors, including invalid UTF-8 and excessive nesting, now return
+@ref formats::json::MaskingStatus::kParseError instead of throwing @ref formats::json::ParseException.
+The result retains the processed prefix without a suffix. Check for @ref formats::json::MaskingStatus::kSuccess
+if complete JSON is required; otherwise handle the partial output explicitly.
 
 ### Limiting the log frequency
 

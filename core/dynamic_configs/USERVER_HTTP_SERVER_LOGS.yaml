@@ -7,7 +7,7 @@ description: |
     static handler paths; other custom names are not validated. Examples of keys: `/v1/orders/{order_id}` and
     `dynamic-proxy-orders`.
     The value contains optional size limits and independent JSON masking policies for requests and responses.
-    For custom names, a size limit is applied only when the corresponding JSON masking policy is configured.
+    For custom names, each request or response limit requires a static or dynamic JSON masking policy for that body.
 schema:
     type: object
     description: |
@@ -18,7 +18,7 @@ schema:
         static handler paths; other custom names are not validated. Examples of keys: `/v1/orders/{order_id}` and
         `dynamic-proxy-orders`.
         The value contains optional size limits and independent JSON masking policies for requests and responses.
-        For custom names, a size limit is applied only when the corresponding JSON masking policy is configured.
+        For custom names, each request or response limit requires a static or dynamic JSON masking policy for that body.
     example:
         /v1/orders/{order_id}:
             request_body_size_log_limit: 128
@@ -73,11 +73,17 @@ schema:
                 Rules process the hook's output, so even a dynamic whitelist cannot restore
                 data that the hook has masked or removed.
 
-                Masking stops at the effective body log limit. The UTF-8-safe prefix may be incomplete JSON.
-                Its ...(truncated, total N bytes) suffix also fits within the limit; N is the byte size
-                after custom hooks, before JSON masking. Very small limits may truncate the suffix itself.
-                Non-JSON hook output produces an error marker.
+                A field stays visible only if both static and dynamic rules allow it. For mixed modes,
+                the whitelist runs first. For matching modes, static rules run first.
+                The byte limit applies to the final masked output. On truncation or a parse error, the log
+                contains a UTF-8-safe prefix and a diagnostic suffix giving the input size after custom hooks.
+                The suffix counts toward the limit. Small limits can truncate the suffix itself.
             properties:
+                stub:
+                    type: string
+                    description: |
+                        UTF-8 replacement for masked values. A dynamic stub overrides the static stub, including when empty.
+                        If neither policy supplies a stub, the default is "...".
                 list_mode:
                     type: string
                     enum:
@@ -105,7 +111,8 @@ schema:
                         users.bob.phone are selected, but users.alice.phone is not: after choosing
                         "alice", matching never returns to the '*' branch, even if "id" is absent.
 
-                        Masked scalars become "...", objects "{...}", and arrays "[...]".
+                        With the default stub, masked scalars become "...", objects "{...}", and arrays "[...]".
+                        Object and array stubs retain their braces and brackets.
                     items:
                         type: array
                         items:

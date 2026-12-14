@@ -22,6 +22,7 @@
 #include <userver/engine/io/exception.hpp>
 #include <userver/engine/io/sockaddr.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/server/http/http_request.hpp>
 #include <userver/server/http/http_request_builder.hpp>
@@ -71,6 +72,9 @@ public:
 
     const logging::TextLoggerPtr& LoggerAccess() const noexcept override { return no_logger_; };
     const logging::TextLoggerPtr& LoggerAccessTskv() const noexcept override { return no_logger_; };
+    const logging::impl::AccessTskvLogExtraRegistry& GetAccessTskvLogExtraRegistry() const override {
+        return access_tskv_registry_;
+    }
 
     // NOLINTNEXTLINE(misc-non-private-member-variables-in-classes)
     mutable std::atomic<std::size_t> asyncs_finished{0};
@@ -78,6 +82,7 @@ public:
 private:
     const Behaviors behavior_;
     logging::TextLoggerPtr no_logger_;
+    const logging::impl::AccessTskvLogExtraRegistry access_tskv_registry_;
     server::http::HandlerInfoIndex handler_info_index_;
 };
 

@@ -641,7 +641,7 @@ bool SentinelImpl::StartClosingCommandQueue() {
 }
 
 void SentinelImpl::WaitForCommandProducers() const noexcept {
-    UASSERT(ev_thread_.IsInEvThread());
+    UASSERT(ev_thread_.IsCurrentThread());
     command_admission_.WaitForNoActivePermits();
 }
 

@@ -74,6 +74,45 @@ properties:
         type: integer
         description: trim responses to this size before logging
         default: 512
+    json_request_body_masking:
+        type: object
+        description: &json-body-masking-description |
+            Static JSON body masking policy for generated logging helpers.
+            A field stays visible only if both static and dynamic policies allow it.
+            Binary-only generated operations retain their masking bypass.
+        additionalProperties: false
+        required:
+          - paths
+        properties: &json-body-masking-properties
+            paths:
+                type: array
+                description: object member paths; arrays do not consume a path segment
+                items:
+                    type: array
+                    description: sequence of member names; a whole '*' segment matches a member name
+                    items:
+                        type: string
+                        description: object member name
+            list_mode:
+                type: string
+                description: whether paths select hidden or visible subtrees
+                enum:
+                  - blacklist
+                  - whitelist
+                default: blacklist
+            stub:
+                type: string
+                description: |
+                    Masking stub; defaults to '...' when absent from static and dynamic config.
+                    Object and array stubs are wrapped in braces and brackets.
+                    A configured dynamic stub overrides the static stub.
+    json_response_body_masking:
+        type: object
+        description: *json-body-masking-description
+        additionalProperties: false
+        required:
+          - paths
+        properties: *json-body-masking-properties
     max_requests_per_second:
         type: integer
         description: |

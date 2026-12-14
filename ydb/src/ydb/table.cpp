@@ -100,6 +100,8 @@ std::shared_ptr<TableClient> TableClient::GetSnapshot() const {
     return std::shared_ptr<TableClient>{new TableClient(*this, std::move(connection))};
 }
 
+std::string TableClient::GetDatabaseName() const { return CurrentConnection().driver->GetDbName(); }
+
 TableClient::~TableClient() = default;
 
 template <typename QuerySettings, typename Func>

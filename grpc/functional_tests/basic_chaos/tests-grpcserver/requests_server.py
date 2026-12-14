@@ -155,14 +155,19 @@ async def prepare_for_fault(grpc_client, gate):
 
 
 async def check_failure_for(case, grpc_client, gate):
-    with pytest.raises(grpc.RpcError) as exc_info:
+    with pytest.raises(grpc.aio.AioRpcError) as exc_info:
         await asyncio.wait_for(
             _REQUESTS[case](grpc_client, gate, padding=FAULT_PADDING),
             timeout=RPC_COMPLETION_TIMEOUT_SECONDS,
         )
-    # Reconnects can hit the byte limit during the HTTP/2 handshake, so
-    # wait_for_ready may keep the RPC queued until its deadline.
-    assert exc_info.value.code() in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED)
+    error = exc_info.value
+    if error.code() == grpc.StatusCode.INTERNAL:
+        # A streamed write can fail locally before grpc.aio receives the transport status.
+        assert 'SendMessageOperation' in (error.debug_error_string() or ''), error
+    else:
+        # Reconnects can hit the byte limit during the HTTP/2 handshake, so
+        # wait_for_ready may keep the RPC queued until its deadline.
+        assert error.code() in (grpc.StatusCode.UNAVAILABLE, grpc.StatusCode.DEADLINE_EXCEEDED), error
     assert gate.sockets_closed_event.is_set(), 'Byte limit did not close any connections'
 
 

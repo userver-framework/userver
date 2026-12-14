@@ -724,7 +724,7 @@ size_t CDriverCollectionImpl::Execute(const operations::Count& operation) const 
     int64_t count = mongoc_collection_count_documents(
         context.collection.get(),
         native_filter_bson_ptr,
-        impl::GetNative(operation.impl_->options),
+        impl::GetNative(options),
         read_prefs.Get(),
         nullptr,
         error.GetNative()
@@ -748,7 +748,7 @@ size_t CDriverCollectionImpl::Execute(const operations::CountApprox& operation) 
     stats::OperationStopwatch stopwatch(std::move(context.stats));
     auto count = mongoc_collection_estimated_document_count(
         context.collection.get(),
-        impl::GetNative(operation.impl_->options),
+        impl::GetNative(options),
         read_prefs.Get(),
         nullptr,
         error.GetNative()

@@ -1,4 +1,5 @@
 #include <stdexcept>
+#include <string_view>
 
 #include <userver/clients/dns/component.hpp>
 #include <userver/testsuite/testsuite_support.hpp>
@@ -9,6 +10,7 @@
 #include <userver/engine/sleep.hpp>
 #include <userver/server/handlers/tests_control.hpp>
 #include <userver/server/handlers/websocket_handler.hpp>
+#include <userver/server/middlewares/http_middleware_base.hpp>
 #include <userver/server/request/request_context.hpp>
 #include <userver/utils/async.hpp>
 #include <userver/utils/daemon_run.hpp>
@@ -20,6 +22,21 @@ struct HandshakeData {
 };
 
 const utils::AnyStorageDataTag<server::request::StorageContext, HandshakeData> kHandshakeData;
+
+class HandshakeOriginMiddleware final : public server::middlewares::HttpMiddlewareBase {
+public:
+    static constexpr std::string_view kName = "handshake-origin-middleware";
+
+    explicit HandshakeOriginMiddleware(const server::handlers::HttpHandlerBase&) {}
+
+private:
+    void HandleRequest(server::http::HttpRequest& request, server::request::RequestContext& context) const override {
+        Next(request, context);
+        if (auto* data = context.GetDataOptional(kHandshakeData); data && !data->origin.empty()) {
+            data->origin += "/after-next";
+        }
+    }
+};
 
 class WebsocketsHandler final : public server::handlers::WebsocketHandlerBase {
 public:
@@ -165,6 +182,7 @@ public:
 int main(int argc, char* argv[]) {
     const auto component_list =
         components::MinimalServerComponentList()
+            .Append<server::middlewares::SimpleHttpMiddlewareFactory<HandshakeOriginMiddleware>>()
             .Append<WebsocketsHandler>()
             .Append<WebsocketsHandlerAlt>()
             .Append<WebsocketsFullDuplexHandler>()

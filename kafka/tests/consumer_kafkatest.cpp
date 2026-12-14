@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -47,6 +48,26 @@ UTEST_F(ConsumerTest, BrokenConfiguration) {
     consumer_configuration.rd_kafka_options["session.timeout.ms"] = "10000";
 
     UEXPECT_THROW(MakeConsumer("kafka-consumer", {}, consumer_configuration), std::runtime_error);
+}
+
+UTEST_F(ConsumerTest, RejectsZeroBatchSize) {
+    UEXPECT_THROW_MSG(
+        MakeConsumer("kafka-consumer", {}, {}, {.max_batch_size = 0}),
+        std::runtime_error,
+        "max_batch_size"
+    );
+}
+
+UTEST_F(ConsumerTest, RejectsNegativePollTimeout) {
+    UEXPECT_THROW_MSG(
+        MakeConsumer("kafka-consumer", {}, {}, {.poll_timeout = std::chrono::milliseconds{-1}}),
+        std::runtime_error,
+        "poll_timeout must be at least 1ms"
+    );
+}
+
+UTEST_F(ConsumerTest, AcceptsMinimumPollTimeout) {
+    UEXPECT_NO_THROW(MakeConsumer("kafka-consumer", {}, {}, {.poll_timeout = std::chrono::milliseconds{1}}));
 }
 
 UTEST_F(ConsumerTest, GetTopics) {

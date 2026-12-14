@@ -1,13 +1,13 @@
-#include <gtest/gtest.h>
-
 #include <algorithm>
 #include <cstdlib>
 #include <deque>
+#include <memory>
 #include <string>
 
 #include <userver/engine/io/buffered.hpp>
 #include <userver/engine/io/common.hpp>
 #include <userver/utest/assert_macros.hpp>
+#include <userver/utest/utest.hpp>
 #include <userver/utils/rand.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -17,6 +17,12 @@ using ReadableBase = engine::io::ReadableBase;
 
 class ReadableMock : public ReadableBase {
 public:
+    enum class ReadMode { kPartial, kFull };
+
+    explicit ReadableMock(ReadMode read_mode = ReadMode::kPartial)
+        : read_mode_(read_mode)
+    {}
+
     bool IsValid() const override { return true; }
 
     bool WaitReadable(engine::Deadline) override { std::abort(); }
@@ -26,7 +32,10 @@ public:
             return 0;
         }
 
-        auto chars_to_copy = utils::RandRange(std::min(len, buffer_.size())) + 1;
+        auto chars_to_copy = std::min(len, buffer_.size());
+        if (read_mode_ == ReadMode::kPartial) {
+            chars_to_copy = utils::RandRange(chars_to_copy) + 1;
+        }
         std::copy(buffer_.begin(), buffer_.begin() + chars_to_copy, static_cast<char*>(buf));
         buffer_.erase(buffer_.begin(), buffer_.begin() + chars_to_copy);
         return chars_to_copy;
@@ -37,6 +46,7 @@ public:
     void Feed(const std::string& str) { buffer_.insert(buffer_.end(), str.begin(), str.end()); }
 
 private:
+    const ReadMode read_mode_;
     std::deque<char> buffer_;
 };
 
@@ -68,6 +78,22 @@ TEST(BufferedReader, ReadAll) {
     EXPECT_EQ("tes", reader.ReadAll(3));
     mock_ptr->Feed("TEST");
     EXPECT_EQ("tTEST", reader.ReadAll(10));
+}
+
+TEST(BufferedReader, ReadAllAcrossBufferBoundary) {
+    constexpr size_t kBufferSize = 4096;
+    constexpr size_t kBufferedMessageBytes = 22;
+    const std::string prefix(kBufferSize - kBufferedMessageBytes, 'x');
+    const std::string message = "abcdefghijklmnopqrstuvwxyz01234567";
+    auto mock_ptr = std::make_shared<ReadableMock>(ReadableMock::ReadMode::kFull);
+    BufferedReader reader(mock_ptr, kBufferSize);
+    mock_ptr->Feed(prefix + message);
+    ASSERT_EQ(prefix, reader.ReadAll(prefix.size()));
+
+    // The buffer ends with 22 message bytes; the remaining 12 are still in the source.
+    const auto result = reader.ReadAll(message.size());
+
+    EXPECT_EQ(message, result);
 }
 
 TEST(BufferedReader, ReadLine) {

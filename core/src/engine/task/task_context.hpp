@@ -9,6 +9,7 @@
 #include <ev.h>
 
 #include <boost/intrusive/slist_hook.hpp>
+#include <boost/smart_ptr/intrusive_ptr.hpp>
 
 #include <engine/coro/pool.hpp>
 #include <engine/ev/thread_control.hpp>
@@ -75,7 +76,7 @@ public:
     using TaskPipe = coro::Pool::TaskPipe;
     using TaskId = uint64_t;
 
-    enum class YieldReason { kNone, kTaskWaiting, kTaskComplete };
+    enum class YieldReason : std::uint8_t { kNone, kTaskWaiting, kTaskComplete };
 
     /// Wakeup sources in descending priority order
     enum class WakeupSource : uint32_t {
@@ -197,6 +198,16 @@ public:
     // Must be called from this task.
     AwaiterPtr AsAwaiterPtr() noexcept;
 
+    // The caller must have exclusive access to this task's local reference reserve.
+    // Call only after Start() or PrepareTaskForFirstRun() initializes the reserve and before FinishTask() releases it.
+    [[nodiscard]] boost::intrusive_ptr<TaskContext> AcquireLocalReference() noexcept;
+
+    // `self` must be non-null. The preconditions of AcquireLocalReference() apply to the referenced task.
+    static void ReleaseLocalReference(boost::intrusive_ptr<TaskContext> self) noexcept;
+
+    // Return this task's awaiter to its reserve if present. Must be called from this task.
+    void ReleaseLocalAwaiter(AwaiterPtr self) noexcept;
+
     static void CoroFunc(TaskPipe& task_pipe);
 
     // C++ ABI support, not to be used by anyone
@@ -247,7 +258,9 @@ private:
 
     void ArmCancellationTimer() noexcept;
 
-    void FinishTask() noexcept;
+    void PrepareTaskForFirstRun() noexcept;
+
+    void FinishTask(boost::intrusive_ptr<TaskContext>&& self) noexcept;
 
     void FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noexcept;
 
@@ -278,32 +291,35 @@ private:
     bool within_sleep_{false};
     EhGlobals eh_globals_;
 
-    utils::impl::WrappedCallBase* payload_;
-    std::exception_ptr exception_;
-
-    std::atomic<Task::State> state_{Task::State::kNew};
-    std::atomic<TaskCancellationReason> cancellation_reason_{TaskCancellationReason::kNone};
-    std::atomic<BlockingWaitState> blocking_wait_state_{BlockingWaitState::kIdle};
-    FastPimplGenericWaitList finish_awaiters_;
-
-    ContextTimer deadline_timer_;
     engine::Deadline cancel_deadline_;
 
     // {} if not defined
     std::chrono::steady_clock::time_point task_queue_wait_timepoint_;
+    std::atomic<Task::State> state_{Task::State::kNew};
+    std::atomic<TaskCancellationReason> cancellation_reason_{TaskCancellationReason::kNone};
+    std::atomic<BlockingWaitState> blocking_wait_state_{BlockingWaitState::kIdle};
+    YieldReason yield_reason_{YieldReason::kNone};
+    Task::State pending_final_state_{Task::State::kInvalid};
+    AtomicSleepState sleep_state_{SleepState{SleepFlags::kSleeping, Epoch{0}}};
+    FastPimplGenericWaitList finish_awaiters_;
+
+    ContextTimer deadline_timer_;
+
+    utils::impl::WrappedCallBase* payload_;
+    std::exception_ptr exception_;
 
     // Storage driven by the trace/profiler plugins.
     ProfilerExecutionData profiler_execution_data_;
     TraceStateTransitionData trace_state_transition_data_;
 
-    AtomicSleepState sleep_state_{SleepState{SleepFlags::kSleeping, Epoch{0}}};
-
     CountedCoroutinePtr coro_;
     TaskPipe* task_pipe_{nullptr};
-    YieldReason yield_reason_{YieldReason::kNone};
-    Task::State pending_final_state_{Task::State::kInvalid};
 
     std::optional<task_local::Storage> local_storage_{};
+
+    // Unused strong references owned by the coroutine. Access only from the running coroutine or while exclusively
+    // controlling its next run, e.g. after a successful ClaimWakeup() and before Schedule().
+    std::size_t local_references_{0};
 
     // refcounter for task abandoning (cancellation) in engine::SharedTask
     std::atomic<std::size_t> shared_task_usages_{1};

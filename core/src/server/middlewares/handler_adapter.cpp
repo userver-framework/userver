@@ -11,6 +11,7 @@
 #include <userver/formats/serialize/write_to_stream.hpp>
 #include <userver/http/common_headers.hpp>
 #include <userver/logging/log.hpp>
+#include <userver/server/handlers/exceptions.hpp>
 #include <userver/server/handlers/http_handler_base.hpp>
 #include <userver/server/http/http_request.hpp>
 #include <userver/server/request/request_context.hpp>
@@ -133,15 +134,25 @@ void HandlerAdapter::HandleRequest(http::HttpRequest& request, request::RequestC
             }
         }};
 
-        ParseRequestData(request, context);
+        if (!ParseRequestData(request, context)) {
+            return;
+        }
     }
 
     handler_.HandleHttpRequest(request, context);
 }
 
-void HandlerAdapter::ParseRequestData(const http::HttpRequest& request, request::RequestContext& context) const {
+bool HandlerAdapter::ParseRequestData(http::HttpRequest& request, request::RequestContext& context) const {
     const auto scope_time = tracing::ScopeTime::CreateOptionalScopeTime("http_parse_request_data");
+    try {
+        request.ParseMultipartFormData();
+    } catch (const handlers::CustomHandlerException& ex) {
+        handler_.HandleCustomHandlerException(request, context, ex);
+        return false;
+    }
+
     handler_.ParseRequestData(request, context);
+    return true;
 }
 
 void HandlerAdapter::LogRequest(const http::HttpRequest& request, request::RequestContext& context) const {

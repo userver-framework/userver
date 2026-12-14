@@ -1,17 +1,26 @@
 #include <userver/server/http/http_request.hpp>
 
+#include <cstddef>
+#include <optional>
+
 #include <server/handlers/http_handler_base_statistics.hpp>
 #include <server/http/http_request_impl.hpp>
 #include <server/http/http_response_impl.hpp>
+#include <server/http/multipart_form_data_parser.hpp>
 #include <userver/engine/io/socket.hpp>
 #include <userver/engine/task/task.hpp>
 #include <userver/http/common_headers.hpp>
 #include <userver/http/parser/http_request_parse_args.hpp>
+#include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
 #include <userver/logging/impl/logger_base.hpp>
 #include <userver/logging/logger.hpp>
+#include <userver/server/handlers/exceptions.hpp>
+#include <userver/server/request/request_context.hpp>
 #include <userver/utils/algo.hpp>
+#include <userver/utils/assert.hpp>
 #include <userver/utils/datetime.hpp>
 #include <userver/utils/encoding/tskv.hpp>
+#include <userver/utils/str_icase.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -108,7 +117,16 @@ std::chrono::duration<double> HttpRequest::GetResponseTime() const {
     return GetHttpResponseImpl(*this).GetReadyTime() - GetStartTime();
 }
 
-const std::string& HttpRequest::GetHost() const { return GetHeader(USERVER_NAMESPACE::http::headers::kHost); }
+const std::string& HttpRequest::GetHost() const {
+    if (GetHttpMajor() == 2) {
+        const auto authority = TryGetHeader(USERVER_NAMESPACE::http::headers::k2::kAuthority);
+        if (authority) {
+            return authority.value();
+        }
+    }
+
+    return GetHeader(USERVER_NAMESPACE::http::headers::kHost);
+}
 
 const engine::io::Sockaddr& HttpRequest::GetRemoteAddress() const { return pimpl_->remote_address; }
 
@@ -150,10 +168,34 @@ std::vector<std::string> HttpRequest::ArgNames() const {
     return res;
 }
 
+void HttpRequest::ParseMultipartFormData() {
+    if (pimpl_->multipart_state != Impl::MultipartState::kNotParsed) {
+        return;
+    }
+    const auto& content_type = GetHeader(USERVER_NAMESPACE::http::headers::kContentType);
+    if (!IsMultipartFormDataContentType(content_type)) {
+        pimpl_->multipart_state = Impl::MultipartState::kNotMultipart;
+        return;
+    }
+    if (IsBodyCompressed()) {
+        throw handlers::ClientError{
+            handlers::HandlerErrorCode::kUnsupportedMediaType,
+            handlers::InternalMessage{"Decode the request body before parsing multipart/form-data"},
+        };
+    }
+
+    FormDataArgs fields{impl::kZeroAllocationBucketCount, pimpl_->request_args.hash_function()};
+    if (!http::ParseMultipartFormData(content_type, RequestBody(), fields)) {
+        throw handlers::RequestParseError{handlers::ExternalBody{"invalid body of multipart/form-data request"}};
+    }
+    pimpl_->form_data_args = std::move(fields);
+    pimpl_->multipart_state = Impl::MultipartState::kParsed;
+}
+
 const FormDataArg& HttpRequest::GetFormDataArg(std::string_view arg_name) const {
     static const FormDataArg kEmptyFormDataArg{};
 
-    const auto* ptr = utils::FindOrNullptr(pimpl_->form_data_args, arg_name);
+    const auto* ptr = utils::FindOrNullptr(pimpl_->GetFormDataArgs(), arg_name);
     if (!ptr) {
         return kEmptyFormDataArg;
     }
@@ -163,7 +205,7 @@ const FormDataArg& HttpRequest::GetFormDataArg(std::string_view arg_name) const 
 const std::vector<FormDataArg>& HttpRequest::GetFormDataArgVector(std::string_view arg_name) const {
     static const std::vector<FormDataArg> kEmptyFormDataArgVector{};
 
-    const auto* ptr = utils::FindOrNullptr(pimpl_->form_data_args, arg_name);
+    const auto* ptr = utils::FindOrNullptr(pimpl_->GetFormDataArgs(), arg_name);
     if (!ptr) {
         return kEmptyFormDataArgVector;
     }
@@ -171,16 +213,17 @@ const std::vector<FormDataArg>& HttpRequest::GetFormDataArgVector(std::string_vi
 }
 
 bool HttpRequest::HasFormDataArg(std::string_view arg_name) const {
-    const auto* ptr = utils::FindOrNullptr(pimpl_->form_data_args, arg_name);
+    const auto* ptr = utils::FindOrNullptr(pimpl_->GetFormDataArgs(), arg_name);
     return !!ptr;
 }
 
-size_t HttpRequest::FormDataArgCount() const { return pimpl_->form_data_args.size(); }
+size_t HttpRequest::FormDataArgCount() const { return pimpl_->GetFormDataArgs().size(); }
 
 std::vector<std::string> HttpRequest::FormDataArgNames() const {
     std::vector<std::string> res;
-    res.reserve(pimpl_->form_data_args.size());
-    for (const auto& [name, _] : pimpl_->form_data_args) {
+    const auto& fields = pimpl_->GetFormDataArgs();
+    res.reserve(fields.size());
+    for (const auto& [name, _] : fields) {
         res.push_back(name);
     }
     return res;
@@ -208,17 +251,29 @@ bool HttpRequest::HasPathArg(size_t index) const { return index < PathArgCount()
 size_t HttpRequest::PathArgCount() const { return pimpl_->path_args.size(); }
 
 const std::string& HttpRequest::GetHeader(std::string_view header_name) const {
-    auto it = pimpl_->headers.find(header_name);
+    const auto value = TryGetHeader(header_name);
+    return value ? value.value() : kEmptyString;
+}
+
+const std::string& HttpRequest::GetHeader(const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name) const {
+    const auto value = TryGetHeader(header_name);
+    return value ? value.value() : kEmptyString;
+}
+
+utils::OptionalRef<const std::string> HttpRequest::TryGetHeader(std::string_view header_name) const {
+    const auto it = pimpl_->headers.find(header_name);
     if (it == pimpl_->headers.end()) {
-        return kEmptyString;
+        return std::nullopt;
     }
     return it->second;
 }
 
-const std::string& HttpRequest::GetHeader(const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name) const {
-    auto it = pimpl_->headers.find(header_name);
+utils::OptionalRef<const std::string> HttpRequest::TryGetHeader(
+    const USERVER_NAMESPACE::http::headers::PredefinedHeader& header_name
+) const {
+    const auto it = pimpl_->headers.find(header_name);
     if (it == pimpl_->headers.end()) {
-        return kEmptyString;
+        return std::nullopt;
     }
     return it->second;
 }
@@ -259,9 +314,15 @@ const HttpRequest::CookiesMap& HttpRequest::RequestCookies() const { return pimp
 
 const std::string& HttpRequest::RequestBody() const { return pimpl_->request_body; }
 
-std::string HttpRequest::ExtractRequestBody() { return std::move(pimpl_->request_body); }
+std::string HttpRequest::ExtractRequestBody() {
+    pimpl_->CheckBodyMutable();
+    return std::move(pimpl_->request_body);
+}
 
-void HttpRequest::SetRequestBody(std::string body) { pimpl_->request_body = std::move(body); }
+void HttpRequest::SetRequestBody(std::string body) {
+    pimpl_->CheckBodyMutable();
+    pimpl_->request_body = std::move(body);
+}
 
 void HttpRequest::ParseArgsFromBody() {
 #ifndef NDEBUG
@@ -286,7 +347,7 @@ void HttpRequest::SetResponseStatus(HttpStatus status) const { pimpl_->response.
 
 bool HttpRequest::IsBodyCompressed() const {
     const auto& encoding = GetHeader(USERVER_NAMESPACE::http::headers::kContentEncoding);
-    return !encoding.empty() && encoding != "identity";
+    return !encoding.empty() && !utils::StrIcaseEqual{}(encoding, "identity");
 }
 
 HttpResponse& HttpRequest::GetHttpResponse() const noexcept { return pimpl_->response; }
@@ -297,8 +358,8 @@ bool HttpRequest::IsUpgradeWebsocket() const { return static_cast<bool>(pimpl_->
 
 void HttpRequest::SetUpgradeWebsocket(UpgradeCallback cb) const { pimpl_->upgrade_websocket_cb = std::move(cb); }
 
-void HttpRequest::DoUpgrade(std::unique_ptr<engine::io::RwBase>&& socket, engine::io::Sockaddr&& peer_name) const {
-    pimpl_->upgrade_websocket_cb(std::move(socket), std::move(peer_name));
+void HttpRequest::DoUpgrade(std::unique_ptr<engine::io::RwBase>&& socket, engine::io::Sockaddr&& peer_name) {
+    pimpl_->upgrade_websocket_cb(std::move(socket), std::move(peer_name), GetContext(utils::impl::InternalTag{}));
 }
 
 void HttpRequest::SetPathArgs(std::vector<std::pair<std::string, std::string>> args) {
@@ -339,10 +400,17 @@ void HttpRequest::SetStreamProducer(impl::Http2StreamEventProducer&& producer) {
     pimpl_->response.SetStreamProdicer(std::move(producer));
 }
 
+request::RequestContext& HttpRequest::GetContext(utils::impl::InternalTag) noexcept { return pimpl_->request_context; }
+
+const request::RequestContext& HttpRequest::GetContext(utils::impl::InternalTag) const noexcept {
+    return pimpl_->request_context;
+}
+
 void HttpRequest::WriteAccessLogs(
     const logging::TextLoggerPtr& logger_access,
     const logging::TextLoggerPtr& logger_access_tskv,
-    const std::string& remote_address
+    const std::string& remote_address,
+    const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry
 ) const {
     if (!logger_access && !logger_access_tskv) {
         return;
@@ -350,7 +418,7 @@ void HttpRequest::WriteAccessLogs(
 
     const auto tp = utils::datetime::WallCoarseClock::now();
     WriteAccessLog(logger_access, tp, remote_address);
-    WriteAccessTskvLog(logger_access_tskv, tp, remote_address);
+    WriteAccessTskvLog(logger_access_tskv, tp, remote_address, access_tskv_registry);
 }
 
 void HttpRequest::WriteAccessLog(
@@ -387,7 +455,8 @@ void HttpRequest::WriteAccessLog(
 void HttpRequest::WriteAccessTskvLog(
     const logging::TextLoggerPtr& logger_access_tskv,
     utils::datetime::WallCoarseClock::time_point tp,
-    const std::string& remote_address
+    const std::string& remote_address,
+    const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry
 ) const {
     if (!logger_access_tskv) {
         return;
@@ -411,8 +480,7 @@ void HttpRequest::WriteAccessTskvLog(
         "\thttp_host={}"
         "\tremote_addr={}"
         "\trequest_time={:0.3f}"
-        "\tupstream_response_time={:0.3f}"
-        "\trequest_body={}",
+        "\tupstream_response_time={:0.3f}",
         utils::datetime::LocalTimezoneTimestring(tp, "timestamp=%Y-%m-%dT%H:%M:%S\ttimezone=%Ez"),
         static_cast<int>(pimpl_->response.GetStatus()),
         GetHttpMajor(),
@@ -430,9 +498,11 @@ void HttpRequest::WriteAccessTskvLog(
         EscapeForAccessTskvLog(GetHost()),
         EscapeForAccessTskvLog(remote_address),
         GetRequestTime(GetStartTime()).count(),
-        GetResponseTime().count(),
-        EscapeForAccessTskvLog(RequestBody())
+        GetResponseTime().count()
     )};
+    const auto& log_extra = GetContext(utils::impl::InternalTag{}).GetAccessTskvLogExtra();
+    item.log_line.append(log_extra.GetString(utils::impl::InternalTag{}));
+    access_tskv_registry.AppendFields(item, log_extra);
     logger_access_tskv->Log(logging::Level::kInfo, item);
 }
 

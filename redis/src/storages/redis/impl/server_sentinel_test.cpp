@@ -1,6 +1,7 @@
 #include <userver/utest/utest.hpp>
 
 #include <atomic>
+#include <cstdint>
 #include <thread>
 
 #include <userver/engine/sleep.hpp>
@@ -10,6 +11,7 @@
 #include <userver/utils/scope_guard.hpp>
 
 #include <storages/redis/impl/keyshard_impl.hpp>
+#include <storages/redis/impl/reply_status_strings.hpp>
 #include <storages/redis/impl/server_common_sentinel_test.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -30,16 +32,26 @@ auto MakeGetRequest(
     return sentinel.MakeRequest({"get", key}, key, false, sentinel.GetCommandControl(cc));
 }
 
-bool CheckMasterChanged(storages::redis::impl::Sentinel& sentinel, const size_t expected_idx, int magic_value) {
-    for (auto i = 0; i < kSentinelChangeHostsMaxAttempts; ++i) {
-        auto res = MakeGetRequest(sentinel, "value").Get();
-        LOG_DEBUG() << "got reply with type=" << res->data.GetTypeString() << " data=" << res->data.ToDebugString();
-        if (static_cast<size_t>(res->data.GetInt() - magic_value) == expected_idx) {
-            return true;
+::testing::AssertionResult CheckMasterChanged(
+    storages::redis::impl::Sentinel& sentinel,
+    size_t expected_idx,
+    int magic_value
+) {
+    const auto expected_value = magic_value + static_cast<std::int64_t>(expected_idx);
+    for (int attempt = 1;; ++attempt) {
+        const auto reply = MakeGetRequest(sentinel, "value").Get();
+        LOG_DEBUG() << "got reply with type=" << reply->data.GetTypeString() << " data=" << reply->data.ToDebugString();
+        if (reply->IsOk() && reply->data.IsInt() && reply->data.GetInt() == expected_value) {
+            return ::testing::AssertionSuccess();
+        }
+        if (attempt == kSentinelChangeHostsMaxAttempts) {
+            return ::testing::AssertionFailure()
+                   << "Expected master " << expected_idx << " to return " << expected_value
+                   << ", last GET reply had status=" << storages::redis::ToString(reply->status)
+                   << " type=" << reply->data.GetTypeString() << " data=" << reply->data.ToDebugString();
         }
         engine::SleepFor(kSentinelChangeHostsWaitingTime);
     }
-    return false;
 }
 
 template <typename RedisTest>

@@ -8,11 +8,13 @@
 
 #include <benchmark/benchmark.h>
 
+#include <userver/compiler/impl/tsan.hpp>
 #include <userver/concurrent/impl/interference_shield.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/run_standalone.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/engine/task/task_with_result.hpp>
+#include <userver/engine/task_queue_type.hpp>
 
 using namespace std::chrono_literals;
 
@@ -79,8 +81,8 @@ BENCHMARK_CAPTURE(SingleConsumerEvent, Failed, kFailed) BENCHMARK_THREAD_ARGS;
 
 #undef BENCHMARK_THREAD_ARGS
 
-static void SingleConsumerEventPingPong(benchmark::State& state) {
-    engine::RunStandalone(state.range(0), [&] {
+static void SingleConsumerEventPingPong(benchmark::State& state, engine::TaskQueueType queue_type) {
+    engine::RunStandalone(state.range(0), {.queue_type = queue_type}, [&] {
         concurrent::impl::InterferenceShield<engine::SingleConsumerEvent> ping;
         concurrent::impl::InterferenceShield<engine::SingleConsumerEvent> pong;
 
@@ -104,6 +106,14 @@ static void SingleConsumerEventPingPong(benchmark::State& state) {
     });
 }
 
-BENCHMARK(SingleConsumerEventPingPong)->Arg(1)->Arg(2);
+#if USERVER_IMPL_HAS_TSAN
+BENCHMARK_CAPTURE(SingleConsumerEventPingPong, TSan, engine::TaskQueueType::kTSanTaskQueue)->Arg(1)->Arg(2);
+#else
+BENCHMARK_CAPTURE(SingleConsumerEventPingPong, Global, engine::TaskQueueType::kGlobalTaskQueue)->Arg(1)->Arg(2);
+
+BENCHMARK_CAPTURE(SingleConsumerEventPingPong, WorkStealing, engine::TaskQueueType::kWorkStealingTaskQueue)
+    ->Arg(1)
+    ->Arg(2);
+#endif
 
 USERVER_NAMESPACE_END

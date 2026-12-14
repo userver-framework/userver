@@ -91,13 +91,6 @@ HttpRequestBuilder& HttpRequestBuilder::SetIsFinal(bool is_final) {
     return *this;
 }
 
-HttpRequestBuilder& HttpRequestBuilder::SetFormDataArgs(
-    utils::impl::TransparentMap<std::string, std::vector<FormDataArg>, utils::StrCaseHash>&& form_data_args
-) {
-    request_->pimpl_->form_data_args = std::move(form_data_args);
-    return *this;
-}
-
 HttpRequestBuilder& HttpRequestBuilder::SetHttpHandler(const handlers::HttpHandlerBase& handler) {
     request_->SetHttpHandler(handler);
     return *this;

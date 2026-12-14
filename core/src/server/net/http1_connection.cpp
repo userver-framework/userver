@@ -15,8 +15,10 @@
 #include <userver/engine/wait_any.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/server/request/request_config.hpp>
+#include <userver/server/request/request_context.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/fast_scope_guard.hpp>
+#include <userver/utils/impl/internal_tag.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -86,8 +88,26 @@ void Http1Connection::ProcessRequest(std::shared_ptr<http::HttpRequest>&& reques
 
     stats_.active_request_count.Add(1);
 
-    auto task = HandleQueueItem(request_ptr);
-    SendResponse(*request_ptr);
+    // Keep handler data until the request task and any WebSocket callback have finished.
+    const utils::FastScopeGuard reset_handler_data{[&request_ptr]() noexcept {
+        request_ptr->GetContext(utils::impl::InternalTag{}).ResetHandlerData(utils::impl::InternalTag{});
+    }};
+
+    {
+        auto task = HandleQueueItem(request_ptr);
+        SendResponse(*request_ptr);
+
+        // awaiting request task finish is necessary in case of streamed
+        // response to become sure all access log extra fields are written by
+        // middlewares and handler
+    }
+
+    request_ptr->WriteAccessLogs(
+        request_handler_.LoggerAccess(),
+        request_handler_.LoggerAccessTskv(),
+        GetPeerName(),
+        request_handler_.GetAccessTskvLogExtraRegistry()
+    );
 
     if (request_ptr->IsUpgradeWebsocket()) {
         request_ptr->DoUpgrade(ExtractSocket(), std::move(remote_address_));
@@ -115,8 +135,6 @@ void Http1Connection::SendResponse(http::HttpRequest& request) {
     }
     stats_.active_request_count.Subtract(1);
     ++stats_.requests_processed_count;
-
-    request.WriteAccessLogs(request_handler_.LoggerAccess(), request_handler_.LoggerAccessTskv(), GetPeerName());
 }
 
 }  // namespace server::net
