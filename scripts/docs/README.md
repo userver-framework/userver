@@ -44,6 +44,15 @@ The build was tested on Ubuntu 22.04 (and macOS Ventura 13.5 for development pur
 
 ## How to develop? 🛠️
 
+For a local preview without Yandex Metrica, build into a separate configured build directory:
+
+```shell
+DOCS_LOCAL_PREVIEW=1 make docs BUILD_DIR=/absolute/path/to/local_build_dir
+```
+
+This omits both the analytics script and the tracking pixel for visitors with JavaScript disabled.
+Use the regular build from step 3 for publication.
+
 After building the documentation, you can add hard links to the files to be changed. For example, I'm going to change `customdoxygen.css`:
 
 ```
@@ -52,3 +61,11 @@ frontend@PC:~/Desktop/userver$ ln scripts/docs/customdoxygen.css docs/html/custo
 ```
 
 Now it is possible to use tools like [LiveServer](https://marketplace.visualstudio.com/items?itemName=ritwickdey.LiveServer)
+
+### Checking the documentation frontend
+
+- Serve the generated HTML locally. With no charset in the HTTP response, the landing page should still show 🐙 next to the first code example.
+- Use Tab on the landing page. The focused rating star should have a visible outline, and Tab should skip the feedback form link until a rating is selected.
+- Open a documentation page at 320 CSS pixels wide. Check that the search placeholder and menu icon fit, then focus the menu toggle and press Space. The open menu should fit inside the viewport.
+- Widen the same tab to 1440 CSS pixels without reloading. The navigation links should appear. Narrow the window again and check that the toggle still opens and closes the menu.
+- Emulate reduced motion in the browser's rendering settings and type into the search field. The results should appear without animation.

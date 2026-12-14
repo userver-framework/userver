@@ -434,6 +434,7 @@ html.dark-mode .sm.sm-dox li:last-child ul li a {
   box-sizing: border-box;
   width: 32px;
   height: 32px;
+  padding: 0;
   margin-left: 5px;
 }
 
@@ -795,7 +796,6 @@ html.dark-mode dark-mode-toggle:hover {
   }
 
   #github_header {
-    padding: 0;
     order: 3;
   }
 
@@ -862,6 +862,11 @@ html.dark-mode dark-mode-toggle:hover {
 
   .sm.sm-dox>li:last-child {
     border-radius: 0 0 var(--border-radius-large) var(--border-radius-large);
+  }
+
+  #top:has(#main-menu-state:focus-visible) .main-menu-btn {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
   }
 
   .main-menu-btn {
@@ -966,7 +971,7 @@ html.dark-mode dark-mode-toggle:hover {
     display: none;
     position: absolute;
     flex-direction: column;
-    width: 300px;
+    max-width: calc(100vw - 20px);
     background-color: white;
     border-radius: var(--border-radius-large);
     border: 1px solid #d3d1d1;
@@ -978,7 +983,7 @@ html.dark-mode dark-mode-toggle:hover {
   }
 
   .main-menu-btn {
-    width: 45px;
+    flex-shrink: 0;
   }
 
   #MSearchCloseImg {
@@ -1389,3 +1394,11 @@ pre {
   display: none;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
