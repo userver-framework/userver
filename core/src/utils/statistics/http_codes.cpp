@@ -43,8 +43,8 @@ void HttpCodes::Snapshot::operator+=(const Snapshot& other) {
 
 void DumpMetric(Writer& writer, const HttpCodes::Snapshot& snapshot) {
     for (const auto& [base_code, count] : utils::enumerate(snapshot.codes_)) {
-        if (count || IsForcedStatusCode(base_code)) {
-            const auto code = base_code + HttpCodes::kMinHttpStatus;
+        const auto code = base_code + HttpCodes::kMinHttpStatus;
+        if (count || IsForcedStatusCode(code)) {
             writer.ValueWithLabels(count, {"http_code", std::to_string(code)});
         }
     }

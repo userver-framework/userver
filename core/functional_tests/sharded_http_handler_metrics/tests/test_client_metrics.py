@@ -25,9 +25,9 @@ def _errors(labels):
 def _reply_statuses(labels):
     return {
         pytest_userver.metrics.Metric(value=1, labels={'http_code': '200'} | labels),
-        pytest_userver.metrics.Metric(value=0, labels={'http_code': '300'} | labels),
+        pytest_userver.metrics.Metric(value=0, labels={'http_code': '400'} | labels),
+        pytest_userver.metrics.Metric(value=0, labels={'http_code': '401'} | labels),
         pytest_userver.metrics.Metric(value=0, labels={'http_code': '500'} | labels),
-        pytest_userver.metrics.Metric(value=0, labels={'http_code': '501'} | labels),
     }
 
 

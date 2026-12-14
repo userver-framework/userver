@@ -37,9 +37,9 @@ async def test_metrics(service_client, monitor_client, set_sharded_metrics):
             },
             'product_sliced.reply-codes': {
                 pytest_userver.metrics.Metric(value=1, labels={'http_code': '200'} | special_labels),
-                pytest_userver.metrics.Metric(value=0, labels={'http_code': '300'} | special_labels),
+                pytest_userver.metrics.Metric(value=0, labels={'http_code': '400'} | special_labels),
+                pytest_userver.metrics.Metric(value=0, labels={'http_code': '401'} | special_labels),
                 pytest_userver.metrics.Metric(value=0, labels={'http_code': '500'} | special_labels),
-                pytest_userver.metrics.Metric(value=0, labels={'http_code': '501'} | special_labels),
             },
             'product_sliced.timings': differ.diff[
                 'product_sliced.timings'  # We do not bother ourselves asserting timings. Rps is enough
@@ -56,9 +56,9 @@ async def test_metrics(service_client, monitor_client, set_sharded_metrics):
             'too-many-requests-in-flight': {pytest_userver.metrics.Metric(value=0, labels=REQUIRED_LABELS)},
             'reply-codes': {
                 pytest_userver.metrics.Metric(value=1, labels={'http_code': '200'} | REQUIRED_LABELS),
-                pytest_userver.metrics.Metric(value=0, labels={'http_code': '300'} | REQUIRED_LABELS),
+                pytest_userver.metrics.Metric(value=0, labels={'http_code': '400'} | REQUIRED_LABELS),
+                pytest_userver.metrics.Metric(value=0, labels={'http_code': '401'} | REQUIRED_LABELS),
                 pytest_userver.metrics.Metric(value=0, labels={'http_code': '500'} | REQUIRED_LABELS),
-                pytest_userver.metrics.Metric(value=0, labels={'http_code': '501'} | REQUIRED_LABELS),
             },
             'timings': differ.diff[
                 'timings'  # We do not bother ourselves asserting timings. Rps is enough
