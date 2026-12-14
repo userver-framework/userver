@@ -1,5 +1,11 @@
 #include <http/header_map/map.hpp>
+
+#include <algorithm>
+#include <cstring>
+
 #include <userver/http/common_headers.hpp>
+#include <userver/utils/algo.hpp>
+#include <userver/utils/assert.hpp>
 #include <userver/utils/small_string.hpp>
 
 // Inspired by
@@ -649,19 +655,34 @@ bool Map::operator==(const Map& other) const noexcept {
     return true;
 }
 
-void Map::OutputInHttpFormat(HeadersString& buffer) const {
+void Map::OutputInHttpFormat(HeadersString& buffer) const { OutputInHttpFormat(buffer, {}, {}); }
+
+void Map::OutputInHttpFormat(
+    HeadersString& buffer,
+    std::span<const PredefinedHeader> skip_headers,
+    std::span<const MapEntry*> skipped_entries
+) const {
+    UASSERT(skip_headers.size() == skipped_entries.size());
     static constexpr std::string_view kCrlf = "\r\n";
     static constexpr std::string_view kKeyValueHeaderSeparator = ": ";
 
-    const auto old_buffer_size = buffer.size();
-    const auto amount_to_add = [this] {
-        std::size_t total = 0;
-        for (const auto& entry : entries_) {
-            total +=
-                entry.Get().first.size() + kKeyValueHeaderSeparator.size() + entry.Get().second.size() + kCrlf.size();
+    std::size_t found = 0;
+    for (const auto& header : skip_headers) {
+        if (const auto it = Find(header); it != End()) {
+            skipped_entries[found++] = &*it;
         }
-        return total;
-    }();
+    }
+    const auto found_entries = skipped_entries.first(found);
+
+    const auto old_buffer_size = buffer.size();
+    std::size_t amount_to_add = 0;
+    for (const auto& entry : entries_) {
+        if (utils::Contains(found_entries, &entry)) {
+            continue;
+        }
+        const auto& [name, value] = entry.Get();
+        amount_to_add += name.size() + kKeyValueHeaderSeparator.size() + value.size() + kCrlf.size();
+    }
 
     buffer.resize_and_overwrite(old_buffer_size + amount_to_add, [&](char* data, std::size_t size) {
         char* append_position = data + old_buffer_size;
@@ -670,6 +691,9 @@ void Map::OutputInHttpFormat(HeadersString& buffer) const {
             append_position += what.size();
         };
         for (const auto& entry : entries_) {
+            if (utils::Contains(found_entries, &entry)) {
+                continue;
+            }
             const auto& [name, value] = entry.Get();
             append(name);
             append(kKeyValueHeaderSeparator);

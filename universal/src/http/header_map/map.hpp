@@ -1,5 +1,6 @@
 #pragma once
 
+#include <span>
 #include <vector>
 
 #include <boost/container/small_vector.hpp>
@@ -95,6 +96,13 @@ public:
     bool operator==(const Map& other) const noexcept;
 
     void OutputInHttpFormat(HeadersString& buffer) const;
+
+    // skip_headers and skipped_entries must have the same size.
+    void OutputInHttpFormat(
+        HeadersString& buffer,
+        std::span<const PredefinedHeader> skip_headers,
+        std::span<const MapEntry*> skipped_entries
+    ) const;
 
 private:
     friend class http::headers::TestsHelper;

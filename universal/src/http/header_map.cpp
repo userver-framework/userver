@@ -199,6 +199,14 @@ bool HeaderMap::operator==(const HeaderMap& other) const noexcept { return *impl
 
 void HeaderMap::OutputInHttpFormat(HeadersString& buffer) const { impl_->OutputInHttpFormat(buffer); }
 
+void HeaderMap::OutputInHttpFormatImpl(
+    HeadersString& buffer,
+    std::span<const PredefinedHeader> skip_headers,
+    std::span<const header_map::MapEntry*> skipped_entries
+) const {
+    impl_->OutputInHttpFormat(buffer, skip_headers, skipped_entries);
+}
+
 // ----------------------------------------------------------------------------
 
 HeaderMap::Iterator::Iterator() = default;

@@ -11,6 +11,7 @@
 #include <userver/engine/deadline.hpp>
 #include <userver/engine/io/socket.hpp>
 #include <userver/http/common_headers.hpp>
+#include <userver/http/predefined_header.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/overloaded.hpp>
@@ -33,6 +34,10 @@ constexpr std::string_view kKeyValueHeaderSeparator = ": ";
 
 constexpr std::string_view kClose = "close";
 constexpr std::string_view kKeepAlive = "keep-alive";
+
+constexpr USERVER_NAMESPACE::http::headers::PredefinedHeader kSkipHeaders[] = {
+    USERVER_NAMESPACE::http::headers::kContentLength,
+};
 
 struct DecimalString final {
     static constexpr std::size_t kMaxSize = std::numeric_limits<std::size_t>::digits10 + 1;
@@ -177,8 +182,6 @@ void HttpResponseImpl::SendResponse(engine::io::RwBase& socket) {
         return data - old_data_pointer;
     });
 
-    system_headers_.erase(USERVER_NAMESPACE::http::headers::kContentLength);
-    user_headers_.erase(USERVER_NAMESPACE::http::headers::kContentLength);
     if (!HasHeader(USERVER_NAMESPACE::http::headers::kDate)) {
         impl::OutputHeader(
             header,
@@ -190,8 +193,8 @@ void HttpResponseImpl::SendResponse(engine::io::RwBase& socket) {
     if (!HasHeader(USERVER_NAMESPACE::http::headers::kContentType)) {
         impl::OutputHeader(header, USERVER_NAMESPACE::http::headers::kContentType, kDefaultContentType);
     }
-    system_headers_.OutputInHttpFormat(header);
-    user_headers_.OutputInHttpFormat(header);
+    system_headers_.OutputInHttpFormat(header, impl::kSkipHeaders);
+    user_headers_.OutputInHttpFormat(header, impl::kSkipHeaders);
     if (!HasHeader(USERVER_NAMESPACE::http::headers::kConnection)) {
         impl::OutputHeader(
             header,
