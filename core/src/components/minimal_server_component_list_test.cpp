@@ -1,5 +1,9 @@
 #include <userver/components/minimal_server_component_list.hpp>
 
+#include <cstdlib>
+#include <optional>
+#include <string>
+
 #include <fmt/format.h>
 #include <gmock/gmock.h>
 
@@ -10,11 +14,14 @@
 #include <userver/components/run.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/formats/json/exception.hpp>
+#include <userver/formats/yaml/serialize.hpp>
+#include <userver/formats/yaml/value_builder.hpp>
 #include <userver/fs/blocking/read.hpp>
 #include <userver/fs/blocking/temp_directory.hpp>  // for fs::blocking::TempDirectory
 #include <userver/fs/blocking/write.hpp>           // for fs::blocking::RewriteFileContents
 #include <userver/logging/component.hpp>
 #include <userver/utils/async.hpp>
+#include <userver/utils/scope_guard.hpp>
 
 #include <components/component_list_test.hpp>
 #include <userver/utest/port_reservation.hpp>
@@ -23,6 +30,22 @@
 USERVER_NAMESPACE_BEGIN
 
 namespace {
+
+constexpr char kListenerFdEnv[] = "USERVER_TEST_LISTENER_FD";
+
+auto MakeListenerFdEnvGuard() {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
+    const auto* old_value = std::getenv(kListenerFdEnv);
+    return utils::ScopeGuard{[saved_value = old_value ? std::optional<std::string>{old_value} : std::nullopt] {
+        if (saved_value) {
+            // NOLINTNEXTLINE(concurrency-mt-unsafe)
+            ::setenv(kListenerFdEnv, saved_value->c_str(), 1);
+        } else {
+            // NOLINTNEXTLINE(concurrency-mt-unsafe)
+            ::unsetenv(kListenerFdEnv);
+        }
+    }};
+}
 
 constexpr std::string_view kStaticConfig = R"(
 components_manager:
@@ -76,6 +99,16 @@ protected:
 
     int GetServerFd() const { return server_socket_.GetNativeFd(); }
 
+    std::string GetStaticConfigWithListenerFdEnv(int fallback_fd) const {
+        formats::yaml::ValueBuilder config{formats::yaml::FromString(GetStaticConfig())};
+        config.Remove("config_vars");
+        auto listener = config["components_manager"]["components"]["server"]["listener"];
+        listener.Remove("listen-socket-fd");
+        listener["listen-socket-fd#env"] = kListenerFdEnv;
+        listener["listen-socket-fd#fallback"] = fallback_fd;
+        return formats::yaml::ToString(config.ExtractValue());
+    }
+
 private:
     fs::blocking::TempDirectory temp_root_ = fs::blocking::TempDirectory::Create();
     const utest::PortReservation server_socket_{{.ip_version = utest::PortReservation::IpVersion::kV6}};
@@ -112,6 +145,29 @@ TEST_F(ServerMinimalComponentList, Basic) {
     fs::blocking::RewriteFileContents(GetConfigVarsPath(), config_vars);
 
     components::RunOnce(components::InMemoryConfig{GetStaticConfig()}, components::MinimalServerComponentList());
+}
+
+TEST_F(ServerMinimalComponentList, ListenerFdFromEnv) {
+    constexpr int kInvalidFd = -1;
+    const auto env_guard = MakeListenerFdEnvGuard();
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
+    ASSERT_EQ(::setenv(kListenerFdEnv, std::to_string(GetServerFd()).c_str(), 1), 0);
+
+    components::RunOnce(
+        components::InMemoryConfig{GetStaticConfigWithListenerFdEnv(kInvalidFd)},
+        components::MinimalServerComponentList()
+    );
+}
+
+TEST_F(ServerMinimalComponentList, ListenerFdFromEnvFallback) {
+    const auto env_guard = MakeListenerFdEnvGuard();
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
+    ASSERT_EQ(::unsetenv(kListenerFdEnv), 0);
+
+    components::RunOnce(
+        components::InMemoryConfig{GetStaticConfigWithListenerFdEnv(GetServerFd())},
+        components::MinimalServerComponentList()
+    );
 }
 
 TEST_F(ServerMinimalComponentList, TraceSwitching) {
