@@ -104,10 +104,17 @@ echo "Running doxygen..."
 ) | $DOXYGEN - 2>&1 | python3 scripts/docs/clean_doxygen_logs.py | tee "$BUILD_DIR/doxygen.err.log"
 echo "A copy of doxygen logs is in: $BUILD_DIR/doxygen.err.log"
 
+python3 scripts/docs/resolve_html_refs.py "$BUILD_DIR/docs/html"
+
 # Apply minor clean-ups to doxygen output.
 if [ -z "$NO_DEFAULT_HTML_CLEANUP" ]; then
     echo "userver.tech" > "$BUILD_DIR/docs/html/CNAME"
-    cp "$BUILD_DIR/docs/html/d8/dee/md_en_2userver_2404.html" "$BUILD_DIR/docs/html/404.html" || :
+    page_404=$(find "$BUILD_DIR/docs/html" -name md_en_2userver_2404.html)
+    if [ ! -f "$page_404" ]; then
+        echo "!!! Expected exactly one generated md_en_2userver_2404.html page"
+        exit 1
+    fi
+    cp "$page_404" "$BUILD_DIR/docs/html/404.html"
     sed -i 's|\.\./\.\./|/|g' "$BUILD_DIR/docs/html/404.html"
 fi
 

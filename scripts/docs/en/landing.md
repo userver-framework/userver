@@ -7,7 +7,7 @@
           <div class="info__header">
             <div class="info__title"></div>
             <a
-              href="de/d6a/md_en_2index.html"
+              href="@ref md_en_2index"
               class="info__logo"
               title="Сlick on me to go to the documentation 😉"
               id="landing_logo_id"
@@ -23,7 +23,7 @@
             <a
               class="button"
               title="Go to the documentation"
-              href="de/d6a/md_en_2index.html"
+              href="@ref md_en_2index"
             >
               documentation
             </a>
