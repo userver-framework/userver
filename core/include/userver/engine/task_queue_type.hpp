@@ -11,7 +11,7 @@ namespace engine {
 
 /// @brief Scheduler types
 enum class TaskQueueType {
-    kGlobalTaskQueue,        /// < Global `moodycamel` queue from which each thread gets tasks
+    kGlobalTaskQueue,        /// < Thread-specific queues + stealing when idle, shared inboxes with per-producer FIFO
     kWorkStealingTaskQueue,  /// < Intrusive global queue + work stealing (experimental queue)
     kPullPinTaskQueue,  /// < Global+thread-specific queues. Each task gets pinned to a thread-specific queue and is
                         /// executed only in that thread (experimental queue)
