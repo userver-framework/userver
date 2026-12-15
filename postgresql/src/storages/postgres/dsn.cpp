@@ -252,11 +252,16 @@ std::string DsnCutPassword(const Dsn& dsn) {
 }
 
 std::string DsnMaskPassword(const Dsn& dsn) {
-    static constexpr std::string_view pg_url_start = "postgresql://";
+    // libpq accepts both designators for the URI form, see
+    // https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING-URIS
+    static constexpr std::string_view pg_url_starts[]{"postgresql://", "postgres://"};
     static constexpr USERVER_NAMESPACE::utils::Re2Replacement url_replace{"\\1***\\2"};
     static constexpr USERVER_NAMESPACE::utils::Re2Replacement option_replace{"\\1***"};
-    if (dsn.GetUnderlying().starts_with(pg_url_start)) {
-        static const USERVER_NAMESPACE::utils::regex kUrlRe("^(postgresql://[^:]*:)[^@]+(@)");
+    const auto is_url = std::ranges::any_of(pg_url_starts, [&dsn](std::string_view pg_url_start) {
+        return dsn.GetUnderlying().starts_with(pg_url_start);
+    });
+    if (is_url) {
+        static const USERVER_NAMESPACE::utils::regex kUrlRe("^(postgres(?:ql)?://[^:]*:)[^@]+(@)");
         static const USERVER_NAMESPACE::utils::regex kOptionRe("\\b(password=)[^&]+");
         auto masked = regex_replace(dsn.GetUnderlying(), kUrlRe, url_replace);
         masked = regex_replace(masked, kOptionRe, option_replace);

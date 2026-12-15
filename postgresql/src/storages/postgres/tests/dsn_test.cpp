@@ -237,6 +237,12 @@ INSTANTIATE_TEST_SUITE_P(
                     "somedb?password=p%24wd&application_name=myapp"},
             "postgresql://user@localhost/"
             "somedb?password=***&application_name=myapp"
+        ),
+        std::make_pair(pg::Dsn{"postgres://user@localhost"}, "postgres://user@localhost"),
+        std::make_pair(pg::Dsn{"postgres://user:pwd@localhost"}, "postgres://user:***@localhost"),
+        std::make_pair(
+            pg::Dsn{"postgres://user:pwd@localhost/somedb?password=pwd&application_name=myapp"},
+            "postgres://user:***@localhost/somedb?password=***&application_name=myapp"
         )
     )
 );
