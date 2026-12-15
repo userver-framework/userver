@@ -54,14 +54,6 @@ USERVER_NAMESPACE_END
 #define DISABLED_IN_ASAN_TEST_NAME(name) name
 #endif
 
-#ifdef __APPLE__
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define DISABLED_IN_MAC_OS_TEST_NAME(name) DISABLED_##name
-#else
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define DISABLED_IN_MAC_OS_TEST_NAME(name) name
-#endif
-
 #ifdef _LIBCPP_VERSION
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
 #define DISABLED_IN_LIBCPP_TEST_NAME(name) DISABLED_##name

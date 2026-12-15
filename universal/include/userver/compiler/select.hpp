@@ -63,13 +63,11 @@ private:
 
     constexpr SelectValue& Set(Bits bits, StdLibs lib, T value) noexcept {
         constexpr auto kBits = (sizeof(void*) == 8 ? Bits::k64 : Bits::k32);
-        constexpr auto kLib =
 #if defined(_LIBCPP_VERSION)
-            StdLibs::kCpp
+        constexpr auto kLib = StdLibs::kCpp;
 #else
-            StdLibs::kStdCpp
+        constexpr auto kLib = StdLibs::kStdCpp;
 #endif
-            ;
 
         if (bits == kBits) {
             if (lib == kLib) {

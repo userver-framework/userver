@@ -1,3 +1,5 @@
+#include <string_view>
+
 #include <fmt/format.h>
 #include <gmock/gmock.h>
 
@@ -9,6 +11,16 @@
 #include <userver/utils/small_string.hpp>
 
 USERVER_NAMESPACE_BEGIN
+
+namespace {
+
+#if defined(BSD) && !defined(__APPLE__)
+constexpr std::string_view kHttpCookieTimezone = "UTC";
+#else
+constexpr std::string_view kHttpCookieTimezone = "GMT";
+#endif
+
+}  // namespace
 
 TEST(HttpCookie, Simple) {
     server::http::Cookie cookie{"name1", "value1"};
@@ -39,27 +51,19 @@ TEST(HttpCookie, Simple) {
     );
     cookie.SetExpires(std::chrono::system_clock::time_point{std::chrono::seconds{1560358305}});
 
-    const auto* const expected =
+    const auto expected = fmt::format(
         "name1=value1; Domain=domain.com; Path=/; Expires=Wed, 12 Jun 2019 "
-        "16:51:45 "
-#if defined(BSD) && !defined(__APPLE__)
-        "UTC; "
-#else
-        "GMT; "
-#endif
-        "Max-Age=3600; Secure; HttpOnly; Partitioned";
+        "16:51:45 {}; Max-Age=3600; Secure; HttpOnly; Partitioned",
+        kHttpCookieTimezone
+    );
     EXPECT_EQ(cookie.ToString(), expected);
 
     cookie.SetSameSite("None");
-    const auto* const expected2 =
+    const auto expected2 = fmt::format(
         "name1=value1; Domain=domain.com; Path=/; Expires=Wed, 12 Jun 2019 "
-        "16:51:45 "
-#if defined(BSD) && !defined(__APPLE__)
-        "UTC; "
-#else
-        "GMT; "
-#endif
-        "Max-Age=3600; Secure; SameSite=None; HttpOnly; Partitioned";
+        "16:51:45 {}; Max-Age=3600; Secure; SameSite=None; HttpOnly; Partitioned",
+        kHttpCookieTimezone
+    );
     EXPECT_EQ(cookie.ToString(), expected2);
 
     EXPECT_EQ(cookie.Name(), "name1");

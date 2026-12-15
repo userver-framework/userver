@@ -12,6 +12,10 @@
 #include <type_traits>
 #include <typeinfo>
 
+#if __has_include(<sys/param.h>)
+#include <sys/param.h>
+#endif
+
 #include <gtest/gtest.h>
 
 #include <userver/utest/death_tests.hpp>
@@ -143,3 +147,14 @@ USERVER_NAMESPACE_END
 /// @hideinitializer
 // NOLINTNEXTLINE (cppcoreguidelines-macro-usage)
 #define EXPECT_UINVARIANT_FAILURE(statement) EXPECT_UINVARIANT_FAILURE_MSG(statement, "")
+
+/// @brief Disables a test on macOS and BSD.
+/// @ingroup userver_utest
+/// @hideinitializer
+#if defined(__APPLE__) || defined(BSD)
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
+#define DISABLED_IN_MAC_OS_TEST_NAME(name) DISABLED_##name
+#else
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
+#define DISABLED_IN_MAC_OS_TEST_NAME(name) name
+#endif

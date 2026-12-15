@@ -29,24 +29,33 @@ namespace {
 constexpr size_t kMaxStackSizeVector = 32;
 
 // MAC_COMPAT: does not support MSG_NOSIGNAL
+constexpr int kSendFlagsCompat =
 #ifdef MSG_NOSIGNAL
-constexpr int kSendFlagsCompat = MSG_NOSIGNAL;
+    MSG_NOSIGNAL;
 #else
-constexpr int kSendFlagsCompat = 0;
+    0;
 #endif
 
 // MAC_COMPAT: does not accept flags in type
+constexpr int kSockNonblockFlag =
+#ifdef SOCK_NONBLOCK
+    SOCK_NONBLOCK;
+#else
+    0;
+#endif
+
+constexpr int kSockCloexecFlag =
+#ifdef SOCK_CLOEXEC
+    SOCK_CLOEXEC;
+#else
+    0;
+#endif
+
 impl::FdControlHolder MakeSocket(AddrDomain domain, SocketType type) {
     return impl::FdControl::Adopt(utils::CheckSyscallCustomException<IoSystemError>(
         ::socket(
             static_cast<int>(domain),
-#ifdef SOCK_NONBLOCK
-            SOCK_NONBLOCK |
-#endif
-#ifdef SOCK_CLOEXEC
-                SOCK_CLOEXEC |
-#endif
-                static_cast<int>(type),
+            kSockNonblockFlag | kSockCloexecFlag | static_cast<int>(type),
             /* protocol=*/0
         ),
         "creating socket"

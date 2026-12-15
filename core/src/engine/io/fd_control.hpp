@@ -396,6 +396,14 @@ size_t Direction::PerformIoVMutating(
     return processed_bytes;
 }
 
+constexpr bool IsRetryableIoError(int error_code) noexcept {
+#if EWOULDBLOCK != EAGAIN
+    return error_code == EWOULDBLOCK || error_code == EAGAIN;
+#else
+    return error_code == EWOULDBLOCK;
+#endif
+}
+
 template <typename... Context>
 ErrorMode Direction::TryHandleError(
     int error_code,
@@ -407,12 +415,7 @@ ErrorMode Direction::TryHandleError(
     if (error_code == EINTR) {
         return ErrorMode::kProcessed;
     }
-    if (error_code == EWOULDBLOCK
-#if EWOULDBLOCK != EAGAIN
-        || error_code == EAGAIN
-#endif
-    )
-    {
+    if (engine::io::impl::IsRetryableIoError(error_code)) {
         if (processed_bytes != 0 && mode != TransferMode::kWhole) {
             return ErrorMode::kFatal;
         }
@@ -443,12 +446,7 @@ NoblockErrorMode Direction::TryHandleNoblockError(int error_code, Context&... co
     if (error_code == EINTR) {
         return NoblockErrorMode::kRetry;
     }
-    if (error_code == EWOULDBLOCK
-#if EWOULDBLOCK != EAGAIN
-        || error_code == EAGAIN
-#endif
-    )
-    {
+    if (engine::io::impl::IsRetryableIoError(error_code)) {
         return NoblockErrorMode::kWouldBlock;
     }
     HandleIoSystemError(error_code, "Direction::PerformNoblockIo", context...);
