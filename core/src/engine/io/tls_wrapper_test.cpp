@@ -1,10 +1,13 @@
 #include <userver/utest/utest.hpp>
 
 #include <openssl/opensslv.h>
+#include <openssl/x509.h>
 #include <sys/socket.h>
 
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -16,10 +19,14 @@
 #include <userver/engine/io/exception.hpp>
 #include <userver/engine/io/socket.hpp>
 #include <userver/engine/io/tls_wrapper.hpp>
+#include <userver/engine/run_standalone.hpp>
 #include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/fs/blocking/temp_file.hpp>
+#include <userver/fs/blocking/write.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/utils/async.hpp>
+#include <userver/utils/scope_guard.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -396,6 +403,41 @@ void Tests2Servers2Clients(const crypto::SslCtx& ssl_ctx1, const crypto::SslCtx&
     server_task.Get();
     other_server_task.Get();
     other_client_task.Get();
+}
+
+io::TlsWrapper StartClientWithoutServerName(io::Socket&& socket, Deadline deadline, std::string_view extra_ca_pem) {
+    return io::TlsWrapper::StartTlsClient(
+        std::move(socket),
+        {},
+        crypto::Certificate::LoadFromString(cert),
+        crypto::PrivateKey::LoadFromString(key),
+        deadline,
+        {crypto::Certificate::LoadFromString(extra_ca_pem)}
+    );
+}
+
+void ExpectClientAcceptsServerWithoutServerName(std::string_view extra_ca_pem) {
+    const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+    TcpListener tcp_listener;
+    auto [server, client] = tcp_listener.MakeSocketPair(deadline);
+
+    auto server_task = engine::AsyncNoTracing(
+        [deadline](io::Socket&& server_socket) {
+            const auto context = crypto::SslCtx::CreateServerTlsContext(
+                crypto::LoadCertificatesChainFromString(cert),
+                crypto::PrivateKey::LoadFromString(key)
+            );
+            auto tls_server = io::TlsWrapper::StartTlsServer(std::move(server_socket), context, deadline);
+            char byte = 0;
+            EXPECT_EQ(1, tls_server.RecvSome(&byte, 1, deadline));
+            EXPECT_EQ('1', byte);
+        },
+        std::move(server)
+    );
+
+    auto tls_client = StartClientWithoutServerName(std::move(client), deadline, extra_ca_pem);
+    EXPECT_EQ(1, tls_client.SendAll("1", 1, deadline));
+    server_task.Get();
 }
 
 }  // namespace
@@ -945,6 +987,59 @@ UTEST(TlsWrapper, HostnameMismatchIsRejected) {
         io::TlsException
     );
     UEXPECT_THROW(server_task.Get(), io::TlsException);
+}
+
+UTEST(TlsWrapper, UntrustedServerCertificateIsRejectedWithoutServerName) {
+    const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+
+    TcpListener tcp_listener;
+    auto [server, client] = tcp_listener.MakeSocketPair(test_deadline);
+
+    auto server_task = engine::AsyncNoTracing(
+        [test_deadline](auto&& server) {
+            crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+                crypto::LoadCertificatesChainFromString(cert),
+                crypto::PrivateKey::LoadFromString(key)
+            );
+            static_cast<
+                void>(io::TlsWrapper::StartTlsServer(std::forward<decltype(server)>(server), ssl_ctx, test_deadline));
+        },
+        std::move(server)
+    );
+
+    UEXPECT_THROW(
+        static_cast<void>(StartClientWithoutServerName(std::move(client), test_deadline, other_cert)),
+        io::TlsException
+    );
+    UEXPECT_THROW(server_task.Get(), io::TlsException);
+}
+
+UTEST(TlsWrapper, AdditionalCertAuthorityIsAcceptedWithoutServerName) {
+    ExpectClientAcceptsServerWithoutServerName(cert);
+}
+
+TEST(TlsWrapper, DefaultCertAuthorityIsAcceptedWithAdditionalCertAuthorityWithoutServerName) {
+    const auto ca_file = fs::blocking::TempFile::Create();
+    fs::blocking::RewriteFileContents(ca_file.GetPath(), cert);
+
+    // Override the CA file before the test engine starts and restore it after the engine stops.
+    const auto* const ca_file_env = X509_get_default_cert_file_env();
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
+    const auto* const previous_value = std::getenv(ca_file_env);
+    const auto previous_ca_file = previous_value ? std::optional<std::string>{previous_value} : std::nullopt;
+    const utils::ScopeGuard restore_ca_file([&] {
+        if (previous_ca_file) {
+            // NOLINTNEXTLINE(concurrency-mt-unsafe)
+            EXPECT_EQ(::setenv(ca_file_env, previous_ca_file->c_str(), 1), 0);
+        } else {
+            // NOLINTNEXTLINE(concurrency-mt-unsafe)
+            EXPECT_EQ(::unsetenv(ca_file_env), 0);
+        }
+    });
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
+    ASSERT_EQ(::setenv(ca_file_env, ca_file.GetPath().c_str(), 1), 0);
+
+    engine::RunStandalone([] { ExpectClientAcceptsServerWithoutServerName(other_cert); });
 }
 
 UTEST(TlsWrapper, InvalidSocket) {

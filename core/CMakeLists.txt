@@ -301,7 +301,7 @@ endif()
 if(USERVER_BUILD_TESTS)
     add_executable(${PROJECT_NAME}-unittest ${UNIT_TEST_SOURCES})
     target_include_directories(${PROJECT_NAME}-unittest PRIVATE $<TARGET_PROPERTY:${PROJECT_NAME},INCLUDE_DIRECTORIES>)
-    target_link_libraries(${PROJECT_NAME}-unittest PRIVATE userver-utest)
+    target_link_libraries(${PROJECT_NAME}-unittest PRIVATE userver-utest OpenSSL::Crypto)
 
     add_google_tests(${PROJECT_NAME}-unittest)
 

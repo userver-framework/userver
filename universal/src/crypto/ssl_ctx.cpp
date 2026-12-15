@@ -150,6 +150,8 @@ void SslCtx::EnableVerifyClientCertificate() {
     SSL_CTX_set_verify(impl_->Get(), SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
 }
 
+void SslCtx::EnableVerifyServerCertificate() { SSL_CTX_set_verify(impl_->Get(), SSL_VERIFY_PEER, nullptr); }
+
 void SslCtx::SetServerName(std::string_view server_name) {
     if (server_name.empty()) {
         return;
@@ -170,8 +172,6 @@ void SslCtx::SetServerName(std::string_view server_name) {
             throw CryptoException(crypto::FormatSslError("X509_VERIFY_PARAM_set1_host failed"));
         }
     }
-
-    SSL_CTX_set_verify(impl_->Get(), SSL_VERIFY_PEER, nullptr);
 }
 
 void SslCtx::SetCertificate(const crypto::Certificate& cert) {
@@ -222,6 +222,9 @@ void SslCtx::SetPrivateKey(const crypto::PrivateKey& key) {
 SslCtx SslCtx::CreateClientTlsContext(std::string_view server_name) {
     SslCtx ssl_ctx(Impl::MakeSslCtx());
     ssl_ctx.SetServerName(server_name);
+    if (!server_name.empty()) {
+        ssl_ctx.EnableVerifyServerCertificate();
+    }
     return ssl_ctx;
 }
 
@@ -237,6 +240,10 @@ SslCtx SslCtx::CreateClientTlsContext(
 
     if (!extra_cert_authorities.empty()) {
         ssl_ctx.AddCertAuthorities(extra_cert_authorities);
+    }
+
+    if (!server_name.empty() || !extra_cert_authorities.empty()) {
+        ssl_ctx.EnableVerifyServerCertificate();
     }
 
     ssl_ctx.SetCertificate(cert);

@@ -31,7 +31,10 @@ public:
     /// Starts a TLS client on an opened socket
     static TlsWrapper StartTlsClient(Socket&& socket, const std::string& server_name, Deadline deadline);
 
-    /// Starts a TLS client with client cert on an opened socket
+    /// Starts a TLS client with a client certificate on an opened socket.
+    /// The client verifies the server certificate if @a server_name or @a extra_cert_authorities
+    /// is non-empty. @a extra_cert_authorities extends the default set of trusted CA certificates.
+    /// The hostname or IP address is checked only if @a server_name is non-empty.
     static TlsWrapper StartTlsClient(
         Socket&& socket,
         const std::string& server_name,

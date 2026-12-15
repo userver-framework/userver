@@ -27,8 +27,19 @@ public:
         const std::vector<crypto::Certificate>& extra_cert_authorities = {}
     );
 
+    /// @brief Creates a TLS context for a client connection.
+    ///
+    /// A non-empty @a server_name enables verification against the default trusted CA certificates
+    /// and checks the hostname or IP address against @a server_name. An empty @a server_name leaves
+    /// the context without server certificate verification.
     static SslCtx CreateClientTlsContext(std::string_view server_name);
 
+    /// @brief Creates a TLS context for a client connection with a client certificate.
+    ///
+    /// Verification is enabled if @a server_name or @a extra_cert_authorities is non-empty.
+    /// @a extra_cert_authorities extends the default set of trusted CA certificates. A chain to a
+    /// default trusted CA is accepted even if it contains none of @a extra_cert_authorities.
+    /// The hostname or IP address is checked only if @a server_name is non-empty.
     static SslCtx CreateClientTlsContext(
         std::string_view server_name,
         const crypto::Certificate& cert,
@@ -51,6 +62,7 @@ public:
 private:
     void AddCertAuthorities(const std::vector<Certificate>& cert_authorities);
     void EnableVerifyClientCertificate();
+    void EnableVerifyServerCertificate();
     void SetServerName(std::string_view server_name);
     void SetCertificate(const crypto::Certificate& cert);
     void SetCertificates(const crypto::CertificatesChain& cert_chain);
