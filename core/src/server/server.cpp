@@ -42,6 +42,17 @@ namespace {
 
 const alerts::Source kInvalidRequestPath{"invalid_request_path"};
 
+void InitListenerTls(net::ListenerConfig& listener_config, const storages::secdist::SecdistConfig& secdist) {
+    for (auto& port : listener_config.ports) {
+        port.ReadTlsSettings(secdist);
+        port.InitSslCtx();
+
+        if (port.ssl_ctx) {
+            port.ssl_ctx->SetHttpVersion(listener_config.connection_config.http_version);
+        }
+    }
+}
+
 struct PortInfo final {
     void Init(
         const ServerConfig& config,
@@ -228,14 +239,11 @@ ServerImpl::ServerImpl(
 {
     LOG_DEBUG() << "Creating server";
 
-    for (auto& port : config_.listener.ports) {
-        port.ReadTlsSettings(secdist);
-        port.InitSslCtx();
-
-        if (port.ssl_ctx) {
-            port.ssl_ctx->SetHttpVersion(config_.listener.connection_config.http_version);
-        }
+    InitListenerTls(config_.listener, secdist);
+    if (config_.monitor_listener) {
+        InitListenerTls(*config_.monitor_listener, secdist);
     }
+
     main_port_info_.Init(config_, config_.listener, component_context, access_tskv_registry_, false);
     if (config_.max_response_size_in_flight) {
         main_port_info_.data_accounter.SetMaxPendingResponsesSizeInBytes(*config_.max_response_size_in_flight);
