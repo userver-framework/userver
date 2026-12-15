@@ -84,14 +84,16 @@ HttpRequestParser::HttpRequestParser(
     OnNewRequestCb&& on_new_request_cb,
     net::ParserStats& stats,
     request::ResponseDataAccounter& data_accounter,
-    engine::io::Sockaddr remote_address
+    engine::io::Sockaddr remote_address,
+    engine::io::Sockaddr local_address
 )
     : handler_info_index_(handler_info_index),
       request_constructor_config_{request_config},
       on_new_request_cb_(std::move(on_new_request_cb)),
       stats_(stats),
       data_accounter_(data_accounter),
-      remote_address_(std::move(remote_address))
+      remote_address_(std::move(remote_address)),
+      local_address_(std::move(local_address))
 {
     llhttp_init(&parser_, HTTP_REQUEST, &parser_settings);
     parser_.data = this;
@@ -253,7 +255,13 @@ int HttpRequestParser::OnMessageCompleteImpl(llhttp_t* p) {
 
 void HttpRequestParser::CreateRequestConstructor() {
     stats_.parsing_request_count.Add(1);
-    request_constructor_.emplace(request_constructor_config_, handler_info_index_, data_accounter_, remote_address_);
+    request_constructor_.emplace(
+        request_constructor_config_,
+        handler_info_index_,
+        data_accounter_,
+        remote_address_,
+        local_address_
+    );
     url_complete_ = false;
 }
 

@@ -46,6 +46,7 @@ public:
         net::ParserStats& stats,
         request::ResponseDataAccounter& data_accounter,
         engine::io::Sockaddr remote_address,
+        engine::io::Sockaddr local_address,
         engine::io::RwBase* socket = nullptr
     );
 
@@ -140,6 +141,7 @@ private:
 
     net::ParserStats& stats_;
     engine::io::Sockaddr remote_address_;
+    engine::io::Sockaddr local_address_;
     engine::io::RwBase* socket_;
 
     std::shared_ptr<impl::Http2StreamEventQueue> streaming_queue_{nullptr};

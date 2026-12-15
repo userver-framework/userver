@@ -16,6 +16,7 @@
 #include <server/http/http_response_impl.hpp>
 #include <server/http/request_handler_base.hpp>
 #include <server/net/create_socket.hpp>
+#include <server/net/local_address.hpp>
 #include <server/request/response_data_accounter.hpp>
 #include <userver/clients/http/client_core.hpp>
 #include <userver/engine/io/common.hpp>
@@ -84,6 +85,19 @@ private:
     logging::TextLoggerPtr no_logger_;
     const logging::impl::AccessTskvLogExtraRegistry access_tskv_registry_;
     server::http::HandlerInfoIndex handler_info_index_;
+};
+
+class LocalAddressRecordingHandler final : public TestHttprequestHandler {
+public:
+    engine::TaskWithResult<void> StartRequestTask(std::shared_ptr<server::http::HttpRequest> http_request
+    ) const override {
+        UASSERT(http_request);
+        local_address = http_request->GetLocalAddress();
+        return TestHttprequestHandler::StartRequestTask(std::move(http_request));
+    }
+
+    // NOLINTNEXTLINE(misc-non-private-member-variables-in-classes)
+    mutable engine::io::Sockaddr local_address;
 };
 
 std::string HttpConnectionUriFromSocket(engine::io::Socket& sock) {
@@ -215,7 +229,7 @@ UTEST_P(ServerResponseSendError, TracingContext) {
     net::Stats stats{};
     server::request::ResponseDataAccounter accounter;
     const TracedResponseHandler handler{enable_tracing};
-    net::Http1Connection connection{config, request_config, std::move(socket), {}, handler, stats, accounter};
+    net::Http1Connection connection{config, request_config, std::move(socket), {}, {}, handler, stats, accounter};
     auto request = server::http::HttpRequestBuilder{accounter}.Build();
     engine::AsyncNoTracing([&connection, request = std::move(request)]() mutable {
         connection.ProcessRequest(std::move(request));
@@ -262,6 +276,7 @@ TYPED_UTEST(ServerNetConnection, EarlyCancel) {
             config.handler_defaults,
             std::make_unique<engine::io::Socket>(std::move(peer)),
             {},
+            {},
             handler,
             stats,
             data_accounter
@@ -305,6 +320,7 @@ TYPED_UTEST(ServerNetConnection, EarlyTimeout) {
             config.handler_defaults,
             std::make_unique<engine::io::Socket>(std::move(peer)),
             {},
+            {},
             handler,
             stats,
             data_accounter
@@ -337,6 +353,7 @@ TYPED_UTEST(ServerNetConnection, TimeoutWithTaskCancellation) {
             config.connection_config,
             config.handler_defaults,
             std::make_unique<engine::io::Socket>(std::move(peer)),
+            {},
             {},
             handler,
             stats,
@@ -394,6 +411,7 @@ TYPED_UTEST(ServerNetConnection, RemoteClosed) {
             config.handler_defaults,
             std::make_unique<engine::io::Socket>(std::move(peer)),
             {},
+            {},
             handler,
             stats,
             data_accounter
@@ -406,6 +424,49 @@ TYPED_UTEST(ServerNetConnection, RemoteClosed) {
     task.RequestCancel();
     task.WaitFor(utest::kMaxTestWaitTime);
     EXPECT_TRUE(task.IsFinished());
+}
+
+TYPED_UTEST(ServerNetConnection, LocalAddress) {
+    using ConnectionType = TypeParam;
+    const auto http_ver = HttpVersion<ConnectionType>();
+    net::ListenerConfig config = CreateConfig(http_ver);
+    auto request_socket = CreateRequestSocket(config);
+
+    auto http_client_ptr = utest::CreateHttpClient();
+    auto request =
+        CreateRequest(*http_client_ptr, request_socket, kSuccessRequestTimeout, http_ver, ConnectionHeader::kClose);
+
+    auto peer = request_socket.Accept(Deadline::FromDuration(kAcceptTimeout));
+    ASSERT_TRUE(peer.IsValid());
+    const auto local_address = net::GetLocalAddressOrUnspecified(peer);
+    net::Stats stats{};
+    server::request::ResponseDataAccounter data_accounter;
+    LocalAddressRecordingHandler handler;
+
+    auto task = engine::AsyncNoTracing([&] {
+        ConnectionType connection(
+            config.connection_config,
+            config.handler_defaults,
+            std::make_unique<engine::io::Socket>(std::move(peer)),
+            {},
+            local_address,
+            handler,
+            stats,
+            data_accounter
+        );
+
+        connection.Process();
+    });
+    EXPECT_EQ(request.Get()->status_code(), 404);
+
+    task.RequestCancel();
+    task.WaitFor(utest::kMaxTestWaitTime);
+    ASSERT_TRUE(task.IsFinished());
+
+    // The request sees the server side of its connection: the listening port, not the client's.
+    ASSERT_TRUE(handler.local_address.HasPort());
+    EXPECT_EQ(handler.local_address.Port(), request_socket.Getsockname().Port());
+    EXPECT_EQ(handler.local_address.PrimaryAddressString(), local_address.PrimaryAddressString());
 }
 
 TYPED_UTEST(ServerNetConnection, KeepAlive) {
@@ -431,6 +492,7 @@ TYPED_UTEST(ServerNetConnection, KeepAlive) {
             config.connection_config,
             config.handler_defaults,
             std::make_unique<engine::io::Socket>(std::move(peer)),
+            {},
             {},
             handler,
             stats,
@@ -472,6 +534,7 @@ TYPED_UTEST(ServerNetConnection, IdleKeepAliveTimeout) {
             config.connection_config,
             config.handler_defaults,
             std::make_unique<engine::io::Socket>(std::move(peer)),
+            {},
             {},
             handler,
             stats,
@@ -519,6 +582,7 @@ TYPED_UTEST(ServerNetConnection, CancelMultipleInFlight) {
                 config.connection_config,
                 config.handler_defaults,
                 std::make_unique<engine::io::Socket>(std::move(peer)),
+                {},
                 {},
                 handler,
                 stats,
@@ -578,6 +642,7 @@ UTEST(HTTP2Connection, ThrowHttp1IsNotSupported) {
             config.connection_config,
             config.handler_defaults,
             std::make_unique<engine::io::Socket>(std::move(peer)),
+            {},
             {},
             handler,
             stats,

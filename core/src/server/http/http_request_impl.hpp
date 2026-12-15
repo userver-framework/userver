@@ -78,6 +78,7 @@ struct HttpRequest::Impl {
 
     mutable HttpResponseImpl response;
     engine::io::Sockaddr remote_address;
+    engine::io::Sockaddr local_address;
     engine::TaskProcessor* task_processor{nullptr};
     const handlers::HttpHandlerBase* handler{nullptr};
 

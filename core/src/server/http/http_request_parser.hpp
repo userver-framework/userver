@@ -30,7 +30,8 @@ public:
         OnNewRequestCb&& on_new_request_cb,
         net::ParserStats& stats,
         request::ResponseDataAccounter& data_accounter,
-        engine::io::Sockaddr remote_address
+        engine::io::Sockaddr remote_address,
+        engine::io::Sockaddr local_address
     );
 
     HttpRequestParser(HttpRequestParser&&) = delete;
@@ -76,6 +77,7 @@ private:
     net::ParserStats& stats_;
     request::ResponseDataAccounter& data_accounter_;
     engine::io::Sockaddr remote_address_;
+    engine::io::Sockaddr local_address_;
 };
 
 }  // namespace server::http

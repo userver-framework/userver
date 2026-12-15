@@ -29,6 +29,7 @@ Http1Connection::Http1Connection(
     const request::HttpRequestConfig& handler_defaults_config,
     std::unique_ptr<engine::io::RwBase> peer_socket,
     const engine::io::Sockaddr& remote_address,
+    const engine::io::Sockaddr& local_address,
     const http::RequestHandlerBase& request_handler,
     Stats& stats,
     request::ResponseDataAccounter& data_accounter
@@ -39,7 +40,8 @@ Http1Connection::Http1Connection(
       request_handler_(request_handler),
       stats_(stats),
       data_accounter_(data_accounter),
-      remote_address_(remote_address)
+      remote_address_(remote_address),
+      local_address_(local_address)
 {
     LOG_DEBUG() << "Incoming connection from " << GetPeerName() << ", fd " << GetFd();
 
@@ -67,7 +69,8 @@ void Http1Connection::ListenForRequests() noexcept {
             [&pending_requests](RequestBasePtr&& request_ptr) { pending_requests.push_back(std::move(request_ptr)); },
             stats_.parser_stats,
             data_accounter_,
-            remote_address_
+            remote_address_,
+            local_address_
         );
 
         while (TryParseRequests(request_parser)) {
