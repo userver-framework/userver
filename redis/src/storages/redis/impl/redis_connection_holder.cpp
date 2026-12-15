@@ -149,14 +149,14 @@ void RedisConnectionHolder::CreateConnection(ConnectionKind kind, ConnectionStat
     auto instance = std::make_shared<
         Redis>(redis_thread_pool_, redis_creation_settings_, shard_group_name_, connection.statistics);
     UASSERT(weak_from_this().lock());
+    // ThreadPools keeps the Sentinel loop alive while the Redis client holds its thread pool.
+    // Acquire the holder on the Sentinel loop, where its destructor can stop the reconnect timer inline.
     instance->signal_state_change
-        .connect([weak_holder{weak_from_this()}, weak_instance{std::weak_ptr{instance}}, kind](Redis::State state) {
-            const auto holder = weak_holder.lock();
-            if (!holder) {
-                return;
-            }
-
-            holder->ev_thread_.RunInEvLoopAsync([weak_holder, weak_instance, kind, state]() noexcept {
+        .connect([ev_thread{ev_thread_},
+                  weak_holder{weak_from_this()},
+                  weak_instance{std::weak_ptr{instance}},
+                  kind](Redis::State state) mutable {
+            ev_thread.RunInEvLoopAsync([weak_holder, weak_instance, kind, state]() noexcept {
                 const auto holder = weak_holder.lock();
                 const auto instance = weak_instance.lock();
                 if (!holder || !instance) {

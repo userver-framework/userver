@@ -23,6 +23,7 @@
 #include <userver/storages/redis/base.hpp>
 #include <userver/storages/redis/health_check_param.hpp>
 
+#include <engine/ev/thread_control.hpp>
 #include <storages/redis/impl/cmd_args.hpp>
 #include <storages/redis/impl/command.hpp>
 #include <storages/redis/impl/connection_kind.hpp>
@@ -81,6 +82,49 @@ protected:
         }
     }
 };
+
+std::shared_ptr<storages::redis::impl::RedisConnectionHolder> MakeConnectionHolder(
+    const RedisServerForConnectionLifecycle& server,
+    const storages::redis::impl::ThreadPools& pool,
+    const engine::ev::ThreadControl& ev_thread,
+    storages::redis::impl::Statistics& statistics
+) {
+    return storages::redis::impl::RedisConnectionHolder::Create(
+        ev_thread,
+        pool.GetRedisThreadPool(),
+        kDbName,
+        kLocalhost,
+        server.GetPort(),
+        {},
+        kDatabaseIndex,
+        {},
+        {},
+        {},
+        statistics,
+        storages::redis::impl::RedisConnectionHolder::makeSentinelNodeRedisCreationSettings(),
+        {},
+        std::chrono::seconds::zero()
+    );
+}
+
+void WaitForRedisConnection(
+    const std::shared_ptr<storages::redis::impl::Redis>& redis,
+    const storages::redis::impl::ThreadPools& pool
+) {
+    using State = storages::redis::impl::Redis::State;
+
+    ASSERT_TRUE(redis);
+    const auto connected = std::make_shared<engine::SingleConsumerEvent>();
+    const boost::signals2::scoped_connection observer{redis->signal_state_change.connect([connected](State state) {
+        if (state == State::kConnected) {
+            connected->Send();
+        }
+    })};
+    if (redis->GetState() != State::kConnected) {
+        ASSERT_TRUE(connected->WaitForEventFor(kSuccessTimeout));
+    }
+    pool.SynchronizeEventLoops();
+}
 
 class RedisServerWithPendingUnsubscribe : public MockRedisServer {
 public:
@@ -1246,40 +1290,10 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
         const auto pool = std::make_shared<storages::redis::impl::ThreadPools>(1, 1);
         auto ev_thread = pool->GetSentinelThreadPool().NextThread();
         auto holder = ev_thread.RunInEvLoopSyncWithResult([&] {
-            auto connection = storages::redis::impl::RedisConnectionHolder::Create(
-                ev_thread,
-                pool->GetRedisThreadPool(),
-                kDbName,
-                kLocalhost,
-                server.GetPort(),
-                {},
-                kDatabaseIndex,
-                {},
-                {},
-                {},
-                command_statistics,
-                storages::redis::impl::RedisConnectionHolder::makeSentinelNodeRedisCreationSettings(),
-                {},
-                std::chrono::seconds::zero()
-            );
+            auto connection = MakeConnectionHolder(server, *pool, ev_thread, command_statistics);
             connection->EnableSubscriptions(subscription_statistics);
             return connection;
         });
-        const auto wait_connected = [&](const std::shared_ptr<storages::redis::impl::Redis>& redis) {
-            ASSERT_TRUE(redis);
-            const auto connected = std::make_shared<engine::SingleConsumerEvent>();
-            const boost::signals2::scoped_connection observer{
-                redis->signal_state_change.connect([connected](storages::redis::impl::Redis::State state) {
-                    if (state == storages::redis::impl::Redis::State::kConnected) {
-                        connected->Send();
-                    }
-                })
-            };
-            if (redis->GetState() != storages::redis::impl::Redis::State::kConnected) {
-                ASSERT_TRUE(connected->WaitForEventFor(kSuccessTimeout));
-            }
-            pool->SynchronizeEventLoops();
-        };
         const auto pause_disconnect =
             [&](const std::shared_ptr<storages::redis::impl::Redis>& redis, MockRedisServer::PausedReplyPtr& reply) {
                 reply = server.RegisterPausedReplyHandler(
@@ -1311,7 +1325,7 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
         for (const auto role :
              {storages::redis::impl::ConnectionKind::kCommand, storages::redis::impl::ConnectionKind::kSubscription})
         {
-            ASSERT_NO_FATAL_FAILURE(wait_connected(holder->GetConnection(role)));
+            ASSERT_NO_FATAL_FAILURE(WaitForRedisConnection(holder->GetConnection(role), *pool));
         }
         {
             const auto previous = holder->GetConnection(kind);
@@ -1375,7 +1389,7 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
                  {storages::redis::impl::ConnectionKind::kCommand, storages::redis::impl::ConnectionKind::kSubscription
                  })
             {
-                ASSERT_NO_FATAL_FAILURE(wait_connected(holder->GetConnection(role)));
+                ASSERT_NO_FATAL_FAILURE(WaitForRedisConnection(holder->GetConnection(role), *pool));
             }
             ASSERT_NE(holder->GetConnection(kind), previous);
             ASSERT_EQ(forwarded_disconnects->load(), 0);
@@ -1405,6 +1419,38 @@ UTEST(Redis, ConnectionHolderPreservesRoleStateAcrossReconnects) {
             pool->SynchronizeEventLoops();
         }
     }
+}
+
+UTEST(Redis, ConnectionStateNotificationDoesNotRetainHolderAtSource) {
+    using storages::redis::impl::ConnectionKind;
+    using State = storages::redis::impl::Redis::State;
+
+    RedisServerForConnectionLifecycle server;
+    storages::redis::impl::Statistics statistics;
+    const storages::redis::impl::ThreadPools pool{1, 1};
+    auto ev_thread = pool.GetSentinelThreadPool().NextThread();
+    auto holder = ev_thread.RunInEvLoopSyncWithResult([&] {
+        return MakeConnectionHolder(server, pool, ev_thread, statistics);
+    });
+    const std::weak_ptr weak_holder{holder};
+    const auto redis = holder->GetConnection(ConnectionKind::kCommand);
+    ASSERT_NO_FATAL_FAILURE(WaitForRedisConnection(redis, pool));
+
+    const auto references_during_notification = ev_thread.RunInEvLoopSyncWithResult([&] {
+        long remaining_refs = 0;
+        const boost::signals2::scoped_connection observer{
+            holder->signal_state_change.connect([&](ConnectionKind, State) {
+                holder.reset();
+                remaining_refs = weak_holder.use_count();
+            })
+        };
+        // Emit on the Sentinel loop to keep the source callback on the stack during delivery.
+        redis->signal_state_change(State::kDisconnecting);
+        return remaining_refs;
+    });
+
+    EXPECT_EQ(references_during_notification, 1);
+    EXPECT_TRUE(weak_holder.expired());
 }
 
 UTEST(Redis, SentinelAuthWithUsername) {
