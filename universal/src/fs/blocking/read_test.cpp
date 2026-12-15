@@ -163,6 +163,27 @@ TEST_F(TestReadRecursiveFilesInfoWithData, NormalRead) {
     }
 }
 
+TEST_F(TestReadRecursiveFilesInfoWithData, SkipsFilesInsideHiddenDirectories) {
+    const FileInfoWithDataMap existing_files{
+        {"/.git/config", CreateFileInfo("/.git/config content", "")},
+        {"/.git/refs/heads/main", CreateFileInfo("/.git/refs/heads/main content", "")},
+        {"/index.html", CreateFileInfo("/index.html content", ".html")}
+    };
+    CreateTestFiles(GetDirPath(), existing_files);
+
+    {
+        const FileInfoWithDataMap& expected = existing_files;
+        auto read_result = ReadRecursiveFilesInfoWithData(GetDirPathStr(), SettingsReadFile::kNone);
+        EXPECT_PRED_FORMAT2(AssertionEqual, expected, read_result);
+    }
+
+    {
+        const FileInfoWithDataMap expected{{"/index.html", CreateFileInfo("/index.html content", ".html")}};
+        auto read_result = ReadRecursiveFilesInfoWithData(GetDirPathStr(), SettingsReadFile::kSkipHidden);
+        EXPECT_PRED_FORMAT2(AssertionEqual, expected, read_result);
+    }
+}
+
 TEST_F(TestReadRecursiveFilesInfoWithData, HiddenFilesWithoutCaching) {
     const FileInfoWithDataMap existing_files{
         {"/.hidden.txt", CreateFileInfo("hidden contents", ".txt")},

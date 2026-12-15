@@ -12,8 +12,7 @@ namespace fs {
 /// @brief filesystem support
 enum class SettingsReadFile {
     kNone = 0,
-    /// Skip hidden files,
-    kSkipHidden = 1 << 0,
+    kSkipHidden = 1 << 0,  ///< Skip hidden files and hidden directories with their contents.
 };
 
 using SettingReadFileFlags = utils::Flags<SettingsReadFile>;

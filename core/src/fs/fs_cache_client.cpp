@@ -2,6 +2,7 @@
 
 #include <exception>
 #include <filesystem>
+#include <string_view>
 
 #include <userver/engine/task/task_processor_fwd.hpp>
 #include <userver/fs/read.hpp>
@@ -34,9 +35,8 @@ namespace fs {
 #ifdef __linux__
 namespace {
 
-bool IsFilepathHidden(const std::string& path) {
-    auto filename = std::filesystem::path(path).filename().string();
-    return filename[0] == '.';
+bool HasHiddenComponentBelowCacheRoot(std::string_view file_path, std::string_view cache_root) {
+    return file_path.find("/.", cache_root.size()) != std::string_view::npos;
 }
 
 }  // namespace
@@ -111,7 +111,7 @@ void FsCacheClient::HandleDeleteDirectory(engine::io::sys_linux::Inotify& inotif
 }
 
 void FsCacheClient::HandleCreate(const std::string& path) {
-    if (IsFilepathHidden(path)) {
+    if (HasHiddenComponentBelowCacheRoot(path, dir_)) {
         return;
     }
 
