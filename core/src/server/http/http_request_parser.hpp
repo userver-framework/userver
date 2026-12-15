@@ -40,6 +40,7 @@ public:
 
 private:
     static int OnMessageBegin(llhttp_t* p);
+    static int OnMethodComplete(llhttp_t* p);
     static int OnUrl(llhttp_t* p, const char* data, size_t size);
     static int OnHeaderField(llhttp_t* p, const char* data, size_t size);
     static int OnHeaderValue(llhttp_t* p, const char* data, size_t size);
@@ -48,7 +49,7 @@ private:
     static int OnMessageComplete(llhttp_t* p);
 
     int OnMessageBeginImpl(llhttp_t* p);
-    int OnUrlImpl(llhttp_t* p, std::string_view data);
+    int OnUrlImpl(std::string_view data);
     int OnHeaderFieldImpl(llhttp_t* p, std::string_view data);
     int OnHeaderValueImpl(llhttp_t* p, std::string_view data);
     int OnHeadersCompleteImpl(llhttp_t* p);

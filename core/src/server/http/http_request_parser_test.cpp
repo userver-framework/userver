@@ -91,6 +91,30 @@ UTEST(HttpRequestParserParser, Small) {
     EXPECT_EQ(parsed, true);
 }
 
+UTEST(HttpRequestParserParser, FragmentedHeadAfterGet) {
+    using server::http::HttpMethod;
+    std::vector<HttpMethod> methods;
+    auto parser = server::CreateTestParser([&methods](std::shared_ptr<server::http::HttpRequest>&& request) {
+        methods.push_back(request->GetMethod());
+    });
+
+    ASSERT_TRUE(parser->Parse(kHttpRequestSmall));
+    ASSERT_TRUE(parser->Parse("HEAD /he"));
+    EXPECT_FALSE(parser->Parse("llo HTTP/X\r\n\r\n"));
+    EXPECT_EQ(methods, (std::vector<HttpMethod>{HttpMethod::kGet, HttpMethod::kHead}));
+}
+
+UTEST(HttpRequestParserParser, HeadBeforeInvalidSeparator) {
+    auto method = server::http::HttpMethod::kUnknown;
+    auto parser = server::CreateTestParser([&method](std::shared_ptr<server::http::HttpRequest>&& request) {
+        method = request->GetMethod();
+    });
+
+    ASSERT_TRUE(parser->Parse("HE"));
+    EXPECT_FALSE(parser->Parse("AD! / HTTP/1.1\r\n\r\n"));
+    EXPECT_EQ(method, server::http::HttpMethod::kHead);
+}
+
 UTEST(HttpRequestParserParser, OriginUrl) {
     bool parsed = false;
     auto parser = server::CreateTestParser([&parsed](std::shared_ptr<server::http::HttpRequest>&& request) {
@@ -334,10 +358,10 @@ UTEST(HttpRequestParserParser, NoURL) {
     auto parser = server::CreateTestParser([&parsed](std::shared_ptr<server::http::HttpRequest>&& request) {
         parsed = true;
 
-        EXPECT_EQ(request->GetMethod(), server::http::HttpMethod::kUnknown);
+        EXPECT_EQ(request->GetMethod(), server::http::HttpMethod::kGet);
     });
 
-    parser->Parse(kHttpRequestNoURL);
+    EXPECT_FALSE(parser->Parse(kHttpRequestNoURL));
     EXPECT_EQ(parsed, true);
 }
 

@@ -41,7 +41,7 @@ INSTANTIATE_UTEST_SUITE_P(
         MethodsData{"PATCH", HttpMethod::kPatch},
         MethodsData{"OPTIONS", HttpMethod::kOptions},
         MethodsData{"GE", HttpMethod::kUnknown},
-        MethodsData{"GETT", HttpMethod::kUnknown},
+        MethodsData{"GETT", HttpMethod::kGet},  // llhttp recognizes GET before rejecting the next character.
         MethodsData{"get", HttpMethod::kUnknown},
         MethodsData{"", HttpMethod::kUnknown},
         MethodsData{"XXX", HttpMethod::kUnknown}

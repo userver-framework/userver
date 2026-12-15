@@ -69,6 +69,7 @@ const llhttp_settings_t HttpRequestParser::parser_settings = []() {
     llhttp_settings_t settings{};
     llhttp_settings_init(&settings);
     settings.on_message_begin = HttpRequestParser::OnMessageBegin;
+    settings.on_method_complete = HttpRequestParser::OnMethodComplete;
     settings.on_url = HttpRequestParser::OnUrl;
     settings.on_header_field = HttpRequestParser::OnHeaderField;
     settings.on_header_value = HttpRequestParser::OnHeaderValue;
@@ -132,10 +133,16 @@ int HttpRequestParser::OnMessageComplete(llhttp_t* p) {
     return http_request_parser->OnMessageCompleteImpl(p);
 }
 
+int HttpRequestParser::OnMethodComplete(llhttp_t* p) {
+    auto& parser = *static_cast<HttpRequestParser*>(p->data);
+    parser.request_constructor_->SetMethod(ConvertHttpMethod(static_cast<llhttp_method>(p->method)));
+    return 0;
+}
+
 int HttpRequestParser::OnUrl(llhttp_t* p, const char* data, size_t size) {
     auto* http_request_parser = static_cast<HttpRequestParser*>(p->data);
     UASSERT(http_request_parser != nullptr);
-    return http_request_parser->OnUrlImpl(p, std::string_view{data, size});
+    return http_request_parser->OnUrlImpl(std::string_view{data, size});
 }
 
 int HttpRequestParser::OnHeaderField(llhttp_t* p, const char* data, size_t size) {
@@ -162,10 +169,9 @@ int HttpRequestParser::OnMessageBeginImpl(llhttp_t*) {
     return 0;
 }
 
-int HttpRequestParser::OnUrlImpl(llhttp_t* p, std::string_view data) {
+int HttpRequestParser::OnUrlImpl(std::string_view data) {
     UASSERT(request_constructor_);
     LOG_TRACE() << "url: '" << data << '\'';
-    request_constructor_->SetMethod(ConvertHttpMethod(static_cast<llhttp_method>(p->method)));
     try {
         request_constructor_->AppendUrl(data);
     } catch (const std::exception& ex) {
@@ -262,7 +268,6 @@ bool HttpRequestParser::CheckUrlComplete(llhttp_t* p) {
         return true;
     }
     url_complete_ = true;
-    request_constructor_->SetMethod(ConvertHttpMethod(static_cast<llhttp_method>(p->method)));
     request_constructor_->SetHttpMajor(p->http_major);
     request_constructor_->SetHttpMinor(p->http_minor);
     try {
