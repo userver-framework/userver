@@ -59,6 +59,14 @@ constexpr std::string_view kMultipartBody =
     "hello\r\n"
     "--example--\r\n";
 constexpr std::string_view kEmptyMultipartBody = "--example--\r\n";
+constexpr std::string_view kMalformedMultipartBody = "this is not a multipart/form-data body";
+// The first part parses and only the truncated second one fails.
+constexpr std::string_view kTruncatedMultipartBody =
+    "--example\r\n"
+    "Content-Disposition: form-data; name=\"greeting\"\r\n\r\n"
+    "hello\r\n"
+    "--example\r\n"
+    "Content-Disposition: form-data; name=\"farewell\"\r\n";
 
 std::shared_ptr<server::http::HttpRequest> ParsePostRequest(std::string_view content_type, std::string_view body) {
     std::shared_ptr<server::http::HttpRequest> request;
@@ -275,7 +283,7 @@ UTEST(HttpRequestMultipart, RepeatedParsingPreservesReferences) {
 }
 
 UTEST_DEATH(HttpRequestMultipartDeathTest, ParsedMultipartBodyIsImmutable) {
-    for (const auto body : {kMultipartBody, kEmptyMultipartBody}) {
+    for (const auto body : {kMultipartBody, kEmptyMultipartBody, kMalformedMultipartBody}) {
         SCOPED_TRACE(body);
         const auto request = ParsePostRequest(kMultipartContentType, body);
         ASSERT_TRUE(request);
@@ -298,6 +306,20 @@ UTEST(HttpRequestMultipart, NonMultipartBodyRemainsMutable) {
     EXPECT_TRUE(request->FormDataArgNames().empty());
     request->SetRequestBody("replacement");
     EXPECT_EQ(request->ExtractRequestBody(), "replacement");
+}
+
+UTEST(HttpRequestMultipart, MalformedBodyYieldsNoFields) {
+    for (const auto body : {kMalformedMultipartBody, kTruncatedMultipartBody}) {
+        SCOPED_TRACE(body);
+        const auto request = ParsePostRequest(kMultipartContentType, body);
+        ASSERT_TRUE(request);
+        UEXPECT_NO_THROW(request->ParseMultipartFormData());
+
+        EXPECT_FALSE(request->HasFormDataArg("greeting"));
+        EXPECT_EQ(request->FormDataArgCount(), 0);
+        EXPECT_TRUE(request->FormDataArgNames().empty());
+        EXPECT_EQ(request->RequestBody(), body);
+    }
 }
 
 // bad requests
