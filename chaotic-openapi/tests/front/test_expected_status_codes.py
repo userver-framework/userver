@@ -19,7 +19,10 @@ def test_expected_status_codes_inheritance(simple_parser, version, extension):
 
 
 @pytest.mark.parametrize('version', [{'swagger': '2.0'}, {'openapi': '3.0.0'}])
-@pytest.mark.parametrize('codes', [None, '404', [True], ['404'], [99], [600], [404.0]])
+@pytest.mark.parametrize(
+    'codes',
+    [None, '404', [True], ['404'], [99], [100], [200], [399], [427], [430], [521], [599], [600], [404.0]],
+)
 @pytest.mark.parametrize('level', ['client', 'method'])
 def test_invalid_expected_status_codes(simple_parser, version, codes, level):
     operation = {'responses': {}}

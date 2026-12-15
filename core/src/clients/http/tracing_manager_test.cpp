@@ -213,7 +213,7 @@ UTEST_F(HttpExpectedStatusCodes, TransportErrorIsNeverExpected) {
             .SetExpectedStatusCodes(
                 {USERVER_NAMESPACE::http::StatusCode::kNotFound,
                  USERVER_NAMESPACE::http::StatusCode::kInternalServerError,
-                 static_cast<USERVER_NAMESPACE::http::StatusCode>(599)}
+                 USERVER_NAMESPACE::http::StatusCode::kInvalidSslCertificate}
             )
             .timeout(utest::kMaxTestWaitTime)
             .retry(1)
@@ -235,7 +235,7 @@ UTEST_F(HttpExpectedStatusCodes, TimeoutIsNeverExpected) {
             .SetExpectedStatusCodes(
                 {USERVER_NAMESPACE::http::StatusCode::kNotFound,
                  USERVER_NAMESPACE::http::StatusCode::kInternalServerError,
-                 static_cast<USERVER_NAMESPACE::http::StatusCode>(599)}
+                 USERVER_NAMESPACE::http::StatusCode::kInvalidSslCertificate}
             )
             .timeout(std::chrono::milliseconds{50})
             .retry(1)
@@ -262,9 +262,9 @@ UTEST(HttpExpectedStatusCodesValidation, AcceptsValidCodes) {
     auto client = utest::CreateHttpClient();
     auto request = client->CreateRequest();
     EXPECT_NO_THROW(request.SetExpectedStatusCodes(
-        {USERVER_NAMESPACE::http::StatusCode::kContinue,
+        {USERVER_NAMESPACE::http::StatusCode::kBadRequest,
          USERVER_NAMESPACE::http::StatusCode::kNotFound,
-         static_cast<USERVER_NAMESPACE::http::StatusCode>(599)}
+         USERVER_NAMESPACE::http::StatusCode::kInvalidSslCertificate}
     ));
 }
 

@@ -233,7 +233,9 @@ paths:
 
 The root extension supplies the client default for operations in that schema
 document. An operation's list replaces it. Listing a response in `responses`
-does not make its status expected. Codes must be integers in the range 100–599.
+does not make its status expected. Codes must be named @ref http::StatusCode values of 400 or above.
+Unnamed codes and codes below 400 are rejected during schema parsing; the direct HTTP API
+throws `std::invalid_argument` for them.
 
 For one generated-client call, set
 `chaotic::openapi::client::CommandControl::expected_status_codes`.
