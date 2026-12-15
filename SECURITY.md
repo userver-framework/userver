@@ -3,7 +3,7 @@
 ## Security Announcements
 
 Security fixes will be announced by posting them in the
-[security changelog](https://userver.tech/df/d3a/md_en_userver_security_changelog).
+[security changelog](https://userver.tech/db/dde/md_en_2userver_2security__changelog.html).
 
 
 ## Scope and Supported Versions

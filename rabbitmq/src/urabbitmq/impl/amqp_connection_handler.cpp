@@ -120,7 +120,7 @@ AmqpConnectionHandler::~AmqpConnectionHandler() {
 void AmqpConnectionHandler::onProperties(AMQP::Connection*, const AMQP::Table&, AMQP::Table& client) {
     client["product"] = "uServer AMQP library";
     client["copyright"] = "Copyright 2022-2022 Yandex NV";
-    client["information"] = "https://userver.tech/dd/de2/rabbitmq_driver.html";
+    client["information"] = "https://userver.tech/d7/d90/md_en_2userver_2rabbitmq__driver.html";
 }
 
 std::uint16_t AmqpConnectionHandler::onNegotiate(AMQP::Connection*, std::uint16_t interval) {
