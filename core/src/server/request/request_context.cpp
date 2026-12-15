@@ -1,6 +1,7 @@
 #include <userver/server/request/request_context.hpp>
 
 #include <optional>
+#include <utility>
 
 #include <server/request/internal_request_context.hpp>
 #include <userver/utils/assert.hpp>
@@ -30,6 +31,10 @@ struct RequestContext::Impl final {
 };
 
 RequestContext::RequestContext() = default;
+
+RequestContext::RequestContext(utils::impl::InternalTag, RequestContext&& other) noexcept
+    : RequestContext(std::move(other))
+{}
 
 RequestContext::RequestContext(RequestContext&&) noexcept = default;
 

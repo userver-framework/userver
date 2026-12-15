@@ -7,6 +7,7 @@
 
 #include <userver/utest/assert_macros.hpp>
 #include <userver/utest/utest.hpp>
+#include <userver/utils/impl/internal_tag.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -14,6 +15,8 @@ namespace {
 
 using server::request::RequestContext;
 using server::request::StorageContext;
+
+static_assert(!std::is_move_constructible_v<RequestContext>);
 
 const utils::AnyStorageDataTag<StorageContext, int> kNumber;
 const utils::AnyStorageDataTag<StorageContext, int> kOtherNumber;
@@ -87,7 +90,7 @@ TEST(RequestContext, TaggedConstructionAndMove) {
     context.SetData(kOveralignedData, std::make_unique<OveralignedData>(42));
     auto& data = context.EmplaceData(kNonMovable, 21);
 
-    RequestContext moved(std::move(context));
+    RequestContext moved(utils::impl::InternalTag{}, std::move(context));
     EXPECT_EQ(&data, moved.GetDataOptional(kNonMovable));
     EXPECT_EQ(std::as_const(moved).GetData(kNonMovable).value, 21);
     const auto& overaligned_data = moved.GetData(kOveralignedData);

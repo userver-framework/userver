@@ -33,6 +33,7 @@ class InternalRequestContext;
 ///
 /// The context can be used to pass data between middleware, authentication
 /// checkers, handlers, and logging hooks.
+/// Pass the context by reference during request processing.
 ///
 /// ## Example usage:
 ///
@@ -48,10 +49,11 @@ class RequestContext final {
 public:
     RequestContext();
 
-    RequestContext(RequestContext&&) noexcept;
+    /// @cond
+    RequestContext(utils::impl::InternalTag, RequestContext&& other) noexcept;
+    /// @endcond
 
     RequestContext(const RequestContext&) = delete;
-
     ~RequestContext();
 
     /// @brief Returns the dynamic config snapshot captured at the start of HTTP request processing.
@@ -124,6 +126,9 @@ public:
 
     // TODO : TAXICOMMON-8252
     impl::InternalRequestContext& GetInternalContext() noexcept;
+
+protected:
+    RequestContext(RequestContext&&) noexcept;
 
 private:
     utils::AnyStorage<StorageContext>& GetStorageContext() noexcept USERVER_IMPL_LIFETIME_BOUND;
