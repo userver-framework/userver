@@ -4,7 +4,6 @@ import contextlib
 import dataclasses
 import os
 import pathlib
-import subprocess
 
 import pytest
 import yaml
@@ -196,43 +195,32 @@ def goose_binary_path() -> pathlib.Path:
         return 'goose'
 
 
-def _ydb_fetch_table_names(ydb_service_settings, ydb_cli) -> list[str]:
-    try:
-        host = ydb_service_settings.host
-        port = ydb_service_settings.grpc_port
-        output = subprocess.check_output(
-            [
-                str(ydb_cli),
-                '-e',
-                f'grpc://{host}:{port}',
-                '-d',
-                '/local',
-                'scheme',
-                'ls',
-                '-lR',
-            ],
-            encoding='utf-8',
-        )
-        tables = []
-
-        for line in output.split('\n'):
-            if ' table ' not in line:
-                continue
-            if '.sys' in line:
-                continue
-            if YDB_MIGRATION_TABLE in line:
-                continue
-            path = line.split('│')[6].strip()
-            tables.append(path)
-        return tables
-    except subprocess.CalledProcessError as exc:
-        raise Exception(f'Could not fetch table names:\n{exc}')
+def _ydb_fetch_table_names(ydb_client: client.YdbClient) -> list[str]:
+    database = '/local'
+    tables = []
+    directories = ['']
+    with ydb_client.scheme_client(database) as scheme_client:
+        while directories:
+            directory = directories.pop()
+            listing = scheme_client.list_directory(f'{database}/{directory}'.rstrip('/'))
+            for entry in listing.children:
+                path = f'{directory}/{entry.name}' if directory else entry.name
+                if '.sys' in path:
+                    continue
+                if entry.is_directory_or_database() or entry.type.name == 'COLUMN_STORE':
+                    directories.append(path)
+                elif entry.is_row_table() and YDB_MIGRATION_TABLE not in path:
+                    tables.append(path)
+    return tables
 
 
 @pytest.fixture(scope='session')
 def ydb_cli() -> pathlib.Path:
     """
     Path to YDB CLI executable.
+
+    In Arcadia, suites using this fixture must add DEPENDS(contrib/ydb/apps/ydb).
+    When yatest is unavailable, the fixture returns 'ydb' for lookup on PATH.
 
     Override this fixture to change the way YDB CLI is discovered.
 
@@ -276,10 +264,10 @@ def _ydb_prepare(
 
 
 @pytest.fixture(scope='session')
-def _ydb_tables(_ydb_state, _ydb_prepare, ydb_service_settings, ydb_cli):
+def _ydb_tables(_ydb_state, _ydb_prepare, _ydb_client):
     tables = {
         *_ydb_state.tables,
-        *_ydb_fetch_table_names(ydb_service_settings, ydb_cli),
+        *_ydb_fetch_table_names(_ydb_client),
     }
     return tuple(sorted(tables))
 

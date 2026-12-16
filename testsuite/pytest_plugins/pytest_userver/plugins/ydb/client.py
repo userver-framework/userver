@@ -1,3 +1,5 @@
+import contextlib
+
 import ydb as ydb_native_client
 
 
@@ -5,6 +7,7 @@ class YdbClient:
     """YDB Client implementation."""
 
     def __init__(self, endpoint, database):
+        self._endpoint = endpoint
         self._driver = self._init_driver(endpoint, database)
         self._database = database
         self._session = self._driver.table_client.session().create()
@@ -15,6 +18,24 @@ class YdbClient:
     @property
     def topic_client(self):
         return self._driver.topic_client
+
+    @contextlib.contextmanager
+    def scheme_client(self, database):
+        """Yield a scheme client that uses database as the database context for requests.
+
+        Use the yielded client only inside the with block. The context reuses
+        the existing driver for the same database and closes a temporary driver
+        on exit when a different database is requested.
+        """
+        if self._database.strip('/') == database.strip('/'):
+            yield self._driver.scheme_client
+            return
+
+        driver = self._init_driver(self._endpoint, database)
+        try:
+            yield driver.scheme_client
+        finally:
+            driver.stop()
 
     @property
     def session(self):
@@ -32,7 +53,11 @@ class YdbClient:
             auth_token='',
         )
         driver = ydb_native_client.Driver(config)
-        driver.wait(timeout=30)
+        try:
+            driver.wait(timeout=30)
+        except Exception:
+            driver.stop()
+            raise
         return driver
 
 
