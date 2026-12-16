@@ -8,6 +8,7 @@
 #include <userver/fs/read.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/rcu/rcu_map.hpp>
+#include <userver/testsuite/testpoint.hpp>
 #include <userver/utils/async.hpp>
 #include <userver/utils/periodic_task.hpp>
 
@@ -35,8 +36,8 @@ namespace fs {
 #ifdef __linux__
 namespace {
 
-bool HasHiddenComponentBelowCacheRoot(std::string_view file_path, std::string_view cache_root) {
-    return file_path.find("/.", cache_root.size()) != std::string_view::npos;
+bool HasHiddenComponentBelowCacheRoot(std::string_view path, std::string_view cache_root) {
+    return path.find("/.", cache_root.size()) != std::string_view::npos;
 }
 
 }  // namespace
@@ -84,6 +85,9 @@ void FsCacheClient::InotifyWork() {
         if (!event) {
             return;
         }
+        if (HasHiddenComponentBelowCacheRoot(event->path, dir_)) {
+            continue;
+        }
 
         if (event->mask & sys_linux::EventType::kMovedFrom || event->mask & sys_linux::EventType::kDelete) {
             if (!(event->mask & sys_linux::EventType::kIsDir)) {
@@ -111,10 +115,6 @@ void FsCacheClient::HandleDeleteDirectory(engine::io::sys_linux::Inotify& inotif
 }
 
 void FsCacheClient::HandleCreate(const std::string& path) {
-    if (HasHiddenComponentBelowCacheRoot(path, dir_)) {
-        return;
-    }
-
     try {
         FileInfoWithData info{};
         info.extension = std::filesystem::path(path).extension().string();
@@ -151,11 +151,16 @@ void FsCacheClient::HandleCreateDirectoryBlocking(engine::io::sys_linux::Inotify
         }
     );
 
-    for (auto it = std::filesystem::directory_iterator(path); it != std::filesystem::directory_iterator(); ++it) {
-        if (is_directory(it->status())) {
-            HandleCreateDirectoryBlocking(inotify, path + '/' + it->path().filename().string());
+    for (const auto& entry : std::filesystem::directory_iterator(path)) {
+        const auto& entry_path = entry.path().native();
+        if (HasHiddenComponentBelowCacheRoot(entry_path, dir_)) {
+            continue;
+        }
+        TESTPOINT("fs-cache-before-classifying-entry", {});
+        if (std::filesystem::is_directory(entry.status())) {
+            HandleCreateDirectoryBlocking(inotify, entry_path);
         } else {
-            HandleCreate(path + '/' + it->path().filename().string());
+            HandleCreate(entry_path);
         }
     }
 }

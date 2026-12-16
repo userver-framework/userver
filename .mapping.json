@@ -2524,6 +2524,7 @@
   "core/src/websocket/impl/protocol_test.cpp":"taxi/uservices/userver/core/src/websocket/impl/protocol_test.cpp",
   "core/static_configs/dns_client.yaml":"taxi/uservices/userver/core/static_configs/dns_client.yaml",
   "core/sys_coro/include/coroutines/coroutine.hpp":"taxi/uservices/userver/core/sys_coro/include/coroutines/coroutine.hpp",
+  "core/tests/fs_cache_client_inotify_test.cpp":"taxi/uservices/userver/core/tests/fs_cache_client_inotify_test.cpp",
   "core/tests/unified_full.log":"taxi/uservices/userver/core/tests/unified_full.log",
   "core/uboost_coro/include/coroutines/coroutine.hpp":"taxi/uservices/userver/core/uboost_coro/include/coroutines/coroutine.hpp",
   "core/utest/CMakeLists.txt":"taxi/uservices/userver/core/utest/CMakeLists.txt",
