@@ -131,6 +131,11 @@ PostgreSQL, reads the schema, and writes a fresh `schema.dto.json` to `DUMP_DIR`
 Commit `schema.dto.json` together with the change that caused it, so other developers and CI build
 without starting a database.
 
+For commands that cannot run inside a transaction, such as `CREATE INDEX CONCURRENTLY`, include
+`NONTRANSACTIONAL` in the migration filename (for example, `V003__NONTRANSACTIONAL_indexes.sql`).
+The dumper commits preceding migrations, executes each statement in that file separately in
+autocommit mode, then restores the previous transaction mode.
+
 ### Worked examples
 
 The examples below come from `scripts/sqldto/tests/golden_tests/`. Browse `input/pg_queries/`

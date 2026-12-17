@@ -1,3 +1,5 @@
+import sqlparse
+
 from sqldto.shared.types import models
 
 
@@ -10,7 +12,10 @@ class PgCatalogAnalyzer:
             self.apply_migration(cursor, migration)
 
     def apply_migration(self, cursor, migration: models.Migration) -> None:
-        cursor.execute(migration.sql)
+        if 'NONTRANSACTIONAL' in migration.path.name:
+            self._execute_nontransactional(cursor, migration.sql)
+        else:
+            cursor.execute(migration.sql)
 
         for new_table in self.read_tables(cursor=cursor).values():
             old_table = self.catalog.tables.get(new_table.db_name)
@@ -28,6 +33,18 @@ class PgCatalogAnalyzer:
 
         self.catalog.types = self.read_types(cursor=cursor)
         self.catalog.enums = self.read_enums(cursor=cursor)
+
+    @staticmethod
+    def _execute_nontransactional(cursor, sql: str) -> None:
+        connection = cursor.connection
+        connection.commit()
+        previous_autocommit = connection.autocommit
+        connection.autocommit = True
+        try:
+            for statement in sqlparse.split(sqlparse.format(sql, strip_comments=True)):
+                cursor.execute(statement)
+        finally:
+            connection.autocommit = previous_autocommit
 
     @staticmethod
     def read_tables(cursor) -> dict[str, models.Table]:

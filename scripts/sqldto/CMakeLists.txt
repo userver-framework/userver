@@ -23,6 +23,12 @@ if(USERVER_BUILD_TESTS)
     option(USERVER_SQLDTO_INTEGRATION_TESTS "Whether to run integration tests of sqldto" ON)
     if(USERVER_SQLDTO_INTEGRATION_TESTS)
         add_subdirectory(tests/integration_tests)
+        add_test(
+            NAME sqldto-dumper
+            COMMAND "${USERVER_SQLDTO_CANONIZE_TESTS_PYTHON_BINARY}" -m pytest tests/dumper_tests
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        )
+        set_tests_properties(sqldto-dumper PROPERTIES RESOURCE_LOCK userver_postgresql)
     endif()
 endif()
 
