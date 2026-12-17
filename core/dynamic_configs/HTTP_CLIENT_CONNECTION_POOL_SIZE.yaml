@@ -1,6 +1,11 @@
 default: 1000
-description: Open connections pool size for curl (CURLMOPT_MAXCONNECTS). `-1` means "detect by multiplying easy handles count
-    by 4".
+description: |
+    Connection cache size per HTTP client. Set to `0` for automatic sizing.
+    The native client limits idle connections across all origins. In automatic mode
+    the target is four times the number of leased connections, with a minimum of four.
+    The curl client divides the value by the number of multi handles, rounding down
+    (CURLMOPT_MAXCONNECTS). A zero result enables automatic sizing for each handle
+    at four times its number of running transfers.
 schema:
     x-usrv-cpp-type: std::size_t
     type: integer
