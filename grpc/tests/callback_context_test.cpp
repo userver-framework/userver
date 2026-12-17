@@ -1,5 +1,7 @@
+#include <chrono>
 #include <memory>
 #include <optional>
+#include <string_view>
 #include <utility>
 
 #include <grpcpp/generic/async_generic_service.h>
@@ -13,15 +15,19 @@
 #include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/engine/task/cancel.hpp>
+#include <userver/engine/task/current_task.hpp>
+#include <userver/tracing/span.hpp>
 #include <userver/ugrpc/byte_buffer_utils.hpp>
 #include <userver/ugrpc/client/call_options.hpp>
 #include <userver/ugrpc/client/exceptions.hpp>
 #include <userver/ugrpc/server/generic_service_base.hpp>
 #include <userver/ugrpc/server/impl/context_allocator.hpp>
 #include <userver/ugrpc/server/middlewares/base.hpp>
+#include <userver/ugrpc/server/storage_context.hpp>
 #include <userver/ugrpc/tests/service_fixtures.hpp>
 #include <userver/utest/utest.hpp>
 #include <userver/utils/algo.hpp>
+#include <userver/utils/any_storage.hpp>
 
 #include <tests/unit_test_client.usrv.pb.hpp>
 #include <tests/unit_test_service.usrv.pb.hpp>
@@ -31,16 +37,25 @@ USERVER_NAMESPACE_BEGIN
 namespace {
 
 constexpr char kMetadataKey[] = "context-lifetime";
-constexpr char kMetadataValue[] = "available-after-on-done";
+constexpr char kMetadataValue[] = "available-after-post-call-finish";
 constexpr char kErrorRequest[] = "error";
 constexpr char kCancelBeforeFinishMetadata[] = "cancel-before-finish";
 constexpr char kEnabledMetadataValue[] = "1";
+constexpr int kCallDataValue = 42;
+const grpc::Status kAcceptanceErrorStatus{grpc::StatusCode::PERMISSION_DENIED, "Rejected in PreCallStart"};
+const utils::AnyStorageDataTag<ugrpc::server::StorageContext, std::shared_ptr<int>> kCallData;
 
 struct ContextLifetimeState final {
     engine::SingleConsumerEvent grpc_released;
     engine::SingleConsumerEvent finish_hook_entered;
+    engine::SingleConsumerEvent post_call_finish_hook_entered;
     std::weak_ptr<const grpc::AuthContext> auth_context;
+    std::weak_ptr<int> call_data;
+    std::chrono::steady_clock::time_point accept_time;
     std::optional<grpc::Status> finish_status;
+    std::optional<grpc::Status> post_call_finish_status;
+    bool start_hook_called{false};
+    bool post_call_finish_hook_called{false};
 };
 
 class NotifyingContextAllocator final : public grpc::ContextAllocator {
@@ -76,9 +91,26 @@ public:
         : state_(std::move(state))
     {}
 
-    void OnCallStart(ugrpc::server::MiddlewareCallContext& context) const override {
+    void PreCallStart(ugrpc::server::MiddlewareCallContext& context) const override {
+        EXPECT_FALSE(engine::current_task::IsTaskProcessorThread());
+        EXPECT_FALSE(context.GetOptionalSpan());
+        UEXPECT_NO_THROW(context.GetInitialDynamicConfig());
+        state_->accept_time = context.GetCallAcceptTime();
+        EXPECT_NE(state_->accept_time, std::chrono::steady_clock::time_point{});
+        EXPECT_LE(state_->accept_time, std::chrono::steady_clock::now());
+        state_->call_data = context.GetStorageContext().Emplace(kCallData, std::make_shared<int>(kCallDataValue));
         // Only ServerContext retains the AuthContext wrapper, so a weak reference observes its destruction.
         state_->auth_context = context.GetServerContext().auth_context();
+        ASSERT_FALSE(state_->auth_context.expired());
+    }
+
+    void OnCallStart(ugrpc::server::MiddlewareCallContext& context) const override {
+        state_->start_hook_called = true;
+        const auto span = context.GetOptionalSpan();
+        ASSERT_TRUE(span);
+        EXPECT_EQ(&*span, &context.GetSpan());
+        EXPECT_EQ(context.GetCallAcceptTime(), state_->accept_time);
+        EXPECT_EQ(context.GetStorageContext().Get(kCallData), state_->call_data.lock());
         ASSERT_FALSE(state_->auth_context.expired());
     }
 
@@ -95,6 +127,33 @@ public:
         if (!server_context.IsCancelled()) {
             EXPECT_FALSE(server_context.peer().empty());
         }
+    }
+
+    void PostCallFinish(ugrpc::server::MiddlewareCallContext& context, const std::optional<grpc::Status>& status)
+        const override {
+        EXPECT_FALSE(state_->post_call_finish_hook_called);
+        state_->post_call_finish_hook_called = true;
+        state_->post_call_finish_status = status;
+        state_->post_call_finish_hook_entered.Send();
+        const auto span = context.GetOptionalSpan();
+        if (state_->start_hook_called) {
+            ASSERT_TRUE(span);
+            EXPECT_EQ(&*span, &tracing::Span::CurrentSpan());
+        } else {
+            EXPECT_FALSE(engine::current_task::IsTaskProcessorThread());
+            EXPECT_FALSE(span);
+        }
+        EXPECT_EQ(context.GetCallAcceptTime(), state_->accept_time);
+
+        ASSERT_FALSE(state_->auth_context.expired()) << "ServerContext was destroyed before PostCallFinish completed";
+        const auto& server_context = context.GetServerContext();
+        EXPECT_EQ(utils::FindOptional(server_context.client_metadata(), kMetadataKey), kMetadataValue);
+        if (!server_context.IsCancelled()) {
+            EXPECT_FALSE(server_context.peer().empty());
+        }
+        ASSERT_FALSE(state_->call_data.expired());
+        EXPECT_EQ(context.GetStorageContext().Get(kCallData), state_->call_data.lock());
+        EXPECT_EQ(*context.GetStorageContext().Get(kCallData), kCallDataValue);
     }
 
 private:
@@ -156,18 +215,34 @@ public:
     }
 };
 
+class RejectInPreCallStartMiddleware final : public ugrpc::server::MiddlewareBase {
+public:
+    void PreCallStart(ugrpc::server::MiddlewareCallContext& context) const override {
+        context.SetError(grpc::Status{kAcceptanceErrorStatus});
+    }
+
+    void PostCallFinish(ugrpc::server::MiddlewareCallContext&, const std::optional<grpc::Status>&) const override {
+        ADD_FAILURE() << "PostCallFinish must not run for the middleware that rejected the call in PreCallStart";
+    }
+};
+
 template <typename Service>
 class CallbackContextFixture : public ugrpc::tests::ServiceFixtureBase {
 protected:
-    CallbackContextFixture()
+    explicit CallbackContextFixture(ugrpc::server::Middlewares extra_middlewares = {})
         : ServiceFixtureBase(ugrpc::server::ServerConfig{.use_callback_api = true})
     {
         GetServer().WithServerBuilder([this](grpc::ServerBuilder& builder) {
             builder.SetContextAllocator(std::make_unique<NotifyingContextAllocator>(state_));
         });
-        SetServerMiddlewares(
-            {std::make_shared<ContextLifetimeMiddleware>(state_), std::make_shared<CancellationMiddleware>()}
-        );
+        ugrpc::server::Middlewares middlewares{
+            std::make_shared<ContextLifetimeMiddleware>(state_),
+            std::make_shared<CancellationMiddleware>()
+        };
+        for (auto& middleware : extra_middlewares) {
+            middlewares.push_back(std::move(middleware));
+        }
+        SetServerMiddlewares(std::move(middlewares));
         RegisterService(service_);
         StartServer();
         client_.emplace(MakeClient<sample::ugrpc::UnitTestServiceClient>());
@@ -186,13 +261,42 @@ protected:
         return options;
     }
 
-    void CheckContextReleased(std::optional<grpc::StatusCode> expected_status = grpc::StatusCode::OK) {
+    void CheckContextReleased(
+        std::optional<grpc::StatusCode> expected_status = grpc::StatusCode::OK,
+        std::string_view expected_error_message = {}
+    ) {
         ASSERT_TRUE(state_->finish_hook_entered.WaitForEventFor(utest::kMaxTestWaitTime));
         GetServer().StopServing();
+        EXPECT_TRUE(state_->start_hook_called);
         EXPECT_TRUE(state_->auth_context.expired()) << "ServerContext leaked after the handler completed";
         const auto actual_status =
             state_->finish_status ? std::make_optional(state_->finish_status->error_code()) : std::nullopt;
         EXPECT_EQ(actual_status, expected_status);
+        EXPECT_EQ(state_->finish_status ? state_->finish_status->error_message() : "", expected_error_message);
+        EXPECT_TRUE(state_->post_call_finish_hook_called);
+        const auto post_call_finish_status =
+            state_->post_call_finish_status
+                ? std::make_optional(state_->post_call_finish_status->error_code())
+                : std::nullopt;
+        EXPECT_EQ(post_call_finish_status, expected_status);
+        EXPECT_EQ(
+            state_->post_call_finish_status ? state_->post_call_finish_status->error_message() : "",
+            expected_error_message
+        );
+        EXPECT_TRUE(state_->call_data.expired()) << "Call storage leaked after PostCallFinish";
+    }
+
+    void CheckContextReleasedBeforeStart() {
+        ASSERT_TRUE(state_->post_call_finish_hook_entered.WaitForEventFor(utest::kMaxTestWaitTime));
+        GetServer().StopServing();
+        EXPECT_FALSE(state_->start_hook_called);
+        EXPECT_FALSE(state_->finish_hook_entered.IsReady());
+        EXPECT_TRUE(state_->post_call_finish_hook_called);
+        ASSERT_TRUE(state_->post_call_finish_status.has_value());
+        EXPECT_EQ(state_->post_call_finish_status->error_code(), kAcceptanceErrorStatus.error_code());
+        EXPECT_EQ(state_->post_call_finish_status->error_message(), kAcceptanceErrorStatus.error_message());
+        EXPECT_TRUE(state_->auth_context.expired()) << "ServerContext leaked after the call was rejected";
+        EXPECT_TRUE(state_->call_data.expired()) << "Call storage leaked after PostCallFinish";
     }
 
 private:
@@ -203,6 +307,13 @@ private:
 
 using GrpcCallbackContextTest = CallbackContextFixture<ContextLifetimeService>;
 using GrpcGenericCallbackContextTest = CallbackContextFixture<GenericContextLifetimeService>;
+
+class GrpcCallbackRejectedContextTest : public CallbackContextFixture<ContextLifetimeService> {
+protected:
+    GrpcCallbackRejectedContextTest()
+        : CallbackContextFixture({std::make_shared<RejectInPreCallStartMiddleware>()})
+    {}
+};
 
 }  // namespace
 
@@ -215,7 +326,7 @@ UTEST_F(GrpcCallbackContextTest, UnaryError) {
     sample::ugrpc::GreetingRequest request;
     request.set_name(kErrorRequest);
     UEXPECT_THROW(Client().SayHello(request, MakeCallOptions()), ugrpc::client::InvalidArgumentError);
-    CheckContextReleased(grpc::StatusCode::INVALID_ARGUMENT);
+    CheckContextReleased(grpc::StatusCode::INVALID_ARGUMENT, kErrorRequest);
 }
 
 UTEST_F(GrpcCallbackContextTest, ServerStreaming) {
@@ -278,6 +389,15 @@ UTEST_F(GrpcGenericCallbackContextTest, UnaryCancellationBeforeFinish) {
     options.AddMetadata(kCancelBeforeFinishMetadata, kEnabledMetadataValue);
     UEXPECT_THROW(Client().SayHello({}, std::move(options)), ugrpc::client::CancelledError);
     CheckContextReleased(std::nullopt);
+}
+
+UTEST_F(GrpcCallbackRejectedContextTest, RejectedInPreCallStart) {
+    UEXPECT_THROW_MSG(
+        Client().SayHello({}, MakeCallOptions()),
+        ugrpc::client::PermissionDeniedError,
+        kAcceptanceErrorStatus.error_message()
+    );
+    CheckContextReleasedBeforeStart();
 }
 
 USERVER_NAMESPACE_END

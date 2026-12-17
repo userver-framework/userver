@@ -68,9 +68,9 @@ protected:
     const MiddlewareMock& M2() { return Middleware(2); }
 
     void SetupRpcFinishWait(engine::SingleUseEvent& rpc_finish) {
-        ON_CALL(M0(), OnCallFinish)
+        ON_CALL(M0(), PostCallFinish)
             .WillByDefault([&rpc_finish](ugrpc::server::MiddlewareCallContext&, const std::optional<grpc::Status>&) {
-                // 'OnCallFinish' of M0 is the last hook => M1 and M2 hooks already finished.
+                // PostCallFinish of M0 is the last hook, including when OnCallStart fails.
                 rpc_finish.Send();
             });
     }
@@ -106,15 +106,26 @@ UTEST_F(ServerMiddlewareHooksStreamingTest, SuccessBasic) {
     engine::SingleUseEvent rpc_finish;
     SetupRpcFinishWait(rpc_finish);
 
-    EXPECT_CALL(M1(), OnCallStart).Times(1);
-    EXPECT_CALL(M1(), PostRecvMessage).Times(1);
-    EXPECT_CALL(M1(), PreSendMessage).Times(1);
-    EXPECT_CALL(M1(), OnCallFinish).Times(1);
+    {
+        const testing::InSequence sequence;
 
-    EXPECT_CALL(M2(), OnCallStart).Times(1);
-    EXPECT_CALL(M2(), PostRecvMessage).Times(1);
-    EXPECT_CALL(M2(), PreSendMessage).Times(1);
-    EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), PreCallStart).Times(1);
+        EXPECT_CALL(M2(), PreCallStart).Times(1);
+        EXPECT_CALL(M1(), OnCallStart).Times(1);
+        EXPECT_CALL(M2(), OnCallStart).Times(1);
+
+        EXPECT_CALL(M1(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PreSendMessage).Times(1);
+        EXPECT_CALL(M1(), PreSendMessage).Times(1);
+
+        EXPECT_CALL(M2(), PreSendStatus).Times(1);
+        EXPECT_CALL(M1(), PreSendStatus).Times(1);
+        EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), OnCallFinish).Times(1);
+        EXPECT_CALL(M2(), PostCallFinish).Times(1);
+        EXPECT_CALL(M1(), PostCallFinish).Times(1);
+    }
 
     const auto& client = Client();
 
@@ -154,15 +165,30 @@ UTEST_F(ServerMiddlewareHooksStreamingTest, SuccessMany) {
     engine::SingleUseEvent rpc_finish;
     SetupRpcFinishWait(rpc_finish);
 
-    EXPECT_CALL(M1(), OnCallStart).Times(1);
-    EXPECT_CALL(M1(), PostRecvMessage).Times(kOnServerRecvCount);
-    EXPECT_CALL(M1(), PreSendMessage).Times(kOnServerSendCount);
-    EXPECT_CALL(M1(), OnCallFinish).Times(1);
+    {
+        const testing::InSequence sequence;
 
-    EXPECT_CALL(M2(), OnCallStart).Times(1);
-    EXPECT_CALL(M2(), PostRecvMessage).Times(kOnServerRecvCount);
-    EXPECT_CALL(M2(), PreSendMessage).Times(kOnServerSendCount);
-    EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), PreCallStart).Times(1);
+        EXPECT_CALL(M2(), PreCallStart).Times(1);
+        EXPECT_CALL(M1(), OnCallStart).Times(1);
+        EXPECT_CALL(M2(), OnCallStart).Times(1);
+
+        for (std::size_t i = 0; i < kOnServerRecvCount; ++i) {
+            EXPECT_CALL(M1(), PostRecvMessage).Times(1);
+            EXPECT_CALL(M2(), PostRecvMessage).Times(1);
+        }
+        for (std::size_t i = 0; i < kOnServerSendCount; ++i) {
+            EXPECT_CALL(M2(), PreSendMessage).Times(1);
+            EXPECT_CALL(M1(), PreSendMessage).Times(1);
+        }
+
+        EXPECT_CALL(M2(), PreSendStatus).Times(1);
+        EXPECT_CALL(M1(), PreSendStatus).Times(1);
+        EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), OnCallFinish).Times(1);
+        EXPECT_CALL(M2(), PostCallFinish).Times(1);
+        EXPECT_CALL(M1(), PostCallFinish).Times(1);
+    }
 
     const auto& client = Client();
 
@@ -185,6 +211,80 @@ UTEST_F(ServerMiddlewareHooksStreamingTest, SuccessMany) {
     WaitRpcFinish(rpc_finish);
 }
 
+UTEST_P(ServerMiddlewareHooksStreamingWithParamTest, FailInFirstMiddlewarePreCallStart) {
+    engine::SingleUseEvent rpc_finish;
+    SetupRpcFinishWait(rpc_finish);
+
+    ON_CALL(M1(), PreCallStart).WillByDefault([this](ugrpc::server::MiddlewareCallContext& context) {
+        SetErrorOrThrowRuntimeError(context);
+    });
+    EXPECT_CALL(M1(), PreCallStart).Times(1);
+    EXPECT_CALL(M1(), OnCallStart).Times(0);
+    EXPECT_CALL(M1(), PostRecvMessage).Times(0);
+    EXPECT_CALL(M1(), PreSendMessage).Times(0);
+    EXPECT_CALL(M1(), PreSendStatus).Times(0);
+    EXPECT_CALL(M1(), OnCallFinish).Times(0);
+    EXPECT_CALL(M1(), PostCallFinish).Times(0);
+
+    EXPECT_CALL(M2(), PreCallStart).Times(0);
+    EXPECT_CALL(M2(), OnCallStart).Times(0);
+    EXPECT_CALL(M2(), PostRecvMessage).Times(0);
+    EXPECT_CALL(M2(), PreSendMessage).Times(0);
+    EXPECT_CALL(M2(), PreSendStatus).Times(0);
+    EXPECT_CALL(M2(), OnCallFinish).Times(0);
+    EXPECT_CALL(M2(), PostCallFinish).Times(0);
+
+    EXPECT_CALL(Service(), Chat).Times(0);
+
+    auto bs = Client().Chat();
+    sample::ugrpc::StreamGreetingResponse in;
+    UEXPECT_THROW_MSG(
+        [[maybe_unused]] const auto success = bs.Read(in),
+        ugrpc::client::UnknownError,
+        kUnknownErrorStatus.error_message()
+    );
+    WaitRpcFinish(rpc_finish);
+}
+
+UTEST_P(ServerMiddlewareHooksStreamingWithParamTest, FailInSecondMiddlewarePreCallStart) {
+    engine::SingleUseEvent rpc_finish;
+    SetupRpcFinishWait(rpc_finish);
+
+    ON_CALL(M2(), PreCallStart).WillByDefault([this](ugrpc::server::MiddlewareCallContext& context) {
+        SetErrorOrThrowRuntimeError(context);
+    });
+    EXPECT_CALL(M1(), OnCallStart).Times(0);
+    EXPECT_CALL(M1(), PostRecvMessage).Times(0);
+    EXPECT_CALL(M1(), PreSendMessage).Times(0);
+    EXPECT_CALL(M1(), PreSendStatus).Times(0);
+    EXPECT_CALL(M1(), OnCallFinish).Times(0);
+
+    EXPECT_CALL(M2(), OnCallStart).Times(0);
+    EXPECT_CALL(M2(), PostRecvMessage).Times(0);
+    EXPECT_CALL(M2(), PreSendMessage).Times(0);
+    EXPECT_CALL(M2(), PreSendStatus).Times(0);
+    EXPECT_CALL(M2(), OnCallFinish).Times(0);
+    EXPECT_CALL(M2(), PostCallFinish).Times(0);
+
+    EXPECT_CALL(Service(), Chat).Times(0);
+
+    {
+        const testing::InSequence sequence;
+        EXPECT_CALL(M1(), PreCallStart).Times(1);
+        EXPECT_CALL(M2(), PreCallStart).Times(1);
+        EXPECT_CALL(M1(), PostCallFinish).Times(1);
+    }
+
+    auto bs = Client().Chat();
+    sample::ugrpc::StreamGreetingResponse in;
+    UEXPECT_THROW_MSG(
+        [[maybe_unused]] const auto success = bs.Read(in),
+        ugrpc::client::UnknownError,
+        kUnknownErrorStatus.error_message()
+    );
+    WaitRpcFinish(rpc_finish);
+}
+
 UTEST_P(ServerMiddlewareHooksStreamingWithParamTest, FailInFirstMiddlewareOnStart) {
     SetSuccessHandler();
     engine::SingleUseEvent rpc_finish;
@@ -198,15 +298,25 @@ UTEST_P(ServerMiddlewareHooksStreamingWithParamTest, FailInFirstMiddlewareOnStar
         );
         SetErrorOrThrowRuntimeError(context);
     });
-    EXPECT_CALL(M1(), OnCallStart).Times(1);
     EXPECT_CALL(M1(), PostRecvMessage).Times(0);
     EXPECT_CALL(M1(), PreSendMessage).Times(0);
+    EXPECT_CALL(M1(), PreSendStatus).Times(0);
     EXPECT_CALL(M1(), OnCallFinish).Times(0);
 
     EXPECT_CALL(M2(), OnCallStart).Times(0);
     EXPECT_CALL(M2(), PostRecvMessage).Times(0);
     EXPECT_CALL(M2(), PreSendMessage).Times(0);
+    EXPECT_CALL(M2(), PreSendStatus).Times(0);
     EXPECT_CALL(M2(), OnCallFinish).Times(0);
+
+    {
+        const testing::InSequence sequence;
+        EXPECT_CALL(M1(), PreCallStart).Times(1);
+        EXPECT_CALL(M2(), PreCallStart).Times(1);
+        EXPECT_CALL(M1(), OnCallStart).Times(1);
+        EXPECT_CALL(M2(), PostCallFinish).Times(1);
+        EXPECT_CALL(M1(), PostCallFinish).Times(1);
+    }
 
     const auto& client = Client();
 
@@ -241,16 +351,26 @@ UTEST_P(ServerMiddlewareHooksStreamingWithParamTest, FailInSecondMiddlewareOnSta
         );
         SetErrorOrThrowRuntimeError(context);
     });
-    EXPECT_CALL(M1(), OnCallStart).Times(1);
     EXPECT_CALL(M1(), PostRecvMessage).Times(0);
     EXPECT_CALL(M1(), PreSendMessage).Times(0);
-    // OnCallStart of M1 is successfully => OnCallFinish must be called.
-    EXPECT_CALL(M1(), OnCallFinish).Times(1);
 
-    EXPECT_CALL(M2(), OnCallStart).Times(1);
     EXPECT_CALL(M2(), PostRecvMessage).Times(0);
     EXPECT_CALL(M2(), PreSendMessage).Times(0);
+    EXPECT_CALL(M2(), PreSendStatus).Times(0);
     EXPECT_CALL(M2(), OnCallFinish).Times(0);
+
+    {
+        const testing::InSequence sequence;
+        EXPECT_CALL(M1(), PreCallStart).Times(1);
+        EXPECT_CALL(M2(), PreCallStart).Times(1);
+        EXPECT_CALL(M1(), OnCallStart).Times(1);
+        EXPECT_CALL(M2(), OnCallStart).Times(1);
+        EXPECT_CALL(M1(), PreSendStatus).Times(1);
+        // M1 completed OnCallStart successfully, while M2 failed.
+        EXPECT_CALL(M1(), OnCallFinish).Times(1);
+        EXPECT_CALL(M2(), PostCallFinish).Times(1);
+        EXPECT_CALL(M1(), PostCallFinish).Times(1);
+    }
 
     const auto& client = Client();
 
@@ -281,16 +401,25 @@ UTEST_P(ServerMiddlewareHooksStreamingWithParamTest, FailInFirstMiddlewareOnPost
         .WillByDefault([this](ugrpc::server::MiddlewareCallContext& context, google::protobuf::Message&) {
             SetErrorOrThrowRuntimeError(context);
         });
-    EXPECT_CALL(M1(), OnCallStart).Times(1);
-    EXPECT_CALL(M1(), PostRecvMessage).Times(1);
     EXPECT_CALL(M1(), PreSendMessage).Times(0);
-    // OnCallStart of M1 is successfully => OnCallFinish must be called.
-    EXPECT_CALL(M1(), OnCallFinish).Times(1);
 
-    EXPECT_CALL(M2(), OnCallStart).Times(1);
     EXPECT_CALL(M2(), PostRecvMessage).Times(0);
     EXPECT_CALL(M2(), PreSendMessage).Times(0);
-    EXPECT_CALL(M2(), OnCallFinish).Times(1);
+
+    {
+        const testing::InSequence sequence;
+        EXPECT_CALL(M1(), PreCallStart).Times(1);
+        EXPECT_CALL(M2(), PreCallStart).Times(1);
+        EXPECT_CALL(M1(), OnCallStart).Times(1);
+        EXPECT_CALL(M2(), OnCallStart).Times(1);
+        EXPECT_CALL(M1(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PreSendStatus).Times(1);
+        EXPECT_CALL(M1(), PreSendStatus).Times(1);
+        EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), OnCallFinish).Times(1);
+        EXPECT_CALL(M2(), PostCallFinish).Times(1);
+        EXPECT_CALL(M1(), PostCallFinish).Times(1);
+    }
 
     const auto& client = Client();
 
@@ -324,15 +453,29 @@ UTEST_P(ServerMiddlewareHooksStreamingWithParamTest, FailInSecondMiddlewareOnPos
             }
             ++count;
         });
-    EXPECT_CALL(M1(), OnCallStart).Times(1);
-    EXPECT_CALL(M1(), PostRecvMessage).Times(2);
-    EXPECT_CALL(M1(), PreSendMessage).Times(1);
-    EXPECT_CALL(M1(), OnCallFinish).Times(1);
+    {
+        const testing::InSequence sequence;
 
-    EXPECT_CALL(M2(), OnCallStart).Times(1);
-    EXPECT_CALL(M2(), PostRecvMessage).Times(2);
-    EXPECT_CALL(M2(), PreSendMessage).Times(1);
-    EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), PreCallStart).Times(1);
+        EXPECT_CALL(M2(), PreCallStart).Times(1);
+        EXPECT_CALL(M1(), OnCallStart).Times(1);
+        EXPECT_CALL(M2(), OnCallStart).Times(1);
+
+        EXPECT_CALL(M1(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PreSendMessage).Times(1);
+        EXPECT_CALL(M1(), PreSendMessage).Times(1);
+
+        EXPECT_CALL(M1(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PostRecvMessage).Times(1);
+
+        EXPECT_CALL(M2(), PreSendStatus).Times(1);
+        EXPECT_CALL(M1(), PreSendStatus).Times(1);
+        EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), OnCallFinish).Times(1);
+        EXPECT_CALL(M2(), PostCallFinish).Times(1);
+        EXPECT_CALL(M1(), PostCallFinish).Times(1);
+    }
 
     const auto& client = Client();
 
@@ -373,15 +516,31 @@ UTEST_P(ServerMiddlewareHooksStreamingWithParamTest, FailInSecondMiddlewareOnPre
             }
             ++count;
         });
-    EXPECT_CALL(M1(), OnCallStart).Times(1);
-    EXPECT_CALL(M1(), PostRecvMessage).Times(kSuccessCount + 1);
-    EXPECT_CALL(M1(), PreSendMessage).Times(kSuccessCount);
-    EXPECT_CALL(M1(), OnCallFinish).Times(1);
+    {
+        const testing::InSequence sequence;
 
-    EXPECT_CALL(M2(), OnCallStart).Times(1);
-    EXPECT_CALL(M2(), PostRecvMessage).Times(kSuccessCount + 1);
-    EXPECT_CALL(M2(), PreSendMessage).Times(kSuccessCount + 1);
-    EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), PreCallStart).Times(1);
+        EXPECT_CALL(M2(), PreCallStart).Times(1);
+        EXPECT_CALL(M1(), OnCallStart).Times(1);
+        EXPECT_CALL(M2(), OnCallStart).Times(1);
+
+        for (std::size_t i = 0; i < kSuccessCount; ++i) {
+            EXPECT_CALL(M1(), PostRecvMessage).Times(1);
+            EXPECT_CALL(M2(), PostRecvMessage).Times(1);
+            EXPECT_CALL(M2(), PreSendMessage).Times(1);
+            EXPECT_CALL(M1(), PreSendMessage).Times(1);
+        }
+        EXPECT_CALL(M1(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PreSendMessage).Times(1);
+
+        EXPECT_CALL(M2(), PreSendStatus).Times(1);
+        EXPECT_CALL(M1(), PreSendStatus).Times(1);
+        EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), OnCallFinish).Times(1);
+        EXPECT_CALL(M2(), PostCallFinish).Times(1);
+        EXPECT_CALL(M1(), PostCallFinish).Times(1);
+    }
 
     const auto& client = Client();
 
@@ -440,15 +599,29 @@ UTEST_F(ServerMiddlewareHooksStreamingTest, ThrowInHandler) {
     engine::SingleUseEvent rpc_finish;
     SetupRpcFinishWait(rpc_finish);
 
-    EXPECT_CALL(M1(), OnCallStart).Times(1);
-    EXPECT_CALL(M1(), PostRecvMessage).Times(2);
-    EXPECT_CALL(M1(), PreSendMessage).Times(1);
-    EXPECT_CALL(M1(), OnCallFinish).Times(1);
+    {
+        const testing::InSequence sequence;
 
-    EXPECT_CALL(M2(), OnCallStart).Times(1);
-    EXPECT_CALL(M2(), PostRecvMessage).Times(2);
-    EXPECT_CALL(M2(), PreSendMessage).Times(1);
-    EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), PreCallStart).Times(1);
+        EXPECT_CALL(M2(), PreCallStart).Times(1);
+        EXPECT_CALL(M1(), OnCallStart).Times(1);
+        EXPECT_CALL(M2(), OnCallStart).Times(1);
+
+        EXPECT_CALL(M1(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PreSendMessage).Times(1);
+        EXPECT_CALL(M1(), PreSendMessage).Times(1);
+
+        EXPECT_CALL(M1(), PostRecvMessage).Times(1);
+        EXPECT_CALL(M2(), PostRecvMessage).Times(1);
+
+        EXPECT_CALL(M2(), PreSendStatus).Times(1);
+        EXPECT_CALL(M1(), PreSendStatus).Times(1);
+        EXPECT_CALL(M2(), OnCallFinish).Times(1);
+        EXPECT_CALL(M1(), OnCallFinish).Times(1);
+        EXPECT_CALL(M2(), PostCallFinish).Times(1);
+        EXPECT_CALL(M1(), PostCallFinish).Times(1);
+    }
 
     const auto& client = Client();
 

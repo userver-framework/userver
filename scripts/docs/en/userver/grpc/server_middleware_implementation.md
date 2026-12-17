@@ -10,12 +10,96 @@ There are two main interfaces for implementing a middleware:
 ## MiddlewareBase
 
 @anchor grpc_server_hooks
+### PreCallStart and PostCallFinish
+
+@ref ugrpc::server::MiddlewareBase::PreCallStart runs in pipeline order before the handler task is scheduled.
+It runs outside a coroutine.
+Hooks must be fast and non-blocking and must not use coroutine-only APIs.
+Calling @ref ugrpc::server::MiddlewareCallContext::SetError or throwing an exception stops acceptance:
+the remaining hooks do not run and no handler task is started.
+
+@ref ugrpc::server::MiddlewareBase::PostCallFinish runs once, in reverse order, for each middleware whose
+`PreCallStart` returned successfully without setting an error. `PostCallFinish` receives the final status, or
+`std::nullopt` if processing ended without a final status. The status does not guarantee delivery to the client;
+the hook does not wait for gRPC's transport completion event.
+
+`PostCallFinish` may run outside a coroutine and must be fast and non-blocking.
+
+All server middleware hooks receive @ref ugrpc::server::MiddlewareCallContext.
+In `PreCallStart` and `PostCallFinish`, use @ref ugrpc::server::MiddlewareCallContext::GetOptionalSpan to
+access the call span. It returns an empty @ref utils::OptionalRef if the span has not been created.
+@ref ugrpc::server::MiddlewareCallContext::GetSpan requires an initialized span.
+
+@dot
+digraph Pipeline {
+  node [shape=box];
+  compound=true;
+  fixedsize=true;
+  rankdir=LR;
+  tooltip = "You didn't hit the arrow with the cursor :-)";
+  labeljust = "l";
+  labelloc = "t";
+
+  subgraph cluster_FirstMiddleware {
+    shape=box;
+    label = "FirstMiddleware";
+    rankdir=TB;
+
+    FirstMiddlewarePreCallStart [label = "PreCallStart"];
+    FirstMiddlewarePostCallFinish [label = "PostCallFinish"];
+  }
+
+  subgraph cluster_SecondMiddleware{
+    shape=box;
+    label = "SecondMiddleware";
+    rankdir=TB;
+
+    SecondMiddlewarePreCallStart [label = "PreCallStart"];
+    SecondMiddlewarePostCallFinish [label = "PostCallFinish"];
+  }
+
+  subgraph cluster_RpcHandling {
+    shape=box;
+    label = "RPC handling";
+    rankdir=TB;
+
+    {
+      rank=same;
+      StartCall [label = "Start call"];
+      FinishCall [label = "Finish call"];
+    }
+
+    {
+      rank=same;
+      ReceiveMessages [label = "Receive messages", shape=box];
+      HandleRPC [label = "Handle RPC (user gRPC-service code)", shape=box];
+      SendMessages [label = "Send messages", shape=box];
+    }
+  }
+  ReceiveMessages -> HandleRPC -> SendMessages
+
+  FirstMiddlewarePreCallStart -> SecondMiddlewarePreCallStart;
+  SecondMiddlewarePreCallStart -> StartCall;
+  StartCall -> ReceiveMessages;
+  SendMessages -> FinishCall;
+  FinishCall -> SecondMiddlewarePostCallFinish;
+  SecondMiddlewarePostCallFinish -> FirstMiddlewarePostCallFinish;
+
+  // fake edges and `invis` style is needed for a good appearance
+  SendMessages -> HandleRPC [style=invis];
+  HandleRPC -> ReceiveMessages [style=invis];
+
+  Pipeline[label = "PreCallStart/PostCallFinish middleware hooks order", shape=plaintext, rank="main"];
+}
+@enddot
+
 ### OnCallStart and OnCallFinish
 
 Methods @ref ugrpc::server::MiddlewareBase::OnCallStart and @ref ugrpc::server::MiddlewareBase::OnCallFinish are called once per grpc Call (RPC).
 
-`OnCallStart` is called after the client metadata is received.
-`OnCallFinish` is called before the last message is sent or before error status is sent to a client.
+`OnCallStart` is called after `PreCallStart` - when the handler task is started and the initial request (if any) is
+deserialized.
+`OnCallFinish` is called before `PostCallFinish` - when the last message is sent or before the error status is sent to a client.
 
 `OnCallStart` hooks are called in the order of middlewares. `OnCallFinish` hooks are called in the reverse order of middlewares
 
@@ -176,33 +260,58 @@ To declare static config options of your middleware see @ref scripts/docs/en/use
 To fully understand what happens when middleware hooks fail, you should understand the middlewares order:
 @see @ref grpc_server_middlewares_order.
 
-If you want to interrupt a Call (RPC) in middlewares, you should use @ref ugrpc::server::MiddlewareCallContext::SetError (see examples above on this page).
+If you want to interrupt a Call (RPC) in middlewares, use @ref ugrpc::server::MiddlewareCallContext::SetError.
 
 If you throw an exception in middleware hooks, that exception will be translated to `grpc::Status` (by default `grpc::StatusCode::UNKNOWN`) and next hooks won't be called.
 @ref server::handlers::CustomHandlerException is translated to a relevant `grpc::Status`.
 
-All errors will be logged just like an exception or error status from the user handler:
+Errors from @ref ugrpc::server::MiddlewareBase::OnCallStart,
+@ref ugrpc::server::MiddlewareBase::PostRecvMessage,
+@ref ugrpc::server::MiddlewareBase::PreSendMessage and
+@ref ugrpc::server::MiddlewareBase::PreSendStatus are handled like exceptions or error statuses from the user handler:
 
-* error status is written in a separate log message by @ref ugrpc::server::middlewares::log::Component before sending it to the upstream client;
-* status summary is additionally attached to the span in `error_msg` tag.
+* the final error status is logged by @ref ugrpc::server::middlewares::log::Component during
+  @ref ugrpc::server::MiddlewareBase::OnCallFinish, if that middleware's completion hook is reached and logging is enabled;
+* when the RPC finishes with an error status, its summary is additionally attached to the span in the `error_msg` tag.
+
+Errors from @ref ugrpc::server::MiddlewareBase::PreCallStart do not reach the regular logging middleware.
+@ref ugrpc::server::MiddlewareCallContext::SetError does not automatically produce a log message;
+exceptions may produce a separate diagnostic log.
+
+Exceptions from @ref ugrpc::server::MiddlewareBase::OnCallFinish and @ref ugrpc::server::MiddlewareBase::PostCallFinish
+are logged separately. They do not change the final status.
+@ref ugrpc::server::MiddlewareCallContext::SetError in these hooks does not change the final status
+or automatically produce a log message.
 
 @note But exceptions are not the best practice in middleware hooks ⇒ prefer `SetError`.
 
-### Errors and OnCallFinish
+### Errors and OnCallFinish/PostCallFinish
 
-@ref ugrpc::server::MiddlewareBase::OnCallFinish will be called **despite any errors**.
+@ref ugrpc::server::MiddlewareBase::OnCallFinish is called for all middlewares whose
+@ref ugrpc::server::MiddlewareBase::OnCallStart hook completed successfully without setting an error.
+Exceptions thrown from this completion hook are logged and do not prevent the remaining completion hooks from running.
 
-The actual status is passed to `OnCallFinish` hooks. Each `OnCallFinish` hook gets the status from a previous `OnCallFinish` call and can change that by `SetError` (or exception).
-An error status from a handler will be passed to a first `OnCallFinish` and that hook can change that status, next hooks will get the new status. If all `OnCallFinish` hooks don't change the status, that status will be the final status for a client.
+@ref ugrpc::server::MiddlewareBase::PostCallFinish is called for all middlewares whose
+@ref ugrpc::server::MiddlewareBase::PreCallStart hook completed successfully without setting an error.
+Exceptions thrown from this completion hook are logged and do not prevent the remaining completion hooks from running.
+
+Calling @ref ugrpc::server::MiddlewareCallContext::SetError or throwing an exception in
+@ref ugrpc::server::MiddlewareBase::OnCallFinish or @ref ugrpc::server::MiddlewareBase::PostCallFinish cannot change
+the final status passed to these hooks.
 
 ### The call path example with errors in the pipeline
 
 There are 3 middlewares `A`, `B`, `C`.
 Cases:
-1. `A::OnCallStart` and `B::OnCallStart` succeed, but `C::OnCallStart` fails (by `SetError` or exception) ⇒ `B::OnCallFinish` and `A::OnCallFinish` will be called (remember that `OnCallFinish` order is reversed).
-2. If all `OnCallStart` succeed and `C::OnCallFinish` fails, `B::OnCallFinish` and `A::OnCallFinish` will be called and these hooks get an error status from `C::OnCallFinish`.
-3. If a handler returns an error, all `OnCallFinish` will be called.
-4. If there are errors in `PostRecvMessage`/`PreSendMessage` ⇒ RPC is failed ⇒ all `OnCallFinish` hooks will be called.
+1. `A::PreCallStart` and `B::PreCallStart` succeed, but `C::PreCallStart` fails (by `SetError` or exception) ⇒ `B::PostCallFinish` and `A::PostCallFinish` will be called (remember that `PostCallFinish` order is reversed).
+2. All `PreCallStart` succeed, `A::OnCallStart` and `B::OnCallStart` succeed, but `C::OnCallStart` fails (by `SetError` or exception) ⇒ `B::OnCallFinish` and `A::OnCallFinish` will be called (remember that `OnCallFinish` order is reversed), then `PostCallFinish` will be called for all middlewares in the reverse order (`C`, `B`, `A`).
+3. If all `PreCallStart` and `OnCallStart` succeed and `C::OnCallFinish` fails, `B::OnCallFinish` and `A::OnCallFinish` will be called, then `PostCallFinish` will be called for all middlewares in the reverse order (`C`, `B`, `A`).
+4. If all `PreCallStart`, `OnCallStart` and `OnCallFinish` succeed and `C::PostCallFinish` fails, `B::PostCallFinish` and `A::PostCallFinish` still will be called.
+5. If a handler returns an error, all `OnCallFinish` and `PostCallFinish` will be called.
+6. If an error in `PostRecvMessage` or `PreSendMessage` ends the RPC, `OnCallFinish` runs only for middleware whose
+   `OnCallStart` succeeded. For example, if all `PreCallStart` hooks succeed and `B::PostRecvMessage` fails on the
+   initial unary request, `B::OnCallFinish` and `A::OnCallFinish` run in that order. `PostCallFinish` then runs for
+   `C`, `B`, and `A`.
 
 ## Using static config options in middlewares
 

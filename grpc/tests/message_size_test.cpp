@@ -229,6 +229,12 @@ using ServerMessageSizeTestBase = tests::MiddlewaresFixture<
     sample::ugrpc::UnitTestServiceClient,
     /*N=*/1>;
 
+using RejectedUnaryRequestSizeTest = tests::MiddlewaresFixture<
+    tests::server::ServerMiddlewareBaseMock,
+    ::testing::NiceMock<tests::UnitTestServiceGmock>,
+    sample::ugrpc::UnitTestServiceClient,
+    /*N=*/2>;
+
 class ServerMessageSizeTest : public ServerMessageSizeTestBase {
 protected:
     ~ServerMessageSizeTest() override { GetServer().StopServing(); }
@@ -362,6 +368,27 @@ UTEST_F(ServerMessageSizeTest, UnaryRequestSizeIsKnownBeforeParsing) {
     WaitForCallFinish();
 
     EXPECT_THAT(observed.request_on_recv, ::testing::ElementsAre(MakeRequest().ByteSizeLong()));
+}
+
+UTEST_F(RejectedUnaryRequestSizeTest, RequestSizeIsKnownInEarlyHooks) {
+    const auto request = MakeRequest();
+    const auto expected_size = request.ByteSizeLong();
+
+    EXPECT_CALL(Service(), SayHello).Times(0);
+    const testing::InSequence sequence;
+    EXPECT_CALL(Middleware(0), PreCallStart).WillOnce([expected_size](ugrpc::server::MiddlewareCallContext& context) {
+        EXPECT_EQ(context.GetLatestRequestSizeBytes(), expected_size);
+    });
+    EXPECT_CALL(Middleware(1), PreCallStart).WillOnce([](ugrpc::server::MiddlewareCallContext& context) {
+        context.SetError(grpc::Status{grpc::StatusCode::PERMISSION_DENIED, "Rejected in PreCallStart"});
+    });
+    EXPECT_CALL(Middleware(0), PostCallFinish)
+        .WillOnce([expected_size](ugrpc::server::MiddlewareCallContext& context, const std::optional<grpc::Status>&) {
+            EXPECT_EQ(context.GetLatestRequestSizeBytes(), expected_size);
+        });
+
+    UEXPECT_THROW(Client().SayHello(request), ugrpc::client::PermissionDeniedError);
+    GetServer().StopServing();
 }
 
 UTEST_F(ServerMessageSizeTest, UnaryResponseSizeIsKnownOnCallFinish) {

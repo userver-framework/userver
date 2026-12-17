@@ -13,7 +13,9 @@ if(NOT TARGET userver-api-common-protos)
     include(SetupGoogleProtoApis)
 endif()
 
-file(GLOB_RECURSE SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/include/*pp ${CMAKE_CURRENT_SOURCE_DIR}/src/*pp)
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/include/*pp
+     ${CMAKE_CURRENT_SOURCE_DIR}/src/*pp
+)
 
 file(GLOB_RECURSE UNIT_TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/*_test.cpp ${CMAKE_CURRENT_SOURCE_DIR}/tests/*pp
      ${CMAKE_CURRENT_SOURCE_DIR}/utest/src/*_test.cpp

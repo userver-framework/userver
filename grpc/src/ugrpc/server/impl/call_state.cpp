@@ -100,6 +100,10 @@ CallState::CallState(CallParams&& params)
     if (use_protobuf_arena) {
         arena = std::make_shared<google::protobuf::Arena>();
     }
+}
+
+void CallState::CreateSpan() {
+    UASSERT(!HasSpan());
     ConstructSpan(span, call_name, server_context, tracing_config);
     AddServiceMethodTags(span->Get(), service_name, method_name);
 }

@@ -1,3 +1,5 @@
+#include <optional>
+
 #include <google/protobuf/struct.pb.h>
 #include <grpcpp/support/status.h>
 
@@ -411,7 +413,7 @@ UTEST(GrpcArenaResult, LocalArenaResponseIsOwned) {
     EXPECT_EQ(result.GetResponse().name(), "local");
     EXPECT_EQ(result.GetResponse().GetArena(), nullptr);
     std::optional<ugrpc::server::impl::MessageStorage<Response>> unpacked;
-    grpc::Status status;
+    std::optional<grpc::Status> status;
     ugrpc::server::impl::UnpackResult(std::move(result), unpacked, status);
     ASSERT_TRUE(unpacked);
     EXPECT_EQ(unpacked->Get().name(), "local");
@@ -428,7 +430,7 @@ UTEST(GrpcArenaResult, LocalArenaLastResponseIsOwned) {
     EXPECT_EQ(result.GetLastResponse().name(), "local");
     EXPECT_EQ(result.GetLastResponse().GetArena(), nullptr);
     std::optional<ugrpc::server::impl::MessageStorage<Response>> unpacked;
-    grpc::Status status;
+    std::optional<grpc::Status> status;
     ugrpc::server::impl::UnpackResult(std::move(result), unpacked, status);
     ASSERT_TRUE(unpacked);
     EXPECT_EQ(unpacked->Get().name(), "local");
@@ -481,21 +483,25 @@ UTEST(GrpcArenaResult, UnpackPreservesIdentity) {
     google::protobuf::Arena arena;
     auto& response = *protobuf::CreateArenaMessage<Response>(arena);
     std::optional<ugrpc::server::impl::MessageStorage<Response>> unpacked;
-    grpc::Status status;
+    std::optional<grpc::Status> status;
     {
         auto result = ugrpc::server::Result<Response>::BorrowArenaResponse(response);
         ugrpc::server::impl::UnpackResult(std::move(result), unpacked, status);
     }
     ASSERT_TRUE(unpacked);
     EXPECT_EQ(&unpacked->Get(), &response);
-    EXPECT_TRUE(status.ok());
+    ASSERT_TRUE(status);
+    EXPECT_TRUE(status->ok());
+
+    status.reset();
     {
         auto streaming = ugrpc::server::StreamingResult<Response>::BorrowArenaResponse(response);
         ugrpc::server::impl::UnpackResult(std::move(streaming), unpacked, status);
     }
     ASSERT_TRUE(unpacked);
     EXPECT_EQ(&unpacked->Get(), &response);
-    EXPECT_TRUE(status.ok());
+    ASSERT_TRUE(status);
+    EXPECT_TRUE(status->ok());
 }
 
 UTEST(GrpcArenaResult, NonProtobufAndMoveOnly) {
@@ -515,12 +521,13 @@ UTEST(GrpcArenaResult, UninitializedResponse) {
     google::protobuf::Arena arena;
     auto& message = *protobuf::CreateArenaMessage<sample::ugrpc::Proto2Response>(arena);
     ugrpc::server::Result<sample::ugrpc::Proto2Response> result(std::move(message));
-    grpc::Status status;
+    std::optional<grpc::Status> status;
     std::optional<ugrpc::server::impl::MessageStorage<sample::ugrpc::Proto2Response>> storage;
     ugrpc::server::impl::UnpackResult(std::move(result), storage, status);
     ugrpc::server::impl::ValidateResponse<Proto2Traits>(storage, status);
     EXPECT_FALSE(storage);
-    EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
+    ASSERT_TRUE(status);
+    EXPECT_EQ(status->error_code(), grpc::StatusCode::INTERNAL);
 }
 
 UTEST_MT(ProtobufArenaMigration, ConcurrentMessages, 4) {

@@ -1,28 +1,60 @@
 #include <userver/utest/utest.hpp>
 
+#include <array>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include <fmt/format.h>
+#include <gmock/gmock.h>
 #include <google/rpc/error_details.pb.h>
 #include <google/rpc/status.pb.h>
 #include <grpc/grpc.h>
+#include <grpcpp/impl/serialization_traits.h>
 
 #include <userver/engine/deadline.hpp>
 #include <userver/engine/io/socket.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/server/handlers/exceptions.hpp>
+#include <userver/ugrpc/byte_buffer_utils.hpp>
 #include <userver/ugrpc/client/call_options.hpp>
 #include <userver/ugrpc/client/client_factory_settings.hpp>
 #include <userver/ugrpc/client/exceptions.hpp>
+#include <userver/ugrpc/client/generic_client.hpp>
+#include <userver/ugrpc/server/impl/service_worker_impl.hpp>
 #include <userver/ugrpc/status_utils.hpp>
 #include <userver/ugrpc/tests/service_fixtures.hpp>
 #include <userver/utest/log_capture_fixture.hpp>
+#include <userver/utils/statistics/testing.hpp>
 
 #include <ugrpc/client/middlewares/log/middleware.hpp>
 
+#include <tests/global_package.grpc.pb.h>
+#include <tests/server_middleware_base_gmock.hpp>
 #include <tests/unit_test_client.usrv.pb.hpp>
 #include <tests/unit_test_service.usrv.pb.hpp>
+
+USERVER_NAMESPACE_BEGIN
+
+namespace tests {
+
+struct UnserializableResponse final {};
+
+}  // namespace tests
+
+USERVER_NAMESPACE_END
+
+namespace grpc {
+
+template <>
+class SerializationTraits<USERVER_NAMESPACE::tests::UnserializableResponse> {
+public:
+    static Status Serialize(const USERVER_NAMESPACE::tests::UnserializableResponse&, ByteBuffer*, bool*) {
+        return {StatusCode::INTERNAL, "Failed to serialize test response"};
+    }
+};
+
+}  // namespace grpc
 
 using namespace std::chrono_literals;
 
@@ -36,6 +68,26 @@ constexpr std::string_view kTlsConfigurationHintNeedle = "https://nda.ya.ru/t/1J
 #else
 constexpr std::string_view kTlsConfigurationHintNeedle = "set 'auth-type: ssl'";
 #endif
+
+class UnserializableResponseService final : public ugrpc::server::ServiceBase {
+public:
+    ugrpc::server::Result<tests::UnserializableResponse> MethodName(CallContext&, ::Empty&&) {
+        return tests::UnserializableResponse{};
+    }
+
+private:
+    ugrpc::impl::StaticServiceMetadata GetMetadata(utils::impl::InternalTag) const override {
+        return ugrpc::impl::MakeStaticServiceMetadata<::ServiceName>(kMethods);
+    }
+
+    std::unique_ptr<ugrpc::server::impl::ServiceWorker> MakeWorker(ugrpc::server::impl::ServiceInternals&& internals
+    ) override {
+        return ugrpc::server::impl::MakeServiceWorker<
+            ::ServiceName>(std::move(internals), kMethods, *this, &UnserializableResponseService::MethodName);
+    }
+
+    static constexpr std::array kMethods{ugrpc::impl::MethodDescriptor{"/ServiceName/MethodName"}};
+};
 
 class UnitTestServiceWithError final : public sample::ugrpc::UnitTestServiceBase {
 public:
@@ -73,6 +125,30 @@ using GrpcClientErrorTest =
     ugrpc::tests::ServiceWithClientFixture<UnitTestServiceWithError, sample::ugrpc::UnitTestServiceClient>;
 
 using GrpcClientLoggingTest = utest::LogCaptureFixture<>;
+
+UTEST(GrpcServerSerialization, ReportsFinalResponseSerializationError) {
+    auto middleware = std::make_shared<testing::NiceMock<tests::server::ServerMiddlewareBaseMock>>();
+    const auto expect_internal = [](ugrpc::server::MiddlewareCallContext&, const std::optional<grpc::Status>& status) {
+        ASSERT_TRUE(status);
+        EXPECT_EQ(status->error_code(), grpc::StatusCode::INTERNAL);
+    };
+    EXPECT_CALL(*middleware, OnCallFinish).WillOnce(expect_internal);
+    EXPECT_CALL(*middleware, PostCallFinish).WillOnce(expect_internal);
+
+    ugrpc::tests::Service<UnserializableResponseService> service{{.server_middlewares = {middleware}}};
+    const auto client = service.MakeClient<ugrpc::client::GenericClient>();
+    UEXPECT_THROW(
+        client.UnaryCall("ServiceName/MethodName", ugrpc::SerializeToByteBuffer(::Empty{})),
+        ugrpc::client::InternalError
+    );
+    service.GetServer().StopServing();
+
+    const utils::statistics::Snapshot stats{service.GetStatisticsStorage(), "grpc.server.by-destination.status"};
+    EXPECT_EQ(
+        stats.SingleMetric("", {{"grpc_destination", "ServiceName/MethodName"}, {"grpc_code", "INTERNAL"}}).AsRate(),
+        1
+    );
+}
 
 UTEST_F(GrpcClientLoggingTest, AddsTlsHintForUnavailableInsecurePort443) {
     engine::io::Socket proxy_listener{engine::io::AddrDomain::kInet6, engine::io::SocketType::kStream};

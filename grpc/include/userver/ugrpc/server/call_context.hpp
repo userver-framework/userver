@@ -3,6 +3,8 @@
 /// @file userver/ugrpc/server/call_context.hpp
 /// @brief @copybrief ugrpc::server::CallContext
 
+#include <chrono>
+
 #include <grpcpp/server_context.h>
 
 #include <userver/tracing/span.hpp>
@@ -49,8 +51,8 @@ public:
     /// @brief Get name of called gRPC method
     std::string_view GetMethodName() const;
 
-    /// @brief Get the span of the current RPC
-    tracing::Span& GetSpan();
+    /// @brief Returns the call acceptance time.
+    std::chrono::steady_clock::time_point GetCallAcceptTime() const noexcept;
 
     /// @brief Borrow the call's protobuf arena.
     /// @returns An empty reference if arenas are disabled or the call is generic.
@@ -110,6 +112,9 @@ public:
     /// @cond
     using CallContextBase::CallContextBase;
     /// @endcond
+
+    /// @brief Get the span of the current RPC.
+    tracing::Span& GetSpan();
 };
 
 /// @brief generic gRPC call context
@@ -118,6 +123,9 @@ public:
     /// @cond
     using CallContextBase::CallContextBase;
     /// @endcond
+
+    /// @brief Get the span of the current RPC.
+    tracing::Span& GetSpan();
 
     /// @brief Set a custom call name for metric labels
     void SetMetricsCallName(std::string_view call_name);

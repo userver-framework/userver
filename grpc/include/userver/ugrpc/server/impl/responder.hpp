@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <type_traits>
+#include <utility>
 
 #include <google/protobuf/message.h>
 #include <grpcpp/support/byte_buffer.h>
@@ -26,6 +27,9 @@ void ValidateResponseIsInitialized(const google::protobuf::Message& response);
 
 /// @brief A non-typed base class for any gRPC call.
 class ResponderBase {
+public:
+    bool IsInterrupted() const noexcept { return is_interrupted_; }
+
 protected:
     ResponderBase(utils::impl::InternalTag, CallState& state)
         : state_(state)
@@ -33,6 +37,8 @@ protected:
 
     // Prevent ownership via pointer to base.
     ~ResponderBase() = default;
+
+    void SetInterrupted() noexcept { is_interrupted_ = true; }
 
     void SetRequestSizeBytes(std::size_t size) noexcept;
 
@@ -49,6 +55,7 @@ private:
 
     CallState& state_;
     engine::SingleWaitingTaskMutex mutex_;
+    bool is_interrupted_{false};
 };
 
 /// @brief Controls an RPC, server-side.
@@ -83,8 +90,6 @@ public:
     Responder& operator=(Responder&&) = delete;
     ~Responder() override;
 
-    bool IsInterrupted() const { return is_interrupted_; }
-
     /// @brief Await and read the next incoming message. Only makes sense for client-streaming RPCs.
     /// @param request where to put the request on success
     /// @returns `true` on success, `false` on end-of-input
@@ -117,8 +122,9 @@ public:
     /// `Finish` must not be called multiple times for the same RPC.
     ///
     /// @param response the final `Response` message to send to the client
+    /// @param status the RPC status, updated if response serialization fails
     /// @returns Whether the backend classified the RPC as finished; see the class description.
-    [[nodiscard]] bool Finish(const Response& response);
+    [[nodiscard]] bool Finish(const Response& response, grpc::Status& status);
 
     /// @brief Complete the RPC with `OK` status, without a final response. Only makes sense for server-streaming RPCs.
     ///
@@ -131,7 +137,6 @@ private:
     RawResponder& raw_responder_;
     // Separate flags are required to be able to set them in parallel in Read and Write.
     bool are_reads_done_{CallTraits::kRpcType == RpcType::kUnary};
-    bool is_interrupted_{false};
     bool is_finished_{false};
 };
 
@@ -143,7 +148,7 @@ Responder<CallTraits>::Responder(CallState& state, RawResponder& raw_responder)
 
 template <typename CallTraits>
 Responder<CallTraits>::~Responder() {
-    UASSERT(is_finished_ || is_interrupted_ || engine::current_task::ShouldCancel());
+    UASSERT(is_finished_ || IsInterrupted() || engine::current_task::ShouldCancel());
 }
 
 template <typename CallTraits>
@@ -175,7 +180,7 @@ bool Responder<CallTraits>::DoRead(Request& request) {
 template <typename CallTraits>
 void Responder<CallTraits>::DoWrite(Response& response, const grpc::WriteOptions& options) {
     static_assert(!IsSingleResponseMethod(CallTraits::kRpcType));
-    UINVARIANT(!is_interrupted_, "'Write' called on an interrupted stream");
+    UINVARIANT(!IsInterrupted(), "'Write' called on an interrupted stream");
 
     if constexpr (std::is_base_of_v<google::protobuf::Message, Response>) {
         impl::ValidateResponseIsInitialized(response);
@@ -190,7 +195,7 @@ void Responder<CallTraits>::DoWrite(Response& response, const grpc::WriteOptions
         if (!are_reads_done_) {
             are_reads_done_ = true;
             if (!impl::SendInitialMetadata(raw_responder_)) {
-                is_interrupted_ = true;
+                SetInterrupted();
                 throw RpcInterruptedError(GetCallName(), "SendInitialMetadata");
             }
         }
@@ -199,13 +204,13 @@ void Responder<CallTraits>::DoWrite(Response& response, const grpc::WriteOptions
     grpc::ByteBuffer buffer;
     auto serialization_status = ugrpc::impl::SerializeMessage(response, buffer);
     if (!serialization_status.ok()) {
-        is_interrupted_ = true;
+        SetInterrupted();
         throw ErrorWithStatus{std::move(serialization_status)};
     }
     SetResponseSizeBytes(buffer.Length());
 
     if (!impl::Write(raw_responder_, buffer, options)) {
-        is_interrupted_ = true;
+        SetInterrupted();
         throw RpcInterruptedError(GetCallName(), "Write");
     }
 }
@@ -230,7 +235,7 @@ template <typename CallTraits>
 }
 
 template <typename CallTraits>
-[[nodiscard]] bool Responder<CallTraits>::Finish(const Response& response) {
+[[nodiscard]] bool Responder<CallTraits>::Finish(const Response& response, grpc::Status& status) {
     UINVARIANT(!is_finished_, "'Finish' called on a finished stream");
 
     if constexpr (std::is_base_of_v<google::protobuf::Message, Response>) {
@@ -242,7 +247,8 @@ template <typename CallTraits>
     grpc::ByteBuffer buffer;
     auto serialization_status = ugrpc::impl::SerializeMessage(response, buffer);
     if (!serialization_status.ok()) {
-        return FinishWithError(serialization_status);
+        status = std::move(serialization_status);
+        return FinishWithError(status);
     }
     SetResponseSizeBytes(buffer.Length());
 

@@ -10,6 +10,8 @@ namespace tests::server {
 
 class ServerMiddlewareBaseMock : public ugrpc::server::MiddlewareBase {
 public:
+    MOCK_METHOD(void, PreCallStart, (ugrpc::server::MiddlewareCallContext&), (const, override));
+
     MOCK_METHOD(void, OnCallStart, (ugrpc::server::MiddlewareCallContext&), (const, override));
 
     MOCK_METHOD(
@@ -31,6 +33,13 @@ public:
     MOCK_METHOD(
         void,
         OnCallFinish,
+        (ugrpc::server::MiddlewareCallContext&, const std::optional<grpc::Status>&),
+        (const, override)
+    );
+
+    MOCK_METHOD(
+        void,
+        PostCallFinish,
         (ugrpc::server::MiddlewareCallContext&, const std::optional<grpc::Status>&),
         (const, override)
     );

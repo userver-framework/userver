@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -13,6 +14,7 @@
 #include <userver/dynamic_config/snapshot.hpp>
 #include <userver/tracing/in_place_span.hpp>
 #include <userver/utils/any_storage.hpp>
+#include <userver/utils/assert.hpp>
 
 #include <userver/ugrpc/impl/statistics_scope.hpp>
 #include <userver/ugrpc/rpc_type.hpp>
@@ -29,7 +31,7 @@ namespace ugrpc::server::impl {
 
 struct ServiceTracingConfig;
 
-// Non-templated dependencies of CallProcessor. Must be movable.
+// Non-templated dependencies of CallState. Must be movable.
 struct CallParams {
     grpc::ServerContextBase& server_context;
     RpcType rpc_type{};
@@ -42,14 +44,19 @@ struct CallParams {
     const dynamic_config::Source& config_source;
     const ServiceTracingConfig& tracing_config;
     const bool use_protobuf_arena;
+    const std::chrono::steady_clock::time_point call_accept_time;
 };
 
-// Non-templated state of CallProcessor. Can be non-movable.
+// Non-templated call state owned by AsyncCallProcessor. Can be non-movable.
 struct CallState : CallParams {
     explicit CallState(CallParams&& params);
 
+    void CreateSpan();
+
+    bool HasSpan() const noexcept { return span.has_value(); }
+
     tracing::Span& GetSpan() noexcept {
-        UASSERT(span);
+        UASSERT(HasSpan());
         return span->Get();
     }
 

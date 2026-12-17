@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <exception>
 #include <functional>
@@ -13,6 +14,7 @@
 
 #include <grpcpp/server_context.h>
 #include <grpcpp/support/server_callback.h>
+#include <grpcpp/support/status.h>
 #include <boost/smart_ptr/intrusive_ref_counter.hpp>
 
 #include <userver/engine/async.hpp>
@@ -34,9 +36,9 @@
 #include <userver/ugrpc/impl/event_base.hpp>
 #include <userver/ugrpc/impl/static_service_metadata.hpp>
 #include <userver/ugrpc/impl/statistics.hpp>
-#include <userver/ugrpc/impl/statistics_scope.hpp>
 #include <userver/ugrpc/impl/statistics_storage.hpp>
 #include <userver/ugrpc/server/call_context.hpp>
+#include <userver/ugrpc/server/impl/call_hooks.hpp>
 #include <userver/ugrpc/server/impl/call_processor.hpp>
 #include <userver/ugrpc/server/impl/call_state.hpp>
 #include <userver/ugrpc/server/impl/call_traits.hpp>
@@ -48,7 +50,7 @@
 #include <userver/ugrpc/server/impl/request_async_call.hpp>
 #include <userver/ugrpc/server/impl/service_internals.hpp>
 #include <userver/ugrpc/server/impl/service_worker.hpp>
-#include <userver/ugrpc/server/middlewares/base.hpp>
+#include <userver/ugrpc/server/impl/status_utils.hpp>
 #include <userver/ugrpc/server/service_base.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -148,26 +150,50 @@ public:
 
     template <typename Call>
     void ProcessAsync(Call& call) noexcept {
+        UASSERT(!state_ && !hooks_);
+
         try {
             intrusive_ptr_add_ref(&call);
 
-            utils::FastScopeGuard overloaded_guard([this, &call]() noexcept {
-                ProcessRatelimited(call);
+            utils::FastScopeGuard early_finish_guard([this, &call]() noexcept {
+                FinishEarly(call);
+                hooks_.reset();
+                state_.reset();
                 intrusive_ptr_release(&call);
             });
+
+            state_.emplace(MakeCallParams(std::chrono::steady_clock::now()));
+            hooks_.emplace(*state_);
+
+            if constexpr (IsSingleRequestMethod(CallTraits::kRpcType)) {
+                UASSERT(serialized_initial_request_.Valid());
+                state_->latest_request_size_bytes = serialized_initial_request_.Length();
+            }
+            hooks_->RunPreCallStart(early_finish_status_);
+
+            if (early_finish_status_) {
+                return;
+            }
 
             // The EventEngine callback returns soon, so its worker can run the handler next.
             const engine::impl::HandoffScope handoff_scope;
             auto process_call_task = engine::AsyncNoTracing(
                 method_data_.service_data.internals.task_processor,
-                [this, &call, overloaded_guard = std::move(overloaded_guard)]() mutable {
-                    overloaded_guard.Release();
+                [this, &call, early_finish_guard = std::move(early_finish_guard)]() mutable {
+                    PrepareCallStateForTask();
+                    if (early_finish_status_) {
+                        return;
+                    }
 
+                    const utils::FastScopeGuard cleanup_guard([this, &call]() noexcept {
+                        hooks_.reset();
+                        state_.reset();
+                        intrusive_ptr_release(&call);
+                    });
+
+                    early_finish_guard.Release();
                     SetCancellationToken(engine::current_task::GetCancellationToken());
-
                     ProcessCall();
-
-                    intrusive_ptr_release(&call);
                 }
             );
 
@@ -176,7 +202,7 @@ public:
                 std::move(process_call_task)
             );
         } catch (const std::exception& ex) {
-            LOG_ERROR() << "Failed to start a gRPC handler task: " << ex;
+            LOG_ERROR() << "Failed to prepare or start a gRPC handler task: " << ex;
         }
     }
 
@@ -189,7 +215,7 @@ public:
     }
 
 private:
-    void ProcessCall() {
+    CallParams MakeCallParams(std::chrono::steady_clock::time_point call_accept_time) const {
         const auto& metadata = method_data_.service_data.metadata;
         std::string_view call_name = GetMethodFullNameWithoutSlash(metadata, method_data_.method_id);
         std::string_view service_name = metadata.service_full_name;
@@ -201,37 +227,66 @@ private:
             method_name = method_name_parts.method_name;
         }
 
+        return CallParams{
+            server_context_,
+            CallTraits::kRpcType,
+            call_name,
+            service_name,
+            method_name,
+            method_data_.method_statistics,
+            method_data_.service_data.internals.statistics_storage,
+            method_data_.service_data.internals.middlewares,
+            method_data_.service_data.internals.config_source,
+            method_data_.service_data.internals.tracing_config,
+            method_data_.service_data.internals.use_protobuf_arena &&
+                !std::is_same_v<typename CallTraits::Context, GenericCallContext>,
+            call_accept_time,
+        };
+    }
+
+    void PrepareCallStateForTask() {
+        UASSERT(state_);
+        UASSERT(!state_->HasSpan());
+
+        try {
+            state_->CreateSpan();
+        } catch (const std::exception&) {
+            early_finish_status_ = grpc::Status{grpc::StatusCode::INTERNAL, "Failed to prepare call state"};
+        }
+    }
+
+    void ProcessCall() {
+        UASSERT(state_ && hooks_);
         CallProcessor<CallTraits> call_processor{
-            CallParams{
-                server_context_,
-                CallTraits::kRpcType,
-                call_name,
-                service_name,
-                method_name,
-                method_data_.method_statistics,
-                method_data_.service_data.internals.statistics_storage,
-                method_data_.service_data.internals.middlewares,
-                method_data_.service_data.internals.config_source,
-                method_data_.service_data.internals.tracing_config,
-                method_data_.service_data.internals.use_protobuf_arena &&
-                    !std::is_same_v<typename CallTraits::Context, GenericCallContext>,
-            },
+            *state_,
             responder_,
             serialized_initial_request_,
             method_data_.service,
             method_data_.service_method,
         };
 
-        call_processor.ProcessCall();
+        call_processor.ProcessCall(*hooks_);
     }
 
     template <typename Call>
-    void ProcessRatelimited(Call& call) {
-        impl::AddRatelimitMetadata(server_context_);
-        call.FinishWithError(grpc::Status{kRatelimitedStatusCode, "Congestion control: rate limit exceeded"});
+    void FinishEarly(Call& call) {
+        if (!state_) {
+            call.FinishWithError(grpc::Status{grpc::StatusCode::INTERNAL, "Failed to initialize call data"});
+            return;
+        }
 
-        ugrpc::impl::RpcStatisticsScope stats_scope{method_data_.method_statistics};
-        stats_scope.OnExplicitFinish(kRatelimitedStatusCode);
+        auto& state = *state_;
+        if (!early_finish_status_) {
+            // All 'PreCallStart' were successful but we still need to finish call - this occurs
+            // only when congestion control denied the call
+            impl::AddRatelimitMetadata(server_context_);
+            early_finish_status_ = grpc::Status{kRatelimitedStatusCode, "Congestion control: rate limit exceeded"};
+        }
+        impl::NormalizeStatus(*early_finish_status_);
+        call.FinishWithError(*early_finish_status_);
+        state.statistics_scope.OnExplicitFinish(early_finish_status_->error_code());
+
+        hooks_->RunPostCallFinish(early_finish_status_);
     }
 
     void SetCancellationToken(engine::TaskCancellationToken cancellation_token) {
@@ -249,7 +304,9 @@ private:
     ServerContext& server_context_;
     SerializedInitialRequest& serialized_initial_request_;
     Responder& responder_;
-
+    std::optional<CallState> state_;
+    std::optional<CallHooks> hooks_;
+    std::optional<grpc::Status> early_finish_status_;
     engine::TaskCancellationToken cancellation_token_;
 
     // True if CancellationToken registered
@@ -451,14 +508,12 @@ public:
 
 private:
     const utils::impl::WaitTokenStorageLock wait_token_;
-
     MethodData<GrpcppService, CallbackTraits> method_data_;
 
     // Keep the context alive for OnCallFinish hooks after gRPC's OnDone.
     const ContextIntrusiveRef<ServerContext> server_context_;
 
     CallbackResponder<CallbackTraits> callback_responder_;
-
     AsyncCallProcessor<GrpcppService, CallbackTraits> async_call_processor_;
 };
 

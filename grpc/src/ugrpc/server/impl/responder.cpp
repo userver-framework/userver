@@ -1,8 +1,11 @@
 #include <userver/ugrpc/server/impl/responder.hpp>
 
+#include <optional>
 #include <ranges>
 
 #include <fmt/format.h>
+
+#include <userver/utils/assert.hpp>
 
 #include <userver/ugrpc/impl/statistics_storage.hpp>
 #include <userver/ugrpc/server/impl/exceptions.hpp>
@@ -56,24 +59,28 @@ void ResponderBase::SetResponseSizeBytes(std::size_t size) noexcept { state_.lat
 
 void ResponderBase::ApplyRequestHook(google::protobuf::Message& request) {
     auto lock = TakeMutexIfBidirectional();
-    grpc::Status status;
+    std::optional<grpc::Status> status;
     MiddlewareCallContext middleware_call_context{utils::impl::InternalTag{}, state_, status};
     for (const auto& middleware : state_.middlewares) {
         middleware->PostRecvMessage(middleware_call_context, request);
-        if (!status.ok()) {
-            throw impl::MiddlewareRpcInterruptionError(std::move(status));
+        if (status) {
+            // MiddlewareCallContext::SetError only stores error statuses.
+            UASSERT(!status->ok());
+            throw impl::MiddlewareRpcInterruptionError(std::move(*status));
         }
     }
 }
 
 void ResponderBase::ApplyResponseHook(google::protobuf::Message& response) {
     auto lock = TakeMutexIfBidirectional();
-    grpc::Status status;
+    std::optional<grpc::Status> status;
     MiddlewareCallContext middleware_call_context{utils::impl::InternalTag{}, state_, status};
     for (const auto& middleware : std::views::reverse(state_.middlewares)) {
         middleware->PreSendMessage(middleware_call_context, response);
-        if (!status.ok()) {
-            throw impl::MiddlewareRpcInterruptionError(std::move(status));
+        if (status) {
+            // MiddlewareCallContext::SetError only stores error statuses.
+            UASSERT(!status->ok());
+            throw impl::MiddlewareRpcInterruptionError(std::move(*status));
         }
     }
 }

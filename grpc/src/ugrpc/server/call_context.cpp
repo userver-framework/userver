@@ -22,7 +22,9 @@ std::string_view CallContextBase::GetServiceName() const { return state_.service
 
 std::string_view CallContextBase::GetMethodName() const { return state_.method_name; }
 
-tracing::Span& CallContextBase::GetSpan() { return state_.GetSpan(); }
+std::chrono::steady_clock::time_point CallContextBase::GetCallAcceptTime() const noexcept {
+    return state_.call_accept_time;
+}
 
 utils::AnyStorage<StorageContext>& CallContextBase::GetStorageContext() { return state_.storage_context; }
 
@@ -31,6 +33,10 @@ utils::OptionalRef<google::protobuf::Arena> CallContextBase::GetArena() const {
 }
 
 std::shared_ptr<google::protobuf::Arena> CallContextBase::GetArenaSharedPtr() const noexcept { return state_.arena; }
+
+tracing::Span& CallContext::GetSpan() { return GetCallState(utils::impl::InternalTag{}).GetSpan(); }
+
+tracing::Span& GenericCallContext::GetSpan() { return GetCallState(utils::impl::InternalTag{}).GetSpan(); }
 
 void GenericCallContext::SetMetricsCallName(std::string_view call_name) {
     auto& state = GetCallState(utils::impl::InternalTag{});

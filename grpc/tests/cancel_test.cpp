@@ -337,10 +337,21 @@ namespace {
 
 class UnitTestServiceCancelError final : public sample::ugrpc::UnitTestServiceBase {
 public:
-    ChatResult Chat(CallContext& /*context*/, ChatReaderWriter& /*stream*/) override {
-        engine::SleepFor(std::chrono::milliseconds(500));
+    ChatResult Chat(CallContext&, ChatReaderWriter&) override {
+        chat_started_.Send();
+
+        engine::SingleConsumerEvent wait_for_cancel;
+        EXPECT_EQ(
+            wait_for_cancel.WaitUntil(engine::Deadline::FromDuration(utest::kMaxTestWaitTime)),
+            engine::FutureStatus::kCancelled
+        );
         throw std::runtime_error("Some error");
     }
+
+    bool WaitForChatStart() { return chat_started_.WaitForEventFor(utest::kMaxTestWaitTime); }
+
+private:
+    engine::SingleConsumerEvent chat_started_;
 };
 
 }  // namespace
@@ -366,14 +377,7 @@ UTEST_F(GrpcCancelError, CancelByError) {
         EXPECT_FALSE(GetStatistics("grpc.client.total", {{"grpc_code", "CANCELLED"}}).SingleMetricOptional("status"));
         EXPECT_EQ(get_metric("status", {{"grpc_code", "UNKNOWN"}}), 0);
 
-        // Make sure server process request
-        const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
-        while (0 == GetServer().GetTotalRequests()) {
-            if (deadline.IsReached()) {
-                FAIL() << "Server do not process request until max test timeout";
-            }
-            engine::InterruptibleSleepFor(std::chrono::milliseconds{10});
-        }
+        ASSERT_TRUE(GetService().WaitForChatStart()) << "The server did not enter Chat before the test deadline";
     }
 
     // Make sure server logs are written.

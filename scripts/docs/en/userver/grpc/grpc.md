@@ -341,10 +341,10 @@ Use ugrpc::server::MiddlewareBase to implement new middlewares.
 For an uninterrupted handler, completion queues classify the RPC as finished when the final completion
 event has `ok=true`. The callback backend samples `IsCancelled()` immediately after the
 `Finish`/`WriteAndFinish` call returns. These calls initiate completion without waiting for `OnDone`.
-If cancellation is observed, the RPC is classified as interrupted, and `OnCallFinish` receives `std::nullopt`.
-Otherwise, the RPC is accounted with its final gRPC status, including error statuses.
-Cancellation concurrent with or after this snapshot may still leave the RPC classified as finished.
-Neither backend guarantees delivery of the final status to the client.
+If cancellation is observed, the RPC is classified as interrupted, and `OnCallFinish` and `PostCallFinish`
+receive `std::nullopt`. Otherwise, the RPC is accounted with its final gRPC status, including error
+statuses. Cancellation concurrent with or after this snapshot may still leave the RPC classified as
+finished. Neither backend guarantees delivery of the final status to the client.
 
 #### List of standard server middlewares:
 
@@ -389,7 +389,8 @@ Config example:
 
 ## gRPC Logs
 
-Each gRPC call generates a span ( `tracing::Span` ) containing tags which are inherited by all child logs.
+When the RPC processing task starts, it creates a span (@ref tracing::Span)
+whose tags are inherited by all child logs.
 
 Additionally, if logging is activated, a separate log is generated for every gRPC request-response in `grpc-server-logging` and `grpc-client-logging` middlewares.
 

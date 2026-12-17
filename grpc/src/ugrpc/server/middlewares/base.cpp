@@ -1,6 +1,7 @@
 #include <userver/ugrpc/server/middlewares/base.hpp>
 
 #include <userver/components/component.hpp>
+#include <userver/utils/assert.hpp>
 #include <userver/utils/impl/internal_tag.hpp>
 
 #include <userver/ugrpc/rpc_type.hpp>
@@ -11,7 +12,11 @@ USERVER_NAMESPACE_BEGIN
 
 namespace ugrpc::server {
 
-MiddlewareCallContext::MiddlewareCallContext(utils::impl::InternalTag, impl::CallState& state, grpc::Status& status)
+MiddlewareCallContext::MiddlewareCallContext(
+    utils::impl::InternalTag,
+    impl::CallState& state,
+    std::optional<grpc::Status>& status
+)
     : CallContextBase(utils::impl::InternalTag{}, state),
       status_(status)
 {}
@@ -27,7 +32,10 @@ RpcType MiddlewareCallContext::GetRpcType() const noexcept { return GetCallState
 
 const dynamic_config::Snapshot& MiddlewareCallContext::GetInitialDynamicConfig() const {
     const auto& config_snapshot = GetCallState(utils::impl::InternalTag{}).config_snapshot;
-    UINVARIANT(config_snapshot.has_value(), "GetInitialDynamicConfig can only be called in OnCallStart");
+    UINVARIANT(
+        config_snapshot.has_value(),
+        "The dynamic config snapshot may have been accessed from a middleware hook invoked after handler execution"
+    );
     return *config_snapshot;
 }
 
@@ -43,9 +51,22 @@ std::optional<std::size_t> MiddlewareCallContext::GetLatestResponseSizeBytes() c
     return GetCallState(utils::impl::InternalTag{}).latest_response_size_bytes;
 }
 
+utils::OptionalRef<tracing::Span> MiddlewareCallContext::GetOptionalSpan() noexcept {
+    auto& state = GetCallState(utils::impl::InternalTag{});
+    return state.HasSpan() ? utils::OptionalRef{state.GetSpan()} : std::nullopt;
+}
+
+tracing::Span& MiddlewareCallContext::GetSpan() {
+    auto& state = GetCallState(utils::impl::InternalTag{});
+    UINVARIANT(state.HasSpan(), "The RPC span has not been initialized");
+    return state.GetSpan();
+}
+
 MiddlewareBase::MiddlewareBase() = default;
 
 MiddlewareBase::~MiddlewareBase() = default;
+
+void MiddlewareBase::PreCallStart(MiddlewareCallContext&) const {}
 
 void MiddlewareBase::OnCallStart(MiddlewareCallContext&) const {}
 
@@ -56,6 +77,8 @@ void MiddlewareBase::PreSendMessage(MiddlewareCallContext&, google::protobuf::Me
 void MiddlewareBase::PreSendStatus(MiddlewareCallContext&, grpc::Status&) const {}
 
 void MiddlewareBase::OnCallFinish(MiddlewareCallContext&, const std::optional<grpc::Status>&) const {}
+
+void MiddlewareBase::PostCallFinish(MiddlewareCallContext&, const std::optional<grpc::Status>&) const {}
 
 }  // namespace ugrpc::server
 

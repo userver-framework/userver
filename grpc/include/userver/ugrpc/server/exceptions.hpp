@@ -42,6 +42,7 @@ public:
 
 /// @brief Users can throw ErrorWithStatus in their
 /// RPC's implementation to return provided status code as a result.
+/// The RPC framework converts an OK status to INTERNAL.
 class ErrorWithStatus : public BaseError {
 public:
     explicit ErrorWithStatus(grpc::Status status);
