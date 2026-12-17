@@ -2644,6 +2644,7 @@
   "grpc/functional_tests/basic_chaos/tests-grpcserver/test_server_client_bytes.py":"taxi/uservices/userver/grpc/functional_tests/basic_chaos/tests-grpcserver/test_server_client_bytes.py",
   "grpc/functional_tests/basic_chaos/tests-grpcserver/test_server_smaller_parts.py":"taxi/uservices/userver/grpc/functional_tests/basic_chaos/tests-grpcserver/test_server_smaller_parts.py",
   "grpc/functional_tests/basic_chaos/tests-nonchaos/conftest.py":"taxi/uservices/userver/grpc/functional_tests/basic_chaos/tests-nonchaos/conftest.py",
+  "grpc/functional_tests/basic_chaos/tests-nonchaos/test_access_log.py":"taxi/uservices/userver/grpc/functional_tests/basic_chaos/tests-nonchaos/test_access_log.py",
   "grpc/functional_tests/basic_chaos/tests-nonchaos/test_basic.py":"taxi/uservices/userver/grpc/functional_tests/basic_chaos/tests-nonchaos/test_basic.py",
   "grpc/functional_tests/basic_chaos/tests-nonchaos/test_deadline_absolute.py":"taxi/uservices/userver/grpc/functional_tests/basic_chaos/tests-nonchaos/test_deadline_absolute.py",
   "grpc/functional_tests/basic_chaos/tests-nonchaos/test_tracing_metadata.py":"taxi/uservices/userver/grpc/functional_tests/basic_chaos/tests-nonchaos/test_tracing_metadata.py",

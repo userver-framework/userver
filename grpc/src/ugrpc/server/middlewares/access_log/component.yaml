@@ -5,3 +5,16 @@ properties:
     access-tskv-logger:
         type: string
         description: 'name of "access-tskv.log" logger, must have "format: raw"'
+    logger_access_tskv_extra_fields:
+        type: object
+        description: |
+            Additional fields included in every gRPC access-tskv record. Names must be lowercase.
+            Configure these fields once for all services using this component.
+            Fields without a value are written as "-".
+        default: {}
+        properties: {}
+        additionalProperties:
+            type: object
+            description: settings for an additional access-tskv field
+            additionalProperties: false
+            properties: {}

@@ -1,6 +1,5 @@
 #include <ugrpc/server/impl/format_log_message.hpp>
 
-#include <userver/logging/log_extra.hpp>
 #include <userver/utils/assert.hpp>
 
 #include <benchmark/benchmark.h>
@@ -19,13 +18,12 @@ void FormatLogMessage(benchmark::State& state) {
 
     // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
     for (auto _ : state) {
-        auto result =
-            ugrpc::server::impl::FormatLogMessage(metadata, peer, start_time, call_name, grpc::StatusCode::OK, nullptr);
+        auto
+            result = ugrpc::server::impl::FormatLogMessage(metadata, peer, start_time, call_name, grpc::StatusCode::OK);
         benchmark::DoNotOptimize(result);
     }
 
-    auto result =
-        ugrpc::server::impl::FormatLogMessage(metadata, peer, start_time, call_name, grpc::StatusCode::OK, nullptr);
+    auto result = ugrpc::server::impl::FormatLogMessage(metadata, peer, start_time, call_name, grpc::StatusCode::OK);
 
     const std::string_view log_line_view{result.ExtractTextLogItem().log_line};  // Convert SmallString to string_view
 

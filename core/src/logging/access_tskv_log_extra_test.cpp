@@ -1,7 +1,6 @@
 #include <userver/logging/access_tskv_log_extra.hpp>
 
 #include <cstddef>
-#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -63,10 +62,12 @@ TEST(AccessTskvLogExtra, PreservesEmptyValue) {
     EXPECT_TRUE(extra.HasField(key));
 }
 
-TEST(AccessTskvLogExtra, IgnoresUnknownKey) {
-    const auto key = MakeKey("unknown", std::numeric_limits<std::size_t>::max());
-    AccessTskvLogExtra extra;
+TEST(AccessTskvLogKey, CreateUnknown) {
+    const auto key = AccessTskvLogKey::CreateUnknown("missing=field");
+    ASSERT_TRUE(key.IsUnknown());
+    EXPECT_EQ(key.GetEscapedFieldName(utils::impl::InternalTag{}), "\tmissing\\=field=");
 
+    AccessTskvLogExtra extra;
     extra.AddField(key, "value");
 
     EXPECT_TRUE(extra.GetString(utils::impl::InternalTag{}).empty());

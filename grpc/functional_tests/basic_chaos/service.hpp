@@ -12,9 +12,11 @@
 #include <userver/components/component_base.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/logging/access_tskv_log_key.hpp>
 #include <userver/testsuite/testpoint.hpp>
 #include <userver/yaml_config/merge_schemas.hpp>
 
+#include <userver/ugrpc/server/middlewares/access_log/log_extra.hpp>
 #include <userver/ugrpc/server/service_component_base.hpp>
 
 #include <samples/greeter_client.usrv.pb.hpp>
@@ -31,7 +33,8 @@ public:
     GreeterServiceComponent(const components::ComponentConfig& config, const components::ComponentContext& context)
         : api::GreeterServiceBase::Component(config, context),
           prefix_(config["greeting-prefix"].As<std::string>()),
-          greeter_client_(context.FindComponent<GreeterClient>())
+          greeter_client_(context.FindComponent<GreeterClient>()),
+          greeting_key_(ugrpc::server::middlewares::access_log::GetAccessTskvLogKey(context, "greeting"))
     {}
 
     inline SayHelloResult SayHello(CallContext& context, api::GreetingRequest&& request) final;
@@ -57,13 +60,20 @@ public:
 private:
     const std::string prefix_;
     GreeterClient& greeter_client_;
+    const logging::AccessTskvLogKey greeting_key_;
 };
 
 GreeterServiceComponent::SayHelloResult GreeterServiceComponent::SayHello(
-    CallContext& /*context*/,
+    CallContext& context,
     api::GreetingRequest&& request
 ) {
     api::GreetingResponse response;
+
+    if (request.name() == "test_access_log_field") {
+        ugrpc::server::middlewares::access_log::SetAdditionalLogKeys(context, {{greeting_key_, request.name()}});
+        response.set_greeting(greeting_key_.IsUnknown() ? "unknown" : "known");
+        return response;
+    }
 
     if (request.name() == "test_payload_cancellation") {
         engine::InterruptibleSleepFor(std::chrono::seconds(20));

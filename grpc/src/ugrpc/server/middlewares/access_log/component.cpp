@@ -2,6 +2,7 @@
 
 #include <userver/components/component_config.hpp>
 #include <userver/components/component_context.hpp>
+#include <userver/logging/impl/access_tskv_log_field_config.hpp>
 #include <userver/middlewares/groups.hpp>
 #include <userver/yaml_config/merge_schemas.hpp>
 
@@ -15,6 +16,12 @@ USERVER_NAMESPACE_BEGIN
 
 namespace ugrpc::server::middlewares::access_log {
 
+namespace {
+
+constexpr char kExtraFieldsOption[] = "logger_access_tskv_extra_fields";
+
+}  // namespace
+
 Component::Component(const components::ComponentConfig& config, const components::ComponentContext& context)
     : MiddlewareFactoryComponentBase(
           config,
@@ -22,20 +29,27 @@ Component::Component(const components::ComponentConfig& config, const components
           USERVER_NAMESPACE::middlewares::MiddlewareDependencyBuilder()
               .InGroup<USERVER_NAMESPACE::middlewares::groups::Logging>()
       ),
-      logging_component_(context.FindComponent<components::Logging>())
+      logging_component_(context.FindComponent<components::Logging>()),
+      access_tskv_registry_(logging::impl::ParseAccessTskvLogFields(config[kExtraFieldsOption]))
 {}
 
 std::shared_ptr<const MiddlewareBase> Component::CreateMiddleware(
     const ServiceInfo&,
     const yaml_config::YamlConfig& middleware_config
 ) const {
-    Settings settings;
     const auto logger_name = middleware_config["access-tskv-logger"].As<std::string>();
-    settings.access_tskv_logger = logging_component_.GetTextLogger(logger_name);
-    return std::make_shared<Middleware>(std::move(settings));
+    return std::make_shared<Middleware>(Settings{
+        .access_tskv_logger = logging_component_.GetTextLogger(logger_name),
+        .access_tskv_registry = access_tskv_registry_,
+    });
 }
 
-yaml_config::Schema Component::GetMiddlewareConfigSchema() const { return GetStaticConfigSchema(); }
+yaml_config::Schema Component::GetMiddlewareConfigSchema() const {
+    auto schema = GetStaticConfigSchema();
+    // Field keys are shared by all services that use this factory.
+    schema.properties->erase(kExtraFieldsOption);
+    return schema;
+}
 
 yaml_config::Schema Component::GetStaticConfigSchema() {
     return yaml_config::MergeSchemasFromResource<

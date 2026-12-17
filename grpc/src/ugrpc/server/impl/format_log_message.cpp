@@ -54,8 +54,7 @@ logging::impl::LogExtraTskvFormatter FormatLogMessage(
     std::string_view peer,
     std::chrono::system_clock::time_point start_time,
     std::string_view call_name,
-    std::optional<grpc::StatusCode> code,
-    const logging::LogExtra* log_extra
+    std::optional<grpc::StatusCode> code
 ) {
     const auto it = metadata.find("user-agent");
     std::string_view user_agent;
@@ -97,10 +96,6 @@ logging::impl::LogExtraTskvFormatter FormatLogMessage(
         code.has_value() ? std::to_string(static_cast<int>(*code)) : "-",
         code.has_value() ? ToString(*code) : "-"
     );
-
-    if (log_extra) {
-        formatter.Append(*log_extra);
-    }
 
     return formatter;
 }

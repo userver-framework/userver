@@ -20,6 +20,10 @@ AccessTskvLogKey::AccessTskvLogKey(AccessTskvLogKey&& other) noexcept
       field_index_(std::exchange(other.field_index_, kUnknownIndex))
 {}
 
+AccessTskvLogKey AccessTskvLogKey::CreateUnknown(std::string_view field_name) {
+    return AccessTskvLogKey{utils::impl::InternalTag{}, field_name, kUnknownIndex};
+}
+
 }  // namespace logging
 
 USERVER_NAMESPACE_END

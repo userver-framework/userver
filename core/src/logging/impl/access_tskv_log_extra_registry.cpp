@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <iterator>
-#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -103,7 +102,7 @@ AccessTskvLogKey AccessTskvLogExtraRegistry::GetFieldKey(std::string_view field_
         }
     }
 
-    return AccessTskvLogKey{utils::impl::InternalTag{}, field_name, std::numeric_limits<std::size_t>::max()};
+    return AccessTskvLogKey::CreateUnknown(field_name);
 }
 
 void AccessTskvLogExtraRegistry::AppendFields(TextLogItem& item, const AccessTskvLogExtra& log_extra) const {

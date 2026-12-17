@@ -3,7 +3,11 @@
 /// @file userver/ugrpc/server/middlewares/access_log/component.hpp
 /// @brief @copybrief ugrpc::server::middlewares::access_log::Component
 
+#include <string_view>
+
+#include <userver/logging/access_tskv_log_key.hpp>
 #include <userver/logging/component.hpp>
+#include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
 
 #include <userver/ugrpc/server/middlewares/base.hpp>
 
@@ -13,10 +17,6 @@ USERVER_NAMESPACE_BEGIN
 /// @see @ref scripts/docs/en/userver/grpc/server_middlewares.md
 /// @see @ref ugrpc::server::middlewares::access_log::Component
 namespace ugrpc::server::middlewares::access_log {
-
-/// @brief Storage to handle additional fields in access_log
-/// @snippet grpc/tests/logging/access_log_test.cpp grpc log extra tag
-inline const utils::AnyStorageDataTag<ugrpc::server::StorageContext, logging::LogExtra> kLogExtraTag;
 
 /// @ingroup userver_components userver_base_classes
 ///
@@ -59,7 +59,10 @@ public:
     static yaml_config::Schema GetStaticConfigSchema();
 
 private:
+    friend logging::AccessTskvLogKey GetAccessTskvLogKey(const components::ComponentContext&, std::string_view);
+
     components::Logging& logging_component_;
+    const logging::impl::AccessTskvLogExtraRegistry access_tskv_registry_;
 };
 
 }  // namespace ugrpc::server::middlewares::access_log

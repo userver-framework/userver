@@ -9,7 +9,6 @@
 #include <grpcpp/support/string_ref.h>
 
 #include <userver/logging/impl/log_extra_tskv_formatter.hpp>
-#include <userver/logging/log_extra.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -20,8 +19,7 @@ logging::impl::LogExtraTskvFormatter FormatLogMessage(
     std::string_view peer,
     std::chrono::system_clock::time_point start_time,
     std::string_view call_name,
-    std::optional<grpc::StatusCode> code,
-    const logging::LogExtra* log_extra
+    std::optional<grpc::StatusCode> code
 );
 
 }  // namespace ugrpc::server::impl

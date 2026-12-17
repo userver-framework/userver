@@ -15,9 +15,8 @@ USERVER_NAMESPACE_BEGIN
 
 namespace logging {
 
-/// @brief An opaque key for a configured access-tskv log field.
-/// Keys are obtained from the server configuration and should not be created
-/// manually. After a move to another object, the source key is unknown.
+/// @brief An opaque key for an access-tskv log field.
+/// Obtain configured keys at component startup. After a move to another object, the source key is unknown.
 class AccessTskvLogKey final {
 public:
     /// @cond
@@ -37,7 +36,11 @@ public:
     }
     ~AccessTskvLogKey() = default;
 
-    /// @brief Whether the field is absent from the access-log configuration.
+    /// @brief Creates a key for the named field without a registry.
+    /// @ref logging::AccessTskvLogExtra::AddField ignores this key.
+    [[nodiscard]] static AccessTskvLogKey CreateUnknown(std::string_view field_name);
+
+    /// @brief Whether the key identifies no configured field.
     bool IsUnknown() const noexcept { return field_index_ == kUnknownIndex; }
 
     /// @cond
