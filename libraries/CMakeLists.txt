@@ -3,6 +3,7 @@ option(USERVER_FEATURE_S3API "Build S3 api client library" "${USERVER_LIB_ENABLE
 option(USERVER_FEATURE_SQS "Build SQS JSON client library" OFF)
 option(USERVER_FEATURE_GRPC_REFLECTION "Build grpc reflection library" "${USERVER_LIB_ENABLED_DEFAULT}")
 option(USERVER_FEATURE_GRPC_PROTOVALIDATE "Build grpc protovalidate library" "OFF")
+option(USERVER_FEATURE_KV_CACHE "Build key-value cache library" "${USERVER_LIB_ENABLED_DEFAULT}")
 option(USERVER_FEATURE_MULTI_INDEX_LRU "Build multi index lru library" "${USERVER_LIB_ENABLED_DEFAULT}")
 
 if(USERVER_FEATURE_S3API)
@@ -37,4 +38,9 @@ if(USERVER_FEATURE_GRPC_PROTOVALIDATE)
         message(FATAL_ERROR "'USERVER_FEATURE_GRPC_PROTOVALIDATE' requires 'USERVER_FEATURE_GRPC=ON'")
     endif()
     add_subdirectory(grpc-protovalidate)
+endif()
+
+if(USERVER_FEATURE_KV_CACHE)
+    _require_userver_core("USERVER_FEATURE_KV_CACHE")
+    add_subdirectory(kv-cache)
 endif()

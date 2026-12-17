@@ -32,6 +32,7 @@ userver is split into multiple CMake libraries.
 | `userver::sqs`             | `USERVER_FEATURE_SQS`                             | `sqs`                 | @ref scripts/docs/en/userver/libraries/sqs.md             |
 | `userver::otlp`            | `USERVER_FEATURE_OTLP`                            | `otlp`                | @ref opentelemetry "OpenTelemetry Protocol"               |
 | `userver::s3api`           | `USERVER_FEATURE_S3API`                           | `s3api`               | @ref scripts/docs/en/userver/libraries/s3api.md           |
+| `userver::kv-cache`        | `USERVER_FEATURE_KV_CACHE`                        | `kv-cache`            | @ref scripts/docs/en/userver/libraries/kv-cache.md        |
 | `userver::multi_index_lru` | `USERVER_FEATURE_MULTI_INDEX_LRU`                 | `multi_index_lru`     | @ref scripts/docs/en/userver/libraries/multi_index_lru.md |
 | `userver::easy`            | `USERVER_FEATURE_EASY`                            | `easy`                | @ref scripts/docs/en/userver/libraries/easy.md            |
 | `userver::grpc-reflection` | `USERVER_FEATURE_GRPC_REFLECTION`                 | `grpc-reflection`     | @ref scripts/docs/en/userver/libraries/grpc-reflection.md |
@@ -89,6 +90,7 @@ The exact format of setting cmake options varies depending on the method of buil
 | `USERVER_FEATURE_GRPC_REFLECTION` | Provide reflection service for gRPC                                               | `${USERVER_BUILD_ALL_COMPONENTS}`                           |
 | `USERVER_FEATURE_S3API`           | Provide S3 client for gRPC                                                        | `${USERVER_BUILD_ALL_COMPONENTS}`                           |
 | `USERVER_FEATURE_EASY`            | Provide library for easy prototyping                                              | `${USERVER_BUILD_ALL_COMPONENTS}`                           |
+| `USERVER_FEATURE_KV_CACHE`        | Provide a local key-value cache                                         | `USERVER_BUILD_ALL_COMPONENTS` AND `USERVER_FEATURE_CORE`      |
 | `USERVER_FEATURE_MULTI_INDEX_LRU` | Provide library for Multi Index LRU containers                                    | `${USERVER_BUILD_ALL_COMPONENTS}`                           |
 
 
