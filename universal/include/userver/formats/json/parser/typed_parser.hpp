@@ -5,8 +5,10 @@
 /// @ingroup userver_universal
 
 #include <optional>
+#include <utility>
 
 #include <userver/formats/json/parser/base_parser.hpp>
+#include <userver/formats/json/parser/parser_state.hpp>
 #include <userver/utils/assert.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -168,17 +170,15 @@ namespace impl {
 template <typename Parser>
 typename Parser::ResultType ParseSingle(Parser& parser, std::string_view input) {
     using ResultType = typename Parser::ResultType;
-    ResultType result{};
-
+    std::optional<ResultType> result;
+    SubscriberSinkOptional<ResultType> sink(result);
     parser.Reset();
-    SubscriberSink<ResultType> sink(result);
-    parser.Subscribe(sink);
+    parser.Subscribe(static_cast<Subscriber<ResultType>&>(sink));
 
     ParserState state;
     state.PushParser(parser.GetParser());
     state.ProcessInput(input);
-
-    return result;
+    return result ? std::move(*result) : ResultType{};
 }
 
 }  // namespace impl

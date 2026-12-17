@@ -133,3 +133,26 @@ def test_two_element_allof_schema(clean, schema_parser, additional_property1, ad
             cpp_name='::B',
         ),
     ], f'Actual parents: {foo_schema.parents}'
+
+
+def test_array_default_populates_all_bases(simple_gen):
+    parents = [
+        {'type': 'object', 'properties': {key: {'type': 'integer'}}, 'required': [key], 'additionalProperties': False}
+        for key in ('left', 'right')
+    ]
+    values = {'type': 'array', 'items': {'allOf': parents}, 'default': [{'right': 2, 'left': 1}]}
+    model = simple_gen({'type': 'object', 'properties': {'values': values}})['::type']
+    expr = model.fields['values'].array_default_expr()
+    assert '.left' in expr
+    assert '.right' in expr
+
+
+def test_array_default_rejects_unknown_property_in_strict_allof(simple_gen):
+    parents = [
+        {'type': 'object', 'properties': {key: {'type': 'integer'}}, 'additionalProperties': False}
+        for key in ('left', 'right')
+    ]
+    values = {'type': 'array', 'items': {'allOf': parents}, 'default': [{'left': 1, 'typo': 2}]}
+    with pytest.raises(translator.TranslatorError, match='unknown property') as exc:
+        simple_gen({'type': 'object', 'properties': {'values': values}})
+    assert exc.value.infile_path == '/definitions/type/properties/values/default/0/typo'

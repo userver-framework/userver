@@ -37,6 +37,12 @@ DefaultDict<T> Convert(U&& value, chaotic::convert::To<DefaultDict<T>>) {
 // Fills only `extra` and `__default__` fields of U
 template <typename T, typename U>
 U Convert(const DefaultDict<T>& value, chaotic::convert::To<U>) {
+    if constexpr (requires { U{.__default__ = value.GetDefaultValue(), .extra = {value.begin(), value.end()}}; }) {
+        if (value.HasDefaultValue()) {
+            return U{.__default__ = value.GetDefaultValue(), .extra = {value.begin(), value.end()}};
+        }
+    }
+
     U u;
     u.extra = {value.begin(), value.end()};
     if (value.HasDefaultValue()) {

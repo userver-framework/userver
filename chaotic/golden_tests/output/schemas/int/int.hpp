@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <userver/chaotic/io/std/vector.hpp>
 #include <userver/chaotic/object.hpp>
 
 #include <userver/chaotic/type_bundle_hpp.hpp>
@@ -11,7 +12,14 @@
 namespace ns {
 
 struct Int {
+    static constexpr auto kValues2AMinimum = 0;
+    static constexpr auto kValues2AMaximum = 10;
+    static std::vector<int> GetFieldDefaultvalues();
+    static std::vector<int> GetFieldDefaultvalues2();
+
     std::optional<int> foo{};
+    std::vector<int> values = GetFieldDefaultvalues();
+    std::vector<int> values2 = GetFieldDefaultvalues2();
 };
 
 bool operator==(const Int & lhs,const Int & rhs);

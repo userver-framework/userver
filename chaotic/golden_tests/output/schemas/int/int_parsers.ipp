@@ -3,6 +3,7 @@
 #include "int.hpp"
 
 #include <userver/chaotic/additional_properties.hpp>
+#include <userver/chaotic/array.hpp>
 #include <userver/chaotic/primitive.hpp>
 #include <userver/chaotic/validators.hpp>
 #include <userver/chaotic/with_type.hpp>
@@ -15,6 +16,8 @@ namespace ns {
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__Int_PropertiesNames = [](auto selector) {
     return selector().template Type<std::string_view>()
         .Case("foo")
+        .Case("values")
+        .Case("values2")
     ;
 };
 
@@ -30,6 +33,12 @@ Int Parse(
         .foo = value["foo"].template As<
             std::optional<USERVER_NAMESPACE::chaotic::Primitive<int>>
         >(),
+        .values = USERVER_NAMESPACE::chaotic::impl::ParseArrayField<
+            USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<int>, std::vector<int>>
+        >(value["values"], &::ns::Int::GetFieldDefaultvalues),
+        .values2 = USERVER_NAMESPACE::chaotic::impl::ParseArrayField<
+            USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<int, USERVER_NAMESPACE::chaotic::Minimum<::ns::Int::kValues2AMinimum>, USERVER_NAMESPACE::chaotic::Maximum<::ns::Int::kValues2AMaximum>>, std::vector<int>, USERVER_NAMESPACE::chaotic::MinItems<1>, USERVER_NAMESPACE::chaotic::MaxItems<3>, USERVER_NAMESPACE::chaotic::UniqueItems>
+        >(value["values2"], &::ns::Int::GetFieldDefaultvalues2),
     };
 
     USERVER_NAMESPACE::chaotic::ValidateNoAdditionalProperties(

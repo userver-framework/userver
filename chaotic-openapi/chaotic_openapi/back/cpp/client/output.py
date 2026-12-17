@@ -4,11 +4,10 @@ import os
 import pathlib
 from typing import Any
 
-import yaml
-
 from chaotic.back.cpp import types as cpp_types
 from chaotic.front import parser as chaotic_parser
 from chaotic.front import ref
+from chaotic.front import ref_resolver
 from chaotic_openapi.back.cpp.client import renderer
 
 TYPES_INCLUDES = [
@@ -153,8 +152,7 @@ def _get_template_includes(
 
 
 def extract_includes(name: str, path: pathlib.Path, schemas_dir: pathlib.Path) -> list[str] | None:
-    with open(path) as ifile:
-        content = yaml.safe_load(ifile)
+    content = chaotic_parser.load_schema_file(path)
 
     includes: list[str] = []
     is_file_produced = False
@@ -164,7 +162,7 @@ def extract_includes(name: str, path: pathlib.Path, schemas_dir: pathlib.Path) -
     def visit(data) -> None:
         nonlocal is_file_produced
         if isinstance(data, dict):
-            for v in data.values():
+            for _, v in ref_resolver.iter_schema_items(data):
                 visit(v)
             if '$ref' in data:
                 ref_ = data['$ref']
@@ -296,7 +294,7 @@ def external_libraries(schemas_dir: str) -> External:
 
     def visit(data) -> None:
         if isinstance(data, dict):
-            for v in data.values():
+            for _, v in ref_resolver.iter_schema_items(data):
                 visit(v)
             if 'x-taxi-cpp-type' in data:
                 types.add(data['x-taxi-cpp-type'])
@@ -319,9 +317,7 @@ def external_libraries(schemas_dir: str) -> External:
                 visit(v)
 
     for file in pathlib.Path(schemas_dir).rglob('*.yaml'):
-        with open(file) as ifile:
-            content = yaml.safe_load(ifile)
-            visit(content)
+        visit(chaotic_parser.load_schema_file(file))
 
     for type_ in types:
         if type_.startswith('::'):

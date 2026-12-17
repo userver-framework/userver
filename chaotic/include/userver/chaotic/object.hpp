@@ -1,5 +1,7 @@
 #pragma once
 
+#include <type_traits>
+
 #include <userver/chaotic/exception.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/utils/string_literal.hpp>
@@ -23,19 +25,45 @@ struct Optional {
     using Descriptor = DescriptorType;
 };
 
+namespace impl {
+
+struct DefaultedTraits {
+    // Older Clang versions do not reliably match reference non-type template arguments in a specialization.
+    template <typename T>
+    static constexpr bool kIsDefaulted = requires { requires std::is_same_v<T, typename T::DefaultedType>; };
+};
+
+}  // namespace impl
+
 template <typename DescriptorType, typename T, const T& Default>
 struct Defaulted {
     using Value = TypeOfDescriptor<DescriptorType>;
     using Descriptor = DescriptorType;
 
     static constexpr const T& DefaultValue = Default;
+
+    /// @brief Returns the default by reference or invokes the default function and forwards its result.
+    static constexpr decltype(auto) GetDefaultValue() {
+        if constexpr (std::is_function_v<T>) {
+            return Default();
+        } else {
+            return (Default);
+        }
+    }
+
+private:
+    friend struct impl::DefaultedTraits;
+
+    using DefaultedType = Defaulted;
 };
 
-template <typename T>
-struct IsDefaulted : std::false_type {};
+/// @brief Field with a default supplied by a function called when the field is absent.
+template <typename DescriptorType, auto& DefaultGetter>
+requires std::is_function_v<std::remove_reference_t<decltype(DefaultGetter)>>
+using DefaultedLazy = Defaulted<DescriptorType, std::remove_reference_t<decltype(DefaultGetter)>, DefaultGetter>;
 
-template <typename DescriptorType, typename T, const T& Default>
-struct IsDefaulted<Defaulted<DescriptorType, T, Default>> : std::true_type {};
+template <typename T>
+struct IsDefaulted : std::bool_constant<impl::DefaultedTraits::kIsDefaulted<T>> {};
 
 template <
     typename StructType,
@@ -48,7 +76,6 @@ struct Field final {
     using Descriptor = typename ModeDescriptor::Descriptor;
     using FieldType = typename ModeDescriptor::Value;
     static constexpr const utils::StringLiteral& Name = RawName;
-    static constexpr FieldType StructType::*kField = FieldMemberPtr;
 };
 
 struct UnknownFields {
@@ -64,6 +91,9 @@ struct UnknownFields {
     };
 };
 
+/// @brief SAX descriptor for an aggregate initialized from its parsed fields.
+/// @details List the fields from the first aggregate element in declaration order, without gaps.
+/// Unlisted trailing members retain their default initialization.
 template <typename StructType, typename Unknown, typename... Fields>
 struct Object final {};
 

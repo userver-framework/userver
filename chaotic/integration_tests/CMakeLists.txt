@@ -4,7 +4,7 @@ include(GoogleTest)
 include(ChaoticGen)
 
 file(GLOB_RECURSE SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/*pp)
-add_executable(${PROJECT_NAME} ${SOURCES})
+add_executable(${PROJECT_NAME} ${SOURCES} include/userver/chaotic/io/my/recursive_array_item.hpp)
 
 target_link_libraries(${PROJECT_NAME} userver-chaotic userver-universal-utest)
 target_include_directories(${PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)

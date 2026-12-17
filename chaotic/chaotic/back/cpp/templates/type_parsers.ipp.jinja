@@ -49,9 +49,15 @@
 
 {% macro _generate_cpp_struct_aggregate_initialization(type, extra_variable) %}
     {% for property_name, field in type.fields.items() %}
+        {% if field.array_default_getter %}
+        .{{ field.cpp_field_name() }} = {{ userver }}::chaotic::impl::ParseArrayField<
+            {{ field.cpp_field_parse_type() }}
+        >(value["{{ property_name }}"], &{{ type.cpp_global_name() }}::{{ field.array_default_getter }}),
+        {% else %}
         .{{ field.cpp_field_name() }} = value["{{ property_name }}"].template As<
             {{ field.cpp_field_parse_type() }}
         >({{ field.get_default() }}),
+        {% endif %}
     {% endfor %}
     {% if type.extra_type %}
         .extra={{ extra_variable }},

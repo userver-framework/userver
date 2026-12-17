@@ -4,9 +4,8 @@ import pathlib
 import sys
 from typing import NoReturn
 
-import yaml
-
 from chaotic import error as chaotic_error
+from chaotic.front import parser as chaotic_parser
 from chaotic_openapi.back.cpp.client import renderer as client_renderer
 from chaotic_openapi.back.cpp.client import translator as client_translator
 from chaotic_openapi.back.cpp.handler import renderer as handler_renderer
@@ -33,9 +32,7 @@ def do_main():
     # sort
     contents = {}
     for file in args.files:
-        with open(file) as ifile:
-            content = yaml.safe_load(ifile)
-        contents[file] = content
+        contents[file] = chaotic_parser.load_schema_file(file)
     sorted_contents = ref_resolver.sort_openapis(contents)
 
     # parse

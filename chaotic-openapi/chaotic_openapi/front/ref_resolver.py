@@ -28,7 +28,7 @@ def _extract_refs(filepath: str, content: Any) -> list[str]:
             for item in value:
                 visit(item)
         if isinstance(value, dict):
-            for item in value.values():
+            for _, item in ref_resolver.iter_schema_items(value):
                 visit(item)
             if '$ref' in value:
                 ref_ = value['$ref']

@@ -1,3 +1,5 @@
+import pytest
+
 from chaotic import main
 from chaotic.back.cpp import translator
 from chaotic.back.cpp import type_name
@@ -219,3 +221,43 @@ def test_int_mapping(clean, schema_parser):
     assert foo_schema.variants[0].cpp_name == '::A'
     assert foo_schema.variants[1].cpp_name == '::A'
     assert foo_schema.variants[2].cpp_name == '::B'
+
+
+def test_oneof_array_default_uses_selected_index(simple_gen):
+    field = {
+        'type': 'array',
+        'items': {'oneOf': [{'type': 'integer'}, {'type': 'string'}]},
+        'default': ['chosen', 42],
+    }
+    generated = simple_gen({'type': 'object', 'properties': {'choices': field}})
+    expr = generated['::type'].fields['choices'].array_default_expr()
+    assert expr.index('std::in_place_index<1>') < expr.index('std::in_place_index<0>')
+
+
+@pytest.mark.parametrize('value,matches', [(5, 2), ('invalid', 0)])
+def test_oneof_array_default_must_match_exactly_one_alternative(simple_gen, value, matches):
+    field = {
+        'type': 'array',
+        'items': {'oneOf': [{'type': 'integer', 'minimum': 0}, {'type': 'integer', 'maximum': 10}]},
+        'default': [value],
+    }
+    with pytest.raises(translator.TranslatorError, match=f'oneOf.*found {matches}'):
+        simple_gen({'type': 'object', 'properties': {'choices': field}})
+
+
+def test_discriminator_array_default_preserves_repeated_type_index(schema_parser, cpp_name_func):
+    schema_parser.parse_schema(
+        '/definitions/Choice',
+        {'type': 'object', 'properties': {'kind': {'type': 'integer'}}, 'required': ['kind']},
+    )
+    ref = '#/definitions/Choice'
+    field = {
+        'type': 'array',
+        'items': {'oneOf': [{'$ref': ref}], 'discriminator': {'propertyName': 'kind', 'mapping': {7: ref, 8: ref}}},
+        'default': [{'kind': 8.0}],
+    }
+    schema_parser.parse_schema('/definitions/Model', {'type': 'object', 'properties': {'choices': field}})
+    schemas = ref_resolver.RefResolver().sort_schemas(schema_parser.parsed_schemas())
+    gen = translator.Generator(translator.GeneratorConfig(namespaces={'vfull': ''}, infile_to_name_func=cpp_name_func))
+    model = gen.generate_types(schemas)['::Model']
+    assert 'std::in_place_index<1>' in model.fields['choices'].array_default_expr()

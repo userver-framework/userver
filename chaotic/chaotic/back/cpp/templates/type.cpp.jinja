@@ -146,10 +146,10 @@
 {% endmacro %}
 
 
-{% macro _generate_string_parser_definition(type) %}
+{% macro _generate_conversion_definitions(type) %}
     {#- handle subtypes -#}
     {% for schema in type.subtypes() %}
-        {{ _generate_string_parser_definition(schema) }}
+        {{ _generate_conversion_definitions(schema) }}
     {% endfor %}
 
     {% if type.get_py_type() == 'CppIntEnum' %}
@@ -193,6 +193,12 @@
         {
             return Convert(value, {{userver}}::chaotic::convert::To<{{ local_name }}>{});
         }
+    {% elif type.get_py_type() == 'CppStruct' %}
+        {% for field in type.fields.values() if field.array_default_getter %}
+        {{ field.schema.cpp_user_name() }} {{ shortest_cpp_name(type) }}::{{ field.array_default_getter }}() {
+            return {{ field.array_default_expr() }};
+        }
+        {% endfor %}
     {% endif %}
 {% endmacro %}
 
@@ -423,7 +429,7 @@
         {{- _generate_parser_definition_call(type, userver + parse_format) -}}
     {% endfor %}
 
-    {{- _generate_string_parser_definition(type) -}}
+    {{- _generate_conversion_definitions(type) -}}
 
     {% if generate_serializer %}
         {{- _generate_serializer_definition(type) -}}

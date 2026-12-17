@@ -44,6 +44,8 @@ std::string ToJsonString(const Int& value) {
 bool operator==(const Int & lhs,const Int & rhs) {
     return true
         && lhs.foo == rhs.foo
+        && lhs.values == rhs.values
+        && lhs.values2 == rhs.values2
     ;
 }
 
@@ -75,6 +77,13 @@ Int Parse(
     return Parse<USERVER_NAMESPACE::yaml_config::Value>(json, to);
 }
 
+std::vector<int> Int::GetFieldDefaultvalues() {
+    return std::vector<int>{1, 2};
+}
+std::vector<int> Int::GetFieldDefaultvalues2() {
+    return std::vector<int>{3, 4};
+}
+
 USERVER_NAMESPACE::formats::json::Value Serialize(
     [[maybe_unused]] const Int& value,
     USERVER_NAMESPACE::formats::serialize::To<USERVER_NAMESPACE::formats::json::Value>)
@@ -84,6 +93,8 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     if (value.foo) {
         vb.EmplaceNocheck("foo", *value.foo);
     }
+    vb["values"] = USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<int>, std::vector<int>>{ value.values };
+    vb["values2"] = USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<int, USERVER_NAMESPACE::chaotic::Minimum<::ns::Int::kValues2AMinimum>, USERVER_NAMESPACE::chaotic::Maximum<::ns::Int::kValues2AMaximum>>, std::vector<int>, USERVER_NAMESPACE::chaotic::MinItems<1>, USERVER_NAMESPACE::chaotic::MaxItems<3>, USERVER_NAMESPACE::chaotic::UniqueItems>{ value.values2 };
 
     return vb.ExtractValue();
 }
@@ -103,6 +114,18 @@ void WriteToStream(
         sw.Key("foo");
         WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<int>{
             *value.foo
+        }, sw);
+    }
+    if (hide_field_name != "values") {
+        sw.Key("values");
+        WriteToStream(USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<int>, std::vector<int>>{
+            value.values
+        }, sw);
+    }
+    if (hide_field_name != "values2") {
+        sw.Key("values2");
+        WriteToStream(USERVER_NAMESPACE::chaotic::Array<USERVER_NAMESPACE::chaotic::Primitive<int, USERVER_NAMESPACE::chaotic::Minimum<::ns::Int::kValues2AMinimum>, USERVER_NAMESPACE::chaotic::Maximum<::ns::Int::kValues2AMaximum>>, std::vector<int>, USERVER_NAMESPACE::chaotic::MinItems<1>, USERVER_NAMESPACE::chaotic::MaxItems<3>, USERVER_NAMESPACE::chaotic::UniqueItems>{
+            value.values2
         }, sw);
     }
 }

@@ -1,4 +1,5 @@
 import collections
+from collections.abc import Iterator
 from typing import Any
 
 from chaotic import error
@@ -7,6 +8,13 @@ from chaotic.front import types
 
 class ResolverError(Exception):
     pass
+
+
+def iter_schema_items(data: dict[str, Any]) -> Iterator[tuple[str, Any]]:
+    for key, value in data.items():
+        # Array elements in a default are instance data, even when they contain "$ref".
+        if key != 'default' or data.get('type') != 'array':
+            yield key, value
 
 
 def sort_dfs(nodes: set[str], edges: dict[str, list[str]]) -> list[str]:
@@ -140,7 +148,7 @@ class RefResolver:
                 and not inside_items
             ):
                 yield ref
-            for key, value in data.items():
+            for key, value in iter_schema_items(data):
                 yield from cls._search_refs(
                     value,
                     inside_items=(key == 'items'),

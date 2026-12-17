@@ -11,6 +11,7 @@ import transliterate
 from chaotic import cpp_keywords
 from chaotic import cpp_names
 from chaotic import error
+from chaotic.back.cpp import array_default
 from chaotic.back.cpp import type_name
 from chaotic.back.cpp import types as cpp_types
 from chaotic.front import ref
@@ -50,7 +51,7 @@ SPLIT_RE = re.compile(r'[a-zA-Z0-9]+')
 SPLIT_WORDS_RE = re.compile(r'[A-Z]+(?=[A-Z][a-z0-9])|[A-Z][a-z0-9]+|[a-z0-9]+|[A-Z]+')
 
 
-class FormatChooser:
+class ParserRequirements:
     def __init__(self, types: list[cpp_types.CppType]) -> None:
         self.types = types
         self.parent: dict[
@@ -58,7 +59,7 @@ class FormatChooser:
             list[cpp_types.CppType | None],
         ] = collections.defaultdict(list)
 
-    def check_for_json_onlyness(self) -> None:
+    def propagate(self) -> None:
         def add(
             parent: cpp_types.CppType | None,
             type_: cpp_types.CppType,
@@ -67,7 +68,9 @@ class FormatChooser:
             for subtype in type_.subtypes():
                 add(type_, subtype)
 
-            if isinstance(type_, cpp_types.CppRef):
+            if isinstance(type_, cpp_types.CppStruct):
+                type_.assign_array_default_getters()
+            elif isinstance(type_, cpp_types.CppRef):
                 self.parent[type_.orig_cpp_type].append(type_)
 
         for type_ in self.types:
@@ -86,12 +89,19 @@ class FormatChooser:
                     continue
                 mark_as_only_json(parent, reason)
 
+        discriminated_unions = [
+            type_ for type_ in self.parent if isinstance(type_, cpp_types.CppVariantWithDiscriminator)
+        ]
+        for union in discriminated_unions:
+            mark_as_only_json(union, f'{union.raw_cpp_type} has JSON-specific field "extra"')
+            # subtypes() omits alternatives declared elsewhere.
+            for variant in union.variants.values():
+                add(union, variant)
+
+        compiler = array_default.Compiler(TranslatorError)
         for type_ in self.parent:
-            if isinstance(type_, cpp_types.CppVariantWithDiscriminator):
-                mark_as_only_json(
-                    type_,
-                    f'{type_.raw_cpp_type} has JSON-specific field "extra"',
-                )
+            if isinstance(type_, cpp_types.CppArray) and type_.default is not None:
+                compiler.default(type_)
 
 
 class TranslatorError(error.BaseError):
@@ -141,7 +151,7 @@ class Generator:
             )
 
         self.fixup_refs()
-        self.fixup_formats()
+        ParserRequirements(list(self._state.types.values())).propagate()
 
         return self._state.types
 
@@ -240,10 +250,6 @@ class Generator:
             ref_.indirect = ref_.json_schema.indirect
             ref_.self_ref = ref_.json_schema.self_ref
             ref_.cpp_name = name
-
-    def fixup_formats(self) -> None:
-        chooser = FormatChooser(list(self._state.types.values()))
-        chooser.check_for_json_onlyness()
 
     def _generate_type(
         self,
@@ -570,6 +576,13 @@ class Generator:
         schema: types.Schema,
         required: bool,
     ) -> cpp_types.CppStructField:
+        resolved_schema = schema.schema_ if isinstance(schema, types.Ref) else schema
+        if required and isinstance(resolved_schema, types.Array) and resolved_schema.default is not None:
+            self._raise(
+                schema,
+                'A required array field cannot have a default. Remove the default or make the field optional.',
+            )
+
         # Field name must not be the same as the type
         type_name = field_name.title()
         if type_name == field_name:
@@ -626,6 +639,7 @@ class Generator:
             json_schema=schema,
             nullable=schema.nullable,
             user_cpp_type=user_cpp_type,
+            default=schema.default,
             items=items,
             container=container,
             validators=cpp_types.CppArrayValidator(

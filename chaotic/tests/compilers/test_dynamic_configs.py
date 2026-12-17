@@ -80,6 +80,22 @@ def test_indirect():
     })
 
 
+def test_extract_definition_names_ignores_array_default(tmp_path):
+    definition = tmp_path / 'variable.yaml'
+    definition.write_text(
+        json.dumps({
+            'schema': {
+                'type': 'array',
+                'items': {'$ref': 'records.yaml#/Record'},
+                'default': [{'$ref': 'instance data'}],
+            },
+        })
+    )
+
+    compiler = dynamic_config.CompilerBase(strict_parsing_default=False)
+    assert compiler.extract_definition_names(str(definition)) == ['records.yaml']
+
+
 def test_strong_typedef_dependencies():
     try:
         parse_variable_content({

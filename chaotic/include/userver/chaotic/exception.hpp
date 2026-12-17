@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stdexcept>
+#include <string_view>
+
 #include <fmt/format.h>
 
 USERVER_NAMESPACE_BEGIN
@@ -20,6 +23,18 @@ template <typename Value>
 [[noreturn]] inline void ThrowForPath(std::string_view str, std::string_view path) {
     throw Error<Value>(fmt::format("Error at path '{}': {}", path, str));
 }
+
+namespace impl {
+
+// Defaults may also be constructed outside a parser, when there is no input format.
+class ArrayDefaultError final : public std::runtime_error {
+public:
+    ArrayDefaultError(std::string_view message, std::string_view schema_path)
+        : std::runtime_error(fmt::format("Error at path '{}': {}", schema_path, message))
+    {}
+};
+
+}  // namespace impl
 
 }  // namespace chaotic
 

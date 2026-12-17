@@ -1,10 +1,16 @@
 #include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <type_traits>
 
 #include <userver/utest/assert_macros.hpp>
 
 #include <userver/chaotic/sax_parser.hpp>
 #include <userver/chaotic/validators/pattern.hpp>
 #include <userver/formats/json/inline.hpp>
+#include <userver/formats/json/parser/int_parser.hpp>
+#include <userver/formats/json/parser/typed_parser.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -34,6 +40,27 @@ TEST(SaxParser, Int64)
     auto input = "1234";
     auto result = formats::json::parser::ParseToType<std::int64_t, Parser>(input);
     EXPECT_EQ(result, 1234);
+}
+
+TEST(SaxParser, ParseToTypeWithOverloadedSubscribe) {
+    namespace fjp = formats::json::parser;
+    class ProxyParser final {
+    public:
+        using ResultType = fjp::IntParser::ResultType;
+
+        void Reset() { parser_.Reset(); }
+
+        void Subscribe(fjp::Subscriber<ResultType>& subscriber) { parser_.Subscribe(subscriber); }
+
+        void Subscribe(fjp::Subscriber<std::optional<ResultType>>&) { FAIL() << "Selected the nullable overload"; }
+
+        auto& GetParser() { return parser_; }
+
+    private:
+        fjp::IntParser parser_;
+    };
+
+    EXPECT_EQ((fjp::ParseToType<ProxyParser::ResultType, ProxyParser>("42")), 42);
 }
 
 TEST(SaxParser, Double)
@@ -184,7 +211,7 @@ struct X {
     std::optional<bool> ok;
     std::string data;
 
-    formats::json::Value extra;
+    formats::json::Value extra{};
 
     auto tie() const { return std::tie(field, ok, data, extra); }
 
@@ -197,14 +224,44 @@ constexpr utils::StringLiteral kOk = "ok";
 
 constexpr std::string_view kDataDefault = "foo";
 
+TEST(SaxParser, DirectlyInitializesHandWrittenObjectAfterValidatingFields) {
+    static int default_initializations = 0;
+    default_initializations = 0;
+    struct HandWritten {
+        int field{++default_initializations};
+        std::optional<bool> ok;
+        int unlisted{7};
+    };
+    using Parser = sax::Parser<chaotic::Object<
+        HandWritten,
+        chaotic::UnknownFields::Ignore,
+        chaotic::Field<HandWritten, chaotic::Required<int>, &HandWritten::field, kField>,
+        chaotic::Field<HandWritten, chaotic::Optional<bool>, &HandWritten::ok, kOk>>>;
+
+    UEXPECT_THROW_MSG(
+        (formats::json::parser::ParseToType<HandWritten, Parser>("{}")),
+        formats::json::parser::ParseError,
+        "missing required field 'field'"
+    );
+    EXPECT_EQ(default_initializations, 0);
+
+    const auto result = formats::json::parser::ParseToType<HandWritten, Parser>(R"({"ok":true,"field":12})");
+    EXPECT_EQ(result.field, 12);
+    EXPECT_EQ(result.unlisted, 7);
+    EXPECT_EQ(result.ok, true);
+    EXPECT_EQ(default_initializations, 0);
+}
+
 TEST(SaxParser, ObjectUnknownIgnore)
 {
+    using DataMode = chaotic::Defaulted<std::string, std::string_view, kDataDefault>;
+    static_assert(chaotic::IsDefaulted<DataMode>::value);
     using Parser = sax::Parser<chaotic::Object<
         X,
         chaotic::UnknownFields::Ignore,
         chaotic::Field<X, chaotic::Required<int>, &X::field, kField>,
-        chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>,
-        chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>>>;
+        chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>,
+        chaotic::Field<X, DataMode, &X::data, kData>>>;
 
     auto input = "{\"field\": 12}";
     auto result = formats::json::parser::ParseToType<X, Parser>(input);
@@ -226,8 +283,8 @@ using DefaultedDataObject = chaotic::Object<
     X,
     chaotic::UnknownFields::Ignore,
     chaotic::Field<X, chaotic::Required<int>, &X::field, kField>,
-    chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>,
-    chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>>;
+    chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>,
+    chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>>;
 
 TEST(SaxParser, ObjectDefaultedPresent)
 {
@@ -256,14 +313,41 @@ TEST(SaxParser, ArrayOfObjectsDefaultedPresentAndAbsent)
     EXPECT_EQ(result, expected);
 }
 
+namespace {
+
+std::string GetDefaultData() { return "default"; }
+
+const std::string_view& GetDefaultDataView() { return kDataDefault; }
+
+}  // namespace
+
+TEST(SaxParser, DefaultGetterReturningValue)
+{
+    using Mode = chaotic::DefaultedLazy<std::string, GetDefaultData>;
+    static_assert(std::is_same_v<decltype(Mode::GetDefaultValue()), std::string>);
+    struct DataObject {
+        std::string data;
+    };
+    using Field = chaotic::Field<DataObject, Mode, &DataObject::data, kData>;
+    using Parser = sax::Parser<chaotic::Object<DataObject, chaotic::UnknownFields::Ignore, Field>>;
+    EXPECT_EQ((formats::json::parser::ParseToType<DataObject, Parser>("{}")).data, "default");
+}
+
+TEST(SaxParser, DefaultGetterReturningReference) {
+    using Mode = chaotic::DefaultedLazy<std::string, GetDefaultDataView>;
+    static_assert(chaotic::IsDefaulted<Mode>::value);
+    static_assert(std::is_same_v<decltype(Mode::GetDefaultValue()), const std::string_view&>);
+    EXPECT_EQ(&Mode::GetDefaultValue(), &kDataDefault);
+}
+
 TEST(SaxParser, ObjectUnknownStore)
 {
     using Parser = sax::Parser<chaotic::Object<
         X,
         chaotic::UnknownFields::StoreJson,
         chaotic::Field<X, chaotic::Required<int>, &X::field, kField>,
-        chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>,
-        chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>>>;
+        chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>,
+        chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>>>;
 
     auto input = R"({"field": 12, "foo": 42, "bar": false})";
     auto result = formats::json::parser::ParseToType<X, Parser>(input);
@@ -276,8 +360,8 @@ TEST(SaxParser, ObjectUnknownError)
         X,
         chaotic::UnknownFields::Forbid,
         chaotic::Field<X, chaotic::Required<int>, &X::field, kField>,
-        chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>,
-        chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>>>;
+        chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>,
+        chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>>>;
 
     auto input = R"({"field": 12, "unknown": 42})";
     UEXPECT_THROW((formats::json::parser::ParseToType<X, Parser>(input)), formats::json::parser::ParseError);

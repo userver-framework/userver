@@ -714,9 +714,20 @@ class CppStructField:
     name: str
     required: bool
     schema: CppType
+    array_default_getter: str | None = dataclasses.field(init=False, default=None)
 
     def _default(self) -> Any | None:
         return getattr(self.schema, 'default', None)
+
+    def has_array_default(self) -> bool:
+        return isinstance(self._default(), list)
+
+    def array_default_expr(self) -> str:
+        array = self._resolved_schema()
+        assert isinstance(array, CppArray) and array.default_cpp_expr is not None
+        if isinstance(self.schema, CppRef) and self.schema.indirect:
+            return f'{self.schema.cpp_user_name()}{{{array.default_cpp_expr}}}'
+        return array.default_cpp_expr
 
     def get_default_cpp_type(self) -> str:
         default = self._default()
@@ -842,6 +853,9 @@ class CppStructField:
         elif self._default() is None:
             assert not nullable
             mode = f'{ch}::Optional<{type_}>'
+        elif self.array_default_getter:
+            getter = f'{object_type}::{self.array_default_getter}'
+            mode = f'{ch}::DefaultedLazy<{type_}, {getter}>'
         else:
             default_var = f'{object_type}::kFieldDefault{name}'
             mode = f'{ch}::Defaulted<{type_}, {self.get_default_cpp_type()}, {default_var}>'
@@ -882,6 +896,30 @@ class CppStruct(CppType):
             return True
         return False
 
+    def assign_array_default_getters(self) -> None:
+        fields = [field for field in self.fields.values() if field.has_array_default()]
+        if not fields:
+            return
+
+        used = {field.name for field in self.fields.values()}
+        used.add(self.cpp_local_name())
+        # Arrays and variants can introduce their item types in the enclosing struct.
+        pending = self.subtypes()
+        while pending:
+            subtype = pending.pop()
+            used.add(subtype.cpp_local_name())
+            if not isinstance(subtype, CppStruct):
+                pending.extend(subtype.subtypes())
+
+        suffixes = itertools.count(1)
+        for field in fields:
+            base = f'GetFieldDefault{field.name}'
+            name = base
+            while name in used:
+                name = f'{base}{next(suffixes)}'
+            used.add(name)
+            field.array_default_getter = name
+
     def _is_default_dict(self) -> bool:
         return self.autodiscover_default_dict and self._is_default_dict_candidate()
 
@@ -917,12 +955,7 @@ class CppStruct(CppType):
             case _:
                 unknown_fields = f'{ch}::UnknownFields::StoreTyped<{self.extra_type.parser_type(ch, name)}>'
 
-        fields = [
-            self.fields[field].descriptor_type(
-                name,
-            )
-            for field in self.fields
-        ]
+        fields = [field.descriptor_type(name) for field in self.fields.values()]
 
         template_args = ', '.join([name, unknown_fields] + fields)
         parser_type = f'{ch}::Object<{template_args}>'
@@ -974,6 +1007,8 @@ class CppStruct(CppType):
             'userver/chaotic/primitive.hpp',
             'userver/chaotic/with_type.hpp',
         ]
+        if any(field.array_default_getter for field in self.fields.values()):
+            includes.append('userver/chaotic/array.hpp')
         if self.extra_type or self.strict_parsing:
             includes.append('userver/chaotic/additional_properties.hpp')
             includes.append('userver/utils/trivial_map.hpp')  # for kPropertiesNames
@@ -1029,6 +1064,8 @@ class CppArray(CppType):
     items: CppType
     container: str
     validators: CppArrayValidator
+    default: list[Any] | None = None
+    default_cpp_expr: str | None = dataclasses.field(init=False, default=None, compare=False, repr=False)
 
     KNOWN_X_PROPERTIES = [
         'x-usrv-cpp-type',

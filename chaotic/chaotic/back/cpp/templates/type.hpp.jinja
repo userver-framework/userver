@@ -30,16 +30,24 @@
         {% endfilter %}
 
         {%- set ns = namespace(requires_newlines=false) %}
-        {% for field in type.fields.values() if field.get_default() != '' %}
+        {% for field in type.fields.values() if field.array_default_getter or field.get_default() != '' %}
             {% set ns.requires_newlines = true %}
+            {% if field.array_default_getter %}
+            static {{ field.schema.cpp_user_name() }} {{ field.array_default_getter }}();
+            {% else %}
             static constexpr auto kFieldDefault{{ field.cpp_field_name() }} = {{ field.get_default_raw() }};
+            {% endif %}
         {% endfor %}
         {% if ns.requires_newlines %}
 
         {% endif %}
 
         {%- for field in type.fields.values() %}
+            {% if field.array_default_getter %}
+            {{ field.cpp_field_type() }} {{ field.cpp_field_name() }} = {{ field.array_default_getter }}();
+            {% else %}
             {{ field.cpp_field_type() }} {{ field.cpp_field_name() }}{ {{- field.get_default() -}} };
+            {% endif %}
         {% endfor %}
         {% if type.extra_type %}
             {{ extra_cpp_type(type) }} extra{};

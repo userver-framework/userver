@@ -9,6 +9,18 @@ definitions:
                 type: array
                 items:
                     $ref: '#/definitions/RecursiveObject'
+                default: [{next: []}]
+
+    ObjectWithRecursiveArrayItems:
+        type: object
+        additionalProperties: false
+        properties:
+            numbers:
+                type: array
+                items:
+                    type: integer
+                    x-usrv-cpp-type: my::RecursiveArrayItem
+                default: [1, 2]
 
     RecursiveEntityA:
         type: object

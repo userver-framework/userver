@@ -2,6 +2,7 @@
 file emission introduced to fix the missing-file error when a schema has no
 C++ types (e.g. empty components section)."""
 
+import json
 import pathlib
 import re
 
@@ -9,6 +10,7 @@ from chaotic_openapi.back.cpp.client import output as client_output
 from chaotic_openapi.back.cpp.client import renderer
 from chaotic_openapi.back.cpp.client import translator
 from chaotic_openapi.front import parser as front_parser
+from chaotic_openapi.front import ref_resolver
 
 
 def _make_spec(
@@ -196,3 +198,27 @@ def test_qos_header_direct_includes_are_declared_in_build_metadata():
 
         assert rendered_includes
         assert rendered_includes <= declared_includes, rendered_includes - declared_includes
+
+
+def test_array_default_does_not_add_openapi_dependencies(tmp_path):
+    root = tmp_path / 'a.yaml'
+    dependency = tmp_path / 'z.yaml'
+    schema = {
+        'components': {
+            'schemas': {
+                'Records': {
+                    'type': 'array',
+                    'items': {'$ref': 'z.yaml#/components/schemas/Record'},
+                    'default': [{'$ref': 'missing.yaml#/literal', 'x-usrv-cpp-type': 'fake::Type'}],
+                },
+            },
+        },
+    }
+    root.write_text(json.dumps(schema))
+
+    assert [path for path, _ in ref_resolver.sort_openapis({str(root): schema, str(dependency): {}})] == [
+        str(dependency),
+        str(root),
+    ]
+    assert client_output.extract_includes('test', root, tmp_path) == ['clients/test/z.hpp']
+    assert client_output.external_libraries(str(tmp_path)) == client_output.External(libraries=[], userver_modules=[])

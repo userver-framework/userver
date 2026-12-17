@@ -15,6 +15,7 @@ userver_module(
     LINK_LIBRARIES "${USERVER_MONGO_LIBBSON_NAME}"
     LINK_LIBRARIES_PRIVATE "${USERVER_MONGO_LIBMONGOC_NAME}"
     UTEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/*_test.cpp"
+    UTEST_LINK_LIBRARIES userver::chaotic
     DBTEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/*_mongotest.cpp"
     DBTEST_DATABASES mongo
     # Commit retry tests require a replica majority while one secondary is paused.

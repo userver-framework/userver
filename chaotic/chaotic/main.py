@@ -213,8 +213,7 @@ def read_schemas(
 
     schemas = []
     for fname in filepaths:
-        with open(fname) as ifile:
-            data = yaml.load(ifile, Loader=getattr(yaml, 'CLoader', yaml.Loader))
+        data = front_parser.load_schema_file(fname, yaml_loader=getattr(yaml, 'CLoader', yaml.Loader))
 
         scan_objects = extract_schemas_to_scan(data, name_map)
 

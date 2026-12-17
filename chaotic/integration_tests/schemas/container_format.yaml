@@ -9,3 +9,34 @@ definitions:
                 items:
                     type: string
                     format: uuid
+
+    FormattedDefaults:
+        type: object
+        additionalProperties: false
+        properties:
+            boundary:
+                type: array
+                items:
+                    type: string
+                    format: date-time
+                default: ['2262-04-11T23:47:16.854775808Z']
+            items:
+                type: array
+                items:
+                    type: object
+                    required: [uuid, bytes, date, basic, fraction]
+                    additionalProperties: false
+                    properties:
+                        uuid: {type: string, format: uuid}
+                        bytes: {type: string, format: byte}
+                        date: {type: string, format: date}
+                        timestamp: {type: string, format: date-time, x-usrv-cpp-type: 'my::CustomDateTime'}
+                        basic: {type: string, format: date-time-iso-basic}
+                        fraction: {type: string, format: date-time-fraction}
+                default:
+                  - uuid: '{0123456789ABCDEF0123456789ABCDEF}'
+                    bytes: 'AP8='
+                    date: '9999-12-31'
+                    timestamp: '1969-12-31T23:59:59.123456789-01:30'
+                    basic: '2000-02-29T18:24:00+1130'
+                    fraction: '2020-10-01T12:34:56.789+1234'

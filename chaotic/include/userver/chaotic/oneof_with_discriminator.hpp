@@ -1,6 +1,8 @@
 #pragma once
 
+#include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 
 #include <userver/formats/json/string_builder.hpp>
@@ -59,12 +61,12 @@ Parse(Value value, formats::parse::To<OneOfWithDiscriminator<Settings, T...>>) {
 
     using Result = std::variant<formats::common::ParseType<formats::json::Value, T>...>;
 
-    Result result;
+    std::optional<Result> result;
     utils::WithConstexprIndex<sizeof...(T)>(index.value(), [&](auto index_constant) {
         constexpr auto kIndex = decltype(index_constant)::value;
-        result.template emplace<kIndex>(value.template As<std::variant_alternative_t<kIndex, Result>>());
+        result.emplace(std::in_place_index<kIndex>, value.template As<std::variant_alternative_t<kIndex, Result>>());
     });
-    return result;
+    return std::move(result).value();
 }
 
 template <const auto* Settings, typename... T, typename Value>

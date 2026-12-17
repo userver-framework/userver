@@ -63,3 +63,16 @@ def test_extract_schemas_to_scan_no_duplicate_deletion():
     }
     result = main.extract_schemas_to_scan(data, items)
     assert result['/schema/field/'] == {'type': 'integer'}
+
+
+def test_read_json_array_default_with_exponents(tmp_path):
+    path = tmp_path / 'schema.json'
+    path.write_text('{"schemas": {"Numbers": {"type": "array", "items": {"type": "number"}, "default": [1e3, -2E-1]}}}')
+
+    schemas = main.read_schemas(
+        '',
+        [str(path)],
+        [main.NameMapItem('/schemas/([^/]*)/={0}')],
+        [main.NameMapItem('.*=schema.json')],
+    )
+    assert schemas.schemas['schema.json#/schemas/Numbers'].default == [1000, -0.2]

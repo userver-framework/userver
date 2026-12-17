@@ -7,6 +7,18 @@ from chaotic.front import ref_resolver
 from chaotic.front import types as front_types
 
 
+def test_sort_refs_in_array_defaults():
+    schemas = {
+        '/Object/': {'type': 'object', 'properties': {'default': {'$ref': '#/Values'}}},
+        '/Values/': {
+            'type': 'array',
+            'items': {'type': 'object', 'additionalProperties': True},
+            'default': [{'$ref': '#/resources/current'}],
+        },
+    }
+    assert list(ref_resolver.RefResolver().sort_json_types(schemas)) == ['/Values/', '/Object/']
+
+
 def test_ref_ok(schema_parser, clear_source_location):
     parser = schema_parser
 

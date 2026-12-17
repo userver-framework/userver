@@ -277,7 +277,27 @@ Array supports the following validators:
 * `maxItems`
 * `uniqueItems`
 
-Example:
+An optional array field can specify a `default` array, either inline or in the array schema it references.
+Chaotic validates the default when generating code and emits a typed C++ initializer. Defaults can contain
+nested arrays and objects. A missing property receives the default. An explicitly supplied array, including
+`[]`, overrides it. An explicit `null` causes a parse error. Only optional fields can use an array schema
+with a default.
+
+The C++ container must support list initialization for array defaults. For example, `std::vector` copies
+elements from its initializer list.
+
+For `oneOf`, the default must match a single alternative or select one with a discriminator. For a custom
+C++ type, Chaotic passes the typed initializer to the type's `Convert` function when the default is used.
+Checks that depend on the result of a custom conversion or container construction run after construction.
+During parsing, failures in these checks and conversions use the input format's parse exception.
+The SAX parser constructs aggregates from their parsed fields. Explicit values bypass the corresponding
+default member initializers. For a hand-written @ref chaotic::Object descriptor, list the fields in C++
+declaration order starting with the first aggregate element. Move unlisted members to the end of the
+aggregate so their default initialization applies.
+
+@snippet chaotic/integration_tests/schemas/object_single_field.yaml chaotic docs - array default
+
+Another array example:
 
 @snippet chaotic/golden_tests/schemas/docs/docs.yaml chaotic docs - type array
 
@@ -285,7 +305,7 @@ Example:
 #### JSON schema type: object
 
 Object type produces a custom structure C++ type. Required fields of C++ type `T` produce C++ fields with the same
-type `T`. Non-required fields of C++ type `T` produce C++ fields with type `std::optional<T>`.
+type `T`. Non-required fields use `std::optional<T>` when no default is specified and `T` when a default is specified.
 
 E.g. the following JSONSchema:
 

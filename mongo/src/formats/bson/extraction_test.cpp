@@ -7,6 +7,7 @@
 
 #include <boost/optional.hpp>
 
+#include <userver/chaotic/array.hpp>
 #include <userver/formats/bson.hpp>
 #include <userver/formats/parse/boost_optional.hpp>
 #include <userver/utest/assert_macros.hpp>
@@ -579,6 +580,16 @@ TEST(BsonExtraction, Timestamp) {
     test_elem(doc["ez"], zero);
     test_elem(doc["et"], time_only);
     test_elem(doc["enz"], nonzero);
+}
+
+TEST(BsonExtraction, ChaoticArrayDefault) {
+    using Array = chaotic::Array<int, std::vector<int>>;
+    const auto doc = fb::MakeDoc("array", fb::MakeArray(42), "null", nullptr);
+    const auto get_default = [] { return std::vector<int>{7}; };
+
+    EXPECT_EQ(chaotic::impl::ParseArrayField<Array>(doc["missing"], get_default), std::vector<int>{7});
+    EXPECT_EQ(chaotic::impl::ParseArrayField<Array>(doc["array"], get_default), std::vector<int>{42});
+    UEXPECT_THROW(chaotic::impl::ParseArrayField<Array>(doc["null"], get_default), fb::TypeMismatchException);
 }
 
 TEST(BsonExtraction, Containers) {

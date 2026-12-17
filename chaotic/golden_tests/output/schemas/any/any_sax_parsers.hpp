@@ -23,3 +23,4 @@ constexpr inline USERVER_NAMESPACE::utils::StringLiteral k_ns_WithAnyFieldFieldN
     ParserOf(USERVER_NAMESPACE::chaotic::sax::Type<WithAnyField>);
 
 }  // namespace ns
+

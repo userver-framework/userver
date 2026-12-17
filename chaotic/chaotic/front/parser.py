@@ -2,6 +2,7 @@ import collections
 from collections.abc import Generator
 import contextlib
 import dataclasses
+import json
 import os
 import re
 import typing
@@ -9,10 +10,18 @@ from typing import Any
 from typing import NoReturn
 
 import pydantic
+import yaml
 
 from chaotic import error
 from chaotic.front import ref
 from chaotic.front import types
+
+
+def load_schema_file(filepath: str | os.PathLike[str], *, yaml_loader: type = yaml.SafeLoader) -> Any:
+    with open(filepath, 'rb') as stream:
+        if os.path.splitext(filepath)[1].lower() == '.json':
+            return json.load(stream)
+        return yaml.load(stream, Loader=yaml_loader)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -325,14 +334,18 @@ class SchemaParser:
             return data
 
     def _parse_array(self, input_: dict) -> types.Array:
+        fields = input_.copy()
         with self._path_enter('items') as _:
-            input_ = input_.copy()
-            if 'items' not in input_:
+            if 'items' not in fields:
                 self._raise('"items" is missing')
 
-            items = self._parse_schema(input_['items'])
-            del input_['items']
-            return types.Array(items=items, **input_)
+            items = self._parse_schema(fields.pop('items'))
+
+        if 'default' in fields and not isinstance(fields['default'], list):
+            with self._path_enter('default') as _:
+                self._raise('Array default must be an array')
+
+        return types.Array(items=items, **fields)
 
     def _parse_object(self, input_: dict) -> types.SchemaObject:
         fields = input_.copy()

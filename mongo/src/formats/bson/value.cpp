@@ -337,11 +337,13 @@ void Value::SetDuplicateFieldsPolicy(DuplicateFieldsPolicy policy) { impl_->SetD
 
 void Value::CheckNotMissing() const { impl_->CheckNotMissing(); }
 
+void Value::CheckArray() const { impl_->CheckIsArray(); }
+
 void Value::CheckArrayOrNull() const {
     if (IsNull()) {
         return;
     }
-    impl_->CheckIsArray();
+    CheckArray();
 }
 
 void Value::CheckDocumentOrNull() const {
@@ -352,8 +354,7 @@ void Value::CheckDocumentOrNull() const {
 }
 
 Document Value::GetInternalArrayDocument() const {
-    CheckNotMissing();
-    impl_->CheckIsArray();
+    CheckArray();
     return AsDocumentUnchecked(*impl_);
 }
 

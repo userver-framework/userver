@@ -235,6 +235,11 @@ public:
     /// Throws a MemberMissingException if the selected element does not exist
     void CheckNotMissing() const;
 
+    /// @brief Checks that this value is an array.
+    /// A missing value raises @ref formats::bson::MemberMissingException.
+    /// A value of any other type, including null, raises @ref formats::bson::TypeMismatchException.
+    void CheckArray() const;
+
     /// @brief Throws a TypeMismatchException if the selected element
     /// is not an array or null
     void CheckArrayOrNull() const;

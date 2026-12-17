@@ -1,5 +1,9 @@
 #pragma once
 
+#include <string_view>
+#include <type_traits>
+#include <utility>
+
 #include <userver/chaotic/array.hpp>
 #include <userver/chaotic/object.hpp>
 #include <userver/chaotic/oneof_with_discriminator.hpp>
@@ -12,6 +16,7 @@
 #include <userver/chaotic/with_type.hpp>
 #include <userver/formats/json/parser/dummy_parser.hpp>
 #include <userver/formats/json/parser/parser_json.hpp>
+#include <userver/formats/json/parser/typed_parser.hpp>
 #include <userver/utils/box.hpp>
 #include <userver/utils/constexpr_indices.hpp>
 #include <userver/utils/overloaded.hpp>
@@ -195,7 +200,7 @@ auto ParserOf(Type<chaotic::Array<ItemDescriptor, ArrayType, Validator0, Validat
 }
 
 template <typename StructType, typename Unknown, typename... Fields>
-sax::impl::ObjectParser<StructType, Unknown, Fields...> ParserOf(Type<Object<StructType, Unknown, Fields...>>);
+impl::ObjectParser<StructType, Unknown, Fields...> ParserOf(Type<Object<StructType, Unknown, Fields...>>);
 
 // TODO: can be optimized to avoid DOM
 template <const auto* Settings, typename... T>

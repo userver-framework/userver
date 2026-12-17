@@ -14,7 +14,9 @@ from chaotic import main
 from chaotic.back.cpp import renderer
 from chaotic.back.cpp import translator
 from chaotic.back.cpp import types as cpp_types
+from chaotic.front import parser as front_parser
 from chaotic.front import ref
+from chaotic.front import ref_resolver
 from chaotic.front import types as front_types
 
 INCLUDE_DIRS = [
@@ -96,8 +98,7 @@ class CompilerBase:
         self._strict_parsing_default = strict_parsing_default
 
     def extract_definition_names(self, filepath: str) -> list[str]:
-        with open(filepath, 'r') as ifile:
-            content = yaml.load(ifile, Loader=getattr(yaml, 'CLoader', yaml.Loader))
+        content = front_parser.load_schema_file(filepath, yaml_loader=getattr(yaml, 'CLoader', yaml.Loader))
         return list(set(self._extract_definition_names(content)) - {''})
 
     def _extract_definition_names(self, content: Any) -> list[str]:
@@ -108,7 +109,7 @@ class CompilerBase:
                 filename = ref.Ref(ref_).file
                 refs.append(filename)
 
-            for value in content.values():
+            for _, value in ref_resolver.iter_schema_items(content):
                 refs += self._extract_definition_names(value)
 
             return refs
@@ -287,8 +288,7 @@ class CompilerBase:
 
     def _parse_variable_file(self, filepath: str, name: str) -> None:
         """Read the config file once, extracting default value and schema hash."""
-        with open(filepath, 'r') as fh:
-            content = yaml.load(fh, Loader=getattr(yaml, 'CLoader', yaml.Loader))
+        content = front_parser.load_schema_file(filepath, yaml_loader=getattr(yaml, 'CLoader', yaml.Loader))
         self._defaults[name] = content['default']
         schema = content.get('schema')
         if not schema:
