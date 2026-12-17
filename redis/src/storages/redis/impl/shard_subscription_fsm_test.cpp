@@ -389,6 +389,7 @@ TEST_F(ShardSubscriptionFsm, UnsubscribeDuringFailedRecoveryCleansOldServer) {
     Unsubscribe();
     Reply(Event::Type::kSubscribeReplyError, GetTargetServer());
     ExpectUnsubscribe(GetOldServer());
+    EXPECT_EQ(GetFsm().GetCurrentServerId(), GetOldServer());
     DisconnectOldServer();
     ExpectDeleted();
 }
@@ -422,6 +423,42 @@ TEST_F(ShardSubscriptionFsm, RebalanceDisconnectRecoversThroughPendingAttempt) {
     Reply(Event::Type::kSubscribeReplyOk, GetReplacementServer());
     EXPECT_TRUE(GetFsm().PopAllPendingActions().empty());
     EXPECT_TRUE(GetFsm().CanBeRebalanced());
+}
+
+TEST_F(ShardSubscriptionFsm, CountBalanceAcceptsRoutedMasterAfterSourceDisconnect) {
+    // Count balancing can select a replica even when the command is routed to a master.
+    StartRebalance();
+    DisconnectOldServer();
+    Unsubscribe();
+    GetFsm().OnEvent(Event{.type = Event::Type::kSubscribeRequested, .server_id = {}});
+    Reply(Event::Type::kSubscribeReplyOk, GetReplacementServer());
+    EXPECT_TRUE(GetFsm().PopAllPendingActions().empty());
+    EXPECT_EQ(GetFsm().GetCurrentServerId(), GetReplacementServer());
+    EXPECT_TRUE(GetFsm().CanBeRebalanced());
+}
+
+TEST_F(ShardSubscriptionFsm, CancelledRebalanceWaitsForRoutedReplyAcrossRepeatedDisconnects) {
+    StartRebalance();
+    Unsubscribe();
+    DisconnectOldServer();
+    DisconnectOldServer();
+    EXPECT_TRUE(GetFsm().PopAllPendingActions().empty());
+    Reply(Event::Type::kSubscribeReplyOk, GetReplacementServer());
+    ExpectUnsubscribe(GetReplacementServer());
+    Reply(Event::Type::kSubscribeReplyError, GetReplacementServer());
+    ExpectDeleted();
+}
+
+TEST_F(ShardSubscriptionFsm, UnsubscribeDuringRebalanceReleasesBothServers) {
+    StartRebalance();
+    Unsubscribe();
+    EXPECT_TRUE(GetFsm().PopAllPendingActions().empty());
+    Reply(Event::Type::kSubscribeReplyOk, GetTargetServer());
+    ExpectUnsubscribe(GetOldServer());
+    DisconnectOldServer();
+    ExpectUnsubscribe(GetTargetServer());
+    Reply(Event::Type::kSubscribeReplyError, GetTargetServer());
+    ExpectDeleted();
 }
 
 }  // namespace storages::redis::impl::shard_subscriber

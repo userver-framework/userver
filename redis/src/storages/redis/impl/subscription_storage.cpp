@@ -104,18 +104,8 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<
     if (!callback_map.empty() || !pattern_callback_map.empty()) {
         LOG_INFO() << "Start rebalance for shard " << shard_idx;
 
-        RebalanceGatherSubscriptions(
-            state,
-            callback_map,
-            /*pattern=*/false,
-            /*sharded=*/false
-        );
-        RebalanceGatherSubscriptions(
-            state,
-            pattern_callback_map,
-            /*pattern=*/true,
-            /*sharded=*/false
-        );
+        RebalanceGatherSubscriptions(state, callback_map, SubscriptionKind::kChannel);
+        RebalanceGatherSubscriptions(state, pattern_callback_map, SubscriptionKind::kPattern);
         RebalanceCalculateNeedCount(state);
         RebalanceMoveSubscriptions(state);
     }
@@ -123,12 +113,7 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<
     if (!sharded_callback_map.empty()) {
         LOG_INFO() << "Start rebalance for sharded subscriptions";
         RebalanceState state(shard_idx, weights);
-        RebalanceGatherSubscriptions(
-            state,
-            sharded_callback_map,
-            /*pattern=*/false,
-            /*sharded=*/true
-        );
+        RebalanceGatherSubscriptions(state, sharded_callback_map, SubscriptionKind::kSharded);
         RebalanceCalculateNeedCount(state);
         RebalanceMoveSubscriptions(state);
     }
@@ -177,6 +162,14 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<
             }
         }
     }
+}
+
+void SubscriptionStorageBase::HandleSubscriptionReply(
+    shard_subscriber::Fsm& fsm,
+    const ChannelName& /*name*/,
+    const shard_subscriber::Event& event
+) {
+    fsm.OnEvent(event);
 }
 
 template <typename CallbackMap, typename PcallbackMap>
@@ -231,23 +224,21 @@ PubsubShardStatistics SubscriptionStorageBase::SubscriptionStorageImpl<
 }
 
 template <typename CallbackMap, typename PcallbackMap>
-void SubscriptionStorageBase::SubscriptionStorageImpl<
+SubscriptionStorageBase::UnsubscribeResult SubscriptionStorageBase::SubscriptionStorageImpl<
     CallbackMap,
     PcallbackMap>::Unsubscribe(SubscriptionId subscription_id) {
     AssertInEvThread();
-    constexpr bool kNotSharded = false;
-    constexpr bool kSharded = true;
-    if (DoUnsubscribe(callback_map, subscription_id, kNotSharded)) {
-        return;
+    auto result = DoUnsubscribe(callback_map, subscription_id, SubscriptionKind::kChannel);
+    if (!result.removed) {
+        result = DoUnsubscribe(pattern_callback_map, subscription_id, SubscriptionKind::kPattern);
     }
-    if (DoUnsubscribe(pattern_callback_map, subscription_id, kNotSharded)) {
-        return;
+    if (!result.removed) {
+        result = DoUnsubscribe(sharded_callback_map, subscription_id, SubscriptionKind::kSharded);
     }
-    if (DoUnsubscribe(sharded_callback_map, subscription_id, kSharded)) {
-        return;
+    if (!result.removed) {
+        LOG_ERROR() << "Unsubscribe called with invalid subscription_id: " << subscription_id;
     }
-
-    LOG_ERROR() << "Unsubscribe called with invalid subscription_id: " << subscription_id;
+    return result;
 }
 
 template <typename CallbackMap, typename PcallbackMap>
@@ -262,9 +253,11 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<
 }
 
 template <typename CallbackMap, typename PcallbackMap>
-void SubscriptionStorageBase::SubscriptionStorageImpl<
-    CallbackMap,
-    PcallbackMap>::HandleChannelAction(FsmPtr fsm, shard_subscriber::Action action, const ChannelName& channel_name) {
+void SubscriptionStorageBase::SubscriptionStorageImpl<CallbackMap, PcallbackMap>::HandleChannelAction(
+    const FsmPtr& fsm,
+    const shard_subscriber::Action& action,
+    const ChannelName& channel_name
+) {
     UASSERT(fsm);
     CommandPtr cmd;
     const std::weak_ptr<shard_subscriber::Fsm> weak_fsm = fsm;
@@ -297,7 +290,7 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<
                 };
             cmd = PrepareSubscribeCommand(channel_name, std::move(subscribe_cb), shard);
             cmd->control.force_server_id = action.server_id;
-            if (channel_name.sharded) {
+            if (channel_name.kind == SubscriptionKind::kSharded) {
                 sharded_subscribe_callback(channel_name.channel, cmd);
             } else {
                 subscribe_callback(fsm->GetShard(), cmd);
@@ -308,7 +301,7 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<
         case shard_subscriber::Action::Type::kUnsubscribe:
             cmd = PrepareUnsubscribeCommand(channel_name);
             cmd->control.force_server_id = action.server_id;
-            if (channel_name.sharded) {
+            if (channel_name.kind == SubscriptionKind::kSharded) {
                 sharded_unsubscribe_callback(channel_name.channel, cmd);
             } else {
                 unsubscribe_callback(fsm->GetShard(), cmd);
@@ -316,9 +309,9 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<
             break;
 
         case shard_subscriber::Action::Type::kDeleteFsm:
-            if (channel_name.sharded) {
+            if (channel_name.kind == SubscriptionKind::kSharded) {
                 DeleteChannel(sharded_callback_map, channel_name, fsm);
-            } else if (channel_name.pattern) {
+            } else if (channel_name.kind == SubscriptionKind::kPattern) {
                 DeleteChannel(pattern_callback_map, channel_name, fsm);
             } else {
                 DeleteChannel(callback_map, channel_name, fsm);
@@ -341,7 +334,7 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<CallbackMap, PcallbackMap>
             event.type = event_type;
             event.server_id = server_id;
             event.subscribe_request_id = subscribe_request_id;
-            fsm->OnEvent(event);
+            implemented_.HandleSubscriptionReply(*fsm, channel_name, event);
             ReadActions(fsm, channel_name);
         } catch (const std::exception& ex) {
             LOG_ERROR() << "Failed to process subscription state change: " << ex;
@@ -381,41 +374,40 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<
 
 template <typename CallbackMap, typename PcallbackMap>
 template <class Map>
-bool SubscriptionStorageBase::SubscriptionStorageImpl<
+SubscriptionStorageBase::UnsubscribeResult SubscriptionStorageBase::SubscriptionStorageImpl<
     CallbackMap,
-    PcallbackMap>::DoUnsubscribe(Map& callback_map, SubscriptionId subscription_id, bool sharded) {
+    PcallbackMap>::DoUnsubscribe(Map& callback_map, SubscriptionId subscription_id, SubscriptionKind kind) {
     AssertInEvThread();
-    for (auto& it1 : callback_map) {
-        const auto& key = it1.first;
-        auto& m = it1.second;
-
-        auto it2 = m.callbacks.find(subscription_id);
-        if (it2 != m.callbacks.end()) {
-            m.callbacks.erase(it2);
-            if (m.callbacks.empty()) {
-                if ((!sharded && unsubscribe_callback) || (sharded && sharded_unsubscribe_callback)) {
-                    shard_subscriber::Event event;
-                    event.type = shard_subscriber::Event::Type::kUnsubscribeRequested;
-
-                    const ChannelName channel_name{
-                        .channel = key,
-                        .pattern = std::is_same_v<Map, PcallbackMap>,
-                        .sharded = sharded,
-                    };
-
-                    for (size_t i = 0; i < shards_count_; ++i) {
-                        auto& fsm = m.GetInfo(i).fsm;
-                        fsm->OnEvent(event);
-
-                        ReadActions(fsm, channel_name);
-                    }
+    for (auto& [key, channel] : callback_map) {
+        if (!channel.callbacks.erase(subscription_id)) {
+            continue;
+        }
+        if (!channel.callbacks.empty()) {
+            if constexpr (requires { channel.RefreshRouting(); }) {
+                const bool was_master_only = RequestsMaster(channel.control);
+                channel.RefreshRouting();
+                if (was_master_only != RequestsMaster(channel.control)) {
+                    return {.removed = true, .routing_changed = ChannelName{key, kind}};
                 }
             }
-            return true;
+            return {.removed = true};
         }
-    }
 
-    return false;
+        const bool sharded = kind == SubscriptionKind::kSharded;
+        if ((sharded && !sharded_unsubscribe_callback) || (!sharded && !unsubscribe_callback)) {
+            return {.removed = true};
+        }
+        // Cluster channels share one FSM across shards. The last action can erase the channel inline.
+        const ChannelName name{key, kind};
+        const auto fsm_count = channel.active_fsm_count;
+        for (size_t i = 0; i < fsm_count; ++i) {
+            const auto& fsm = channel.GetInfo(i).fsm;
+            fsm->OnEvent({.type = shard_subscriber::Event::Type::kUnsubscribeRequested, .server_id = {}});
+            ReadActions(fsm, name);
+        }
+        return {.removed = true};
+    }
+    return {};
 }
 
 template <typename CallbackMap, typename PcallbackMap>
@@ -423,8 +415,8 @@ CommandPtr SubscriptionStorageBase::SubscriptionStorageImpl<
     CallbackMap,
     PcallbackMap>::PrepareUnsubscribeCommand(const ChannelName& channel_name) {
     const auto* command_name =
-        channel_name.sharded ? "SUNSUBSCRIBE"
-        : channel_name.pattern
+        channel_name.kind == SubscriptionKind::kSharded ? "SUNSUBSCRIBE"
+        : channel_name.kind == SubscriptionKind::kPattern
             ? "PUNSUBSCRIBE"
             : "UNSUBSCRIBE";
     const auto& channel = channel_name.channel;
@@ -464,33 +456,39 @@ CommandPtr SubscriptionStorageBase::SubscriptionStorageImpl<
         [this, shard_idx](ServerId server_id, const std::string& channel, const std::string& message) {
             OnSmessage(server_id, channel, message, shard_idx);
         };
-    const auto subscribe_callback = [cb](ServerId server_id, const std::string& /*channel*/, size_t response) {
-        cb(server_id, response > 0 ? SubscriberEvent::kSubscriberConnected : SubscriberEvent::kSubscriberDisconnected);
-    };
-    const auto unsubscribe_callback = [cb](ServerId server_id, const std::string& /*channel*/, size_t /*response*/) {
-        cb(server_id, SubscriberEvent::kSubscriberDisconnected);
-    };
 
     const auto& channel = channel_name.channel;
-    const auto* cmd_name = channel_name.sharded ? "SSUBSCRIBE" : channel_name.pattern ? "PSUBSCRIBE" : "SUBSCRIBE";
-    const auto& command_control = GetCommandControl(channel_name);
+    const auto* cmd_name =
+        channel_name.kind == SubscriptionKind::kSharded ? "SSUBSCRIBE"
+        : channel_name.kind == SubscriptionKind::kPattern
+            ? "PSUBSCRIBE"
+            : "SUBSCRIBE";
+    const auto& command_control = WithChannel(channel_name, [](const auto& channel) -> const CommandControl& {
+        return channel.control;
+    });
     return PrepareCommand(
         CmdArgs{cmd_name, channel},
-        [channel_name,  // NOLINT(clang-analyzer-cplusplus.NewDeleteLeaks)
+        [kind = channel_name.kind,
+         cb = std::move(cb),
          pmessage_callback,
          message_callback,
-         smessage_callback,
-         subscribe_callback,
-         unsubscribe_callback](const CommandPtr&, ReplyPtr reply) {
+         smessage_callback](const CommandPtr&, ReplyPtr reply) {
             if (!reply->IsOk() || !reply->data || !reply->data.IsArray()) {
                 // Subscribe error or disconnect
-                subscribe_callback(reply->server_id, channel_name.channel, 0);
+                cb(reply->server_id, SubscriberEvent::kSubscriberDisconnected);
                 return;
             }
 
-            if (channel_name.sharded) {
+            const auto subscribe_callback = [&cb](ServerId server, const std::string&, size_t count) {
+                cb(server, count > 0 ? SubscriberEvent::kSubscriberConnected : SubscriberEvent::kSubscriberDisconnected
+                );
+            };
+            const auto unsubscribe_callback = [&cb](ServerId server, const std::string&, size_t) {
+                cb(server, SubscriberEvent::kSubscriberDisconnected);
+            };
+            if (kind == SubscriptionKind::kSharded) {
                 Sentinel::OnSsubscribeReply(smessage_callback, subscribe_callback, unsubscribe_callback, reply);
-            } else if (channel_name.pattern) {
+            } else if (kind == SubscriptionKind::kPattern) {
                 Sentinel::OnPsubscribeReply(pmessage_callback, subscribe_callback, unsubscribe_callback, reply);
             } else {
                 Sentinel::OnSubscribeReply(message_callback, subscribe_callback, unsubscribe_callback, reply);
@@ -517,11 +515,18 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<CallbackMap, PcallbackMap>
         return;
     }
 
-    using Callback = typename std::decay_t<decltype(map_it->second.callbacks)>::mapped_type;
+    using Callback = std::conditional_t<
+        std::is_same_v<Map, PcallbackMap>,
+        Sentinel::UserPmessageCallback,
+        Sentinel::UserMessageCallback>;
     std::vector<Callback> callbacks;
     callbacks.reserve(map_it->second.callbacks.size());
-    for (const auto& [_, callback] : map_it->second.callbacks) {
-        callbacks.push_back(callback);
+    for (const auto& [_, subscriber] : map_it->second.callbacks) {
+        if constexpr (requires { subscriber.callback; }) {
+            callbacks.push_back(subscriber.callback);
+        } else {
+            callbacks.push_back(subscriber);
+        }
     }
 
     size_t discarded{0};
@@ -665,8 +670,7 @@ template <typename Map>
 void SubscriptionStorageBase::SubscriptionStorageImpl<CallbackMap, PcallbackMap>::RebalanceGatherSubscriptions(
     SubscriptionStorageBase::RebalanceState& state,
     Map& callback_map,
-    bool pattern,
-    bool sharded
+    SubscriptionKind kind
 ) {
     auto shard_idx = state.shard_idx;
     auto& subscriptions_by_server = state.subscriptions_by_server;
@@ -679,8 +683,7 @@ void SubscriptionStorageBase::SubscriptionStorageImpl<CallbackMap, PcallbackMap>
             continue;
         }
         ++total_connections;
-        subscriptions_by_server[fsm->GetCurrentServerId()]
-            .emplace_back(ChannelName{.channel = channel_item.first, .pattern = pattern, .sharded = sharded}, fsm);
+        subscriptions_by_server[fsm->GetCurrentServerId()].emplace_back(ChannelName{channel_item.first, kind}, fsm);
     }
 }
 
@@ -733,19 +736,6 @@ template <typename CallbackMap, typename PcallbackMap>
 SubscriptionId SubscriptionStorageBase::SubscriptionStorageImpl<CallbackMap, PcallbackMap>::GetNextSubscriptionId() {
     AssertInEvThread();
     return next_subscription_id_++;
-}
-
-template <typename CallbackMap, typename PcallbackMap>
-const CommandControl& SubscriptionStorageBase::SubscriptionStorageImpl<
-    CallbackMap,
-    PcallbackMap>::GetCommandControl(const ChannelName& channel_name) const {
-    if (channel_name.sharded) {
-        return sharded_callback_map.at(channel_name.channel).control;
-    } else if (channel_name.pattern) {
-        return pattern_callback_map.at(channel_name.channel).control;
-    } else {
-        return callback_map.at(channel_name.channel).control;
-    }
 }
 
 /// Explicit instantiation
@@ -889,7 +879,7 @@ void SubscriptionStorage::SubscribeToAllShards(
         }
     }
 
-    subscriptions[channel].callbacks[id] = std::move(cb);
+    channel_info.callbacks.emplace(id, std::move(cb));
 }
 
 void SubscriptionStorage::SubscribeImpl(
@@ -900,7 +890,7 @@ void SubscriptionStorage::SubscribeImpl(
 ) {
     SubscribeToAllShards(
         storage_impl_.callback_map,
-        ChannelName{.channel = channel, .pattern = false, .sharded = false},
+        ChannelName{channel, SubscriptionKind::kChannel},
         std::move(cb),
         std::move(control),
         id
@@ -924,7 +914,7 @@ void SubscriptionStorage::PsubscribeImpl(
 ) {
     SubscribeToAllShards(
         storage_impl_.pattern_callback_map,
-        ChannelName{.channel = pattern, .pattern = true, .sharded = false},
+        ChannelName{pattern, SubscriptionKind::kPattern},
         std::move(cb),
         std::move(control),
         id

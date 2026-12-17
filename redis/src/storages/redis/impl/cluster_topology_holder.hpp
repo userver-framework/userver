@@ -21,6 +21,8 @@ USERVER_NAMESPACE_BEGIN
 
 namespace storages::redis::impl {
 
+enum class SubscriptionBalancingStrategy;
+
 constexpr auto kProcessCreationInterval = std::chrono::seconds(3);
 constexpr auto kDeleteNodesCheckInterval = std::chrono::seconds(60);
 constexpr auto kDeleteNodeInterval = std::chrono::seconds(600);
@@ -34,13 +36,13 @@ public:
         const std::shared_ptr<engine::ev::ThreadPool>& redis_thread_pool,
         std::string shard_group_name,
         Credentials credentials,
-        const std::vector<std::string>& /*shards*/,
         const std::vector<ConnectionInfo>& conns,
         ConnectionSecurity connection_security,
         TopologyUpdateMethod topology_update_method,
         Hysteresis::Config hysteresis_config,
         std::chrono::seconds max_disconnect_time,
-        ConnectionMode connection_mode = ConnectionMode::kCommands
+        ConnectionMode connection_mode,
+        SubscriptionBalancingStrategy subscription_strategy
     );
 
     ~ClusterTopologyHolder() override = default;
@@ -142,6 +144,7 @@ private:
     Hysteresis::Config hysteresis_config_;
     const std::chrono::seconds max_disconnect_time_{kDefaultMaxDisconnectTime};
     const ConnectionMode connection_mode_;
+    const bool track_subscription_sources_;
 };
 
 }  // namespace storages::redis::impl

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include <userver/rcu/rcu_map.hpp>
@@ -55,6 +56,14 @@ public:
 
     ServersWeighted GetAvailableServersWeighted(bool with_master, const CommandControl& command_control) const;
 
+    /// Return the master's subscription connection ID if the connection is available.
+    std::optional<ServerId> GetAvailableSubscriptionMaster() const;
+
+    /// Check that this exact subscription connection is still available on the shard.
+    bool IsSubscriptionServerAvailable(ServerId server) const;
+
+    std::vector<ServerId> GetAvailableSubscriptionServers() const;
+
     std::vector<RedisConnectionPtr> GetSubscriptionLoadNodes() const;
 
 private:
@@ -63,12 +72,13 @@ private:
         std::vector<RedisConnectionPtr>& instances,
         ConnectionKind kind
     );
-    /// Return suitable instance if it is the only suitable instance.
-    /// If there no suitable or multiple suitable instances then method return
-    /// nullptr
-    RedisPtr GetAvailableServer(const CommandControl& command_control, bool read_only, ConnectionKind kind) const;
+
+    /// Return the master for writes or the requested connection for reads, if present.
+    RedisPtr GetAvailableServer(ServerId server, bool read_only, ConnectionKind kind) const;
+
     std::vector<RedisConnectionPtr> GetAvailableServers(const CommandControl& command_control, ConnectionKind kind)
         const;
+
     static RedisPtr GetInstance(
         const std::vector<RedisConnectionPtr>& instances,
         bool is_retry,
@@ -80,6 +90,7 @@ private:
         ConnectionKind kind,
         size_t* pinstance_idx
     );
+
     std::vector<RedisConnectionPtr> MakeReadonlyWithMasters() const;
     bool IsMasterReady(ConnectionKind kind) const;
     bool IsReplicaReady(ConnectionKind kind) const;

@@ -10,6 +10,16 @@ pytest_plugins = [
 
 
 @pytest.fixture(scope='session')
+def unified_net_metrics_level(request):
+    return getattr(request, 'param', 'full')
+
+
+@pytest.fixture(scope='session')
+def service_config_vars(service_config_vars, unified_net_metrics_level):
+    return {**service_config_vars, 'unified_net_metrics_level': unified_net_metrics_level}
+
+
+@pytest.fixture(scope='session')
 def service_env(redis_cluster_ports, redis_cluster_topology_session):
     cluster_hosts = []
     cluster_shards = []

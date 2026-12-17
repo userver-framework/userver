@@ -482,15 +482,32 @@ async def test_load_balancing_modes(service_client, monitor_client, redis_cluste
 
     before = await sync.wait_until(load_sampled)
     if layout == 'legacy':
-        assert set(before) == {
-            'nodes.total',
-            'nodes.valid',
-            'poll-errors',
-            'load.min',
-            'load.max',
-            'load.average',
-            'load.max-age-seconds',
+        expected_series = {
+            (name, None)
+            for name in (
+                'active-pools',
+                'sessions-started',
+                'attempts',
+                'completed',
+                'errors',
+                'nodes.total',
+                'nodes.valid',
+                'poll-errors',
+                'load.min',
+                'load.max',
+                'load.average',
+                'load.max-age-seconds',
+            )
         }
+        expected_series.update(('sessions-stopped', reason) for reason in ('target', 'timeout'))
+        expected_series.update(
+            ('skipped', reason)
+            for reason in ('inactive', 'missing_load', 'low_load', 'no_migration_pair', 'probability')
+        )
+        assert {
+            (name, metric.labels.get('reason')) for name, metrics in before.items() for metric in metrics
+        } == expected_series
+        assert sum(map(len, before.values())) == 19
     started = time.monotonic()
     node = redis_cluster_topology.nodes[0].get_client()
     cluster = redis_cluster_topology.get_client()
@@ -518,7 +535,10 @@ async def test_load_balancing_modes(service_client, monitor_client, redis_cluste
     await sync.wait_until(all_nodes_resampled)
 
 
-async def test_monitoring_preserves_sharded_subscription(service_client, monitor_client, redis_cluster_topology):
+@pytest.mark.parametrize('unified_net_metrics_level', ['basic', 'off'], indirect=True)
+async def test_sharded_subscription_moves_from_loaded_node(
+    service_client, monitor_client, redis_cluster_topology, unified_net_metrics_level
+):
     await service_client.delete('/redis-cluster')
     channel = 'load_unified_net_sharded@0'
     slot = redis.crc.key_slot(channel.encode())
@@ -539,29 +559,42 @@ async def test_monitoring_preserves_sharded_subscription(service_client, monitor
             return replica, master
         raise sync.NotReady()
 
-    source, target = await sync.wait_until(initial_subscription)
-
-    async def sampled_group_max():
-        metrics = await monitor_client.metrics(
+    async def balancing_metrics():
+        return await monitor_client.metrics(
             prefix='redis-pubsub.balancing', labels={'redis_database': 'redis-cluster-load-unified-net'}, sliced=True
         )
-        if metrics.value_at('nodes.valid', default=0) != len(clients):
-            raise sync.NotReady()
-        return metrics.value_at('load.max')
 
-    group_baseline = await sync.wait_until(sampled_group_max)
-    source_baseline = (await source.info('stats'))['instantaneous_output_kbps']
+    before = await balancing_metrics()
+    if unified_net_metrics_level == 'basic':
+        assert set(before) == {'completed'}
+    else:
+        assert not before
+    source, target = await sync.wait_until(initial_subscription)
     payload = b'x' * (512 * 1024)
-    started = time.monotonic()
 
-    async def skew_observed():
+    async def subscription_moved():
+        # ECHO raises the outgoing traffic measured by INFO STATS on this node.
         await source.echo(payload)
-        assert await asyncio.gather(subscriber_count(source), subscriber_count(target)) == [1, 0]
         source_stats, target_stats = await asyncio.gather(source.info('stats'), target.info('stats'))
-        if source_stats['instantaneous_output_kbps'] <= max(source_baseline, target_stats['instantaneous_output_kbps']):
+        if source_stats['instantaneous_output_kbps'] <= target_stats['instantaneous_output_kbps']:
             raise sync.NotReady()
-        if time.monotonic() - started < 1 or await sampled_group_max() <= group_baseline:
+        counts = await asyncio.gather(subscriber_count(source), subscriber_count(target))
+        if counts != [0, 1]:
             raise sync.NotReady()
 
-    await sync.wait_until(skew_observed, relax_period_seconds=0.02)
-    assert await asyncio.gather(subscriber_count(source), subscriber_count(target)) == [1, 0]
+    await sync.wait_until(subscription_moved, relax_period_seconds=0.02)
+    redis_cluster_topology.get_client().spublish(channel, 'after-load-migration')
+
+    async def message_delivered():
+        response = await service_client.get('/redis-cluster', params={'read': channel})
+        assert response.status == 200
+        if 'after-load-migration' not in response.json()['data']:
+            raise sync.NotReady()
+
+    await sync.wait_until(message_delivered)
+    after = await balancing_metrics()
+    if unified_net_metrics_level == 'basic':
+        assert set(after) == {'completed'}
+        assert after.value_at('completed') > before.value_at('completed')
+    else:
+        assert not after

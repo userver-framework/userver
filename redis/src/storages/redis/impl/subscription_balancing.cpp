@@ -93,7 +93,7 @@ struct SourceActivity {
 };
 
 struct PoolBalanceState {
-    std::unordered_map<ServerId, SourceActivity, ServerIdHasher> servers;
+    std::unordered_map<ServerId, SourceActivity, ServerIdHasher> sources;
     std::vector<ServerId> receiver_servers;
 };
 
@@ -242,7 +242,6 @@ SubscriptionBalancePlan PlanSubscriptionBalance(
     const std::vector<SubscriptionBalanceSession>& pool_sessions,
     const SubscriptionBalancingSettings& balancing_settings,
     std::chrono::steady_clock::time_point now,
-    bool allow_load_moves,
     utils::function_ref<double()> draw_probability,
     utils::function_ref<std::size_t(std::size_t)> generate_index
 ) {
@@ -254,11 +253,7 @@ SubscriptionBalancePlan PlanSubscriptionBalance(
     for (std::size_t pool_index = 0; pool_index < server_pools.size(); ++pool_index) {
         const auto& available_servers = server_pools[pool_index];
         auto& pool_state = pool_states[pool_index];
-        pool_state.servers.reserve(available_servers.size());
-        for (const auto& server : available_servers) {
-            pool_state.servers.try_emplace(server);
-        }
-        if (!allow_load_moves || balancing_settings.strategy == SubscriptionBalancingStrategy::kNone) {
+        if (balancing_settings.strategy == SubscriptionBalancingStrategy::kNone) {
             continue;
         }
         auto& session = result.pool_sessions[pool_index];
@@ -325,14 +320,14 @@ SubscriptionBalancePlan PlanSubscriptionBalance(
             if (deviation < 0) {
                 pool_state.receiver_servers.push_back(server);
             } else {
-                pool_state.servers.at(server) = {
+                pool_state.sources[server] = {
                     excess,
                     balancing_settings.migration_probability *
                         ExponentialActivity(excess, balancing_settings.migration_probability_half_excess_percent)
                 };
             }
         }
-        if (pool_state.receiver_servers.empty() || DeviationExcess(max_deviation, target_deviation, node_count) <= 0) {
+        if (pool_state.receiver_servers.empty() || pool_state.sources.empty()) {
             ++result.no_migration_pair;
         }
     }
@@ -348,19 +343,9 @@ SubscriptionBalancePlan PlanSubscriptionBalance(
     double maximum_excess_percent = 0;
     for (std::size_t candidate_index = 0; candidate_index < subscription_candidates.size(); ++candidate_index) {
         const auto& candidate = subscription_candidates[candidate_index];
-        const auto& available_servers = server_pools.at(candidate.pool_index);
-        if (available_servers.empty()) {
-            continue;
-        }
-        const auto& pool = pool_states[candidate.pool_index];
-        const auto source = pool.servers.find(candidate.current_server);
-        if (source == pool.servers.end()) {
-            const auto target_index = generate_index(available_servers.size());
-            result.moves.push_back({candidate_index, available_servers[target_index], true});
-            continue;
-        }
-        const auto& activity = source->second;
-        if (activity.excess_percent <= 0 || pool.receiver_servers.empty() ||
+        const auto& pool = pool_states.at(candidate.pool_index);
+        const auto source = pool.sources.find(candidate.current_server);
+        if (source == pool.sources.end() || pool.receiver_servers.empty() ||
             now - candidate.subscribed_at < balancing_settings.rebalance_interval)
         {
             continue;
@@ -369,6 +354,7 @@ SubscriptionBalancePlan PlanSubscriptionBalance(
             ++result.probability_skips;
             continue;
         }
+        const auto& activity = source->second;
         eligible.push_back({candidate_index, activity.probability});
         maximum_excess_percent = std::max(maximum_excess_percent, activity.excess_percent);
     }
@@ -387,7 +373,7 @@ SubscriptionBalancePlan PlanSubscriptionBalance(
             continue;
         }
         const auto& receivers = pool_states[subscription_candidates[candidate_index].pool_index].receiver_servers;
-        result.moves.push_back({candidate_index, receivers[generate_index(receivers.size())], false});
+        result.moves.push_back({candidate_index, receivers[generate_index(receivers.size())]});
         --remaining_moves;
     }
     return result;

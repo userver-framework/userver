@@ -251,17 +251,13 @@ void Sentinel::AsyncCommand(CommandPtr command, bool master, size_t shard) {
     if (CommandControlImpl{command->control}.force_request_to_master) {
         master = true;
     }
-    if (command->control.force_shard_idx) {
-        if (IsInClusterMode()) {
-            throw InvalidArgumentException("force_shard_idx is not supported in RedisCluster mode");
-        }
-        if (shard != *command->control.force_shard_idx) {
-            throw InvalidArgumentException(
-                "shard index in argument differs from force_shard_idx in "
-                "command_control (" +
-                std::to_string(shard) + " != " + std::to_string(*command->control.force_shard_idx) + ')'
-            );
-        }
+    CheckForcedShard(command->control);
+    if (command->control.force_shard_idx && shard != *command->control.force_shard_idx) {
+        throw InvalidArgumentException(
+            "shard index in argument differs from force_shard_idx in "
+            "command_control (" +
+            std::to_string(shard) + " != " + std::to_string(*command->control.force_shard_idx) + ')'
+        );
     }
     CheckShardIdx(shard);
     try {
@@ -283,15 +279,8 @@ void Sentinel::AsyncCommand(CommandPtr command, const std::string& key, bool mas
     if (CommandControlImpl{command->control}.force_request_to_master) {
         master = true;
     }
-    size_t shard = 0;
-    if (command->control.force_shard_idx) {
-        if (IsInClusterMode()) {
-            throw InvalidArgumentException("force_shard_idx is not supported in RedisCluster mode");
-        }
-        shard = *command->control.force_shard_idx;
-    } else {
-        shard = impl_->ShardByKey(key);
-    }
+    CheckForcedShard(command->control);
+    const auto shard = command->control.force_shard_idx ? *command->control.force_shard_idx : impl_->ShardByKey(key);
 
     CheckShardIdx(shard);
     try {
@@ -323,6 +312,12 @@ std::string Sentinel::CreateTmpKey(const std::string& key, std::string prefix) {
 size_t Sentinel::ShardByKey(const std::string& key) const { return impl_->ShardByKey(key); }
 
 size_t Sentinel::ShardsCount() const { return impl_->ShardsCount(); }
+
+void Sentinel::CheckForcedShard(const CommandControl& control) const {
+    if (control.force_shard_idx && IsInClusterMode()) {
+        throw InvalidArgumentException("force_shard_idx is not supported in RedisCluster mode");
+    }
+}
 
 void Sentinel::CheckShardIdx(size_t shard_idx) const { CheckShardIdx(shard_idx, ShardsCount()); }
 

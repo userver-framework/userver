@@ -4,6 +4,7 @@
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -61,6 +62,12 @@ public:
         return it->second;
     }
 
+    /// Track subscription sources that outlive their entry in the slot map.
+    void TrackSubscriptionSources(const ClusterTopology& previous, const NodesStorage& nodes);
+
+    /// Includes former members for detecting slot moves only. Never use this for routing.
+    std::optional<size_t> GetSubscriptionSourceShard(const std::string& host_port) const;
+
     const ClusterShard& GetClusterShardByIndex(size_t index) const {
         if (index == kUnknownShard) {
             return super_shard_;
@@ -80,6 +87,10 @@ public:
     bool HasSameInfos(const ClusterShardHostInfos& infos) const;
 
     const ClusterShardHostInfos& GetShardInfos() const { return infos_; }
+
+    /// Only move subscriptions when each node belongs to exactly one shard.
+    bool CanMoveSubscriptions() const { return !cluster_shards_.empty() && !has_ambiguous_nodes_; }
+
     size_t GetVersion() const { return version_; }
     size_t GetShardsCount() const { return cluster_shards_.size(); }
     std::chrono::steady_clock::time_point GetTimestamp() const { return timestamp_; }
@@ -101,6 +112,8 @@ private:
     ClusterShard super_shard_;
     std::vector<ClusterShard> cluster_shards_;
     std::unordered_map<std::string, size_t> host_port_to_shard_{};
+    std::unordered_map<std::string, size_t> former_subscription_sources_;
+    bool has_ambiguous_nodes_{false};
     size_t version_ = 0;
     std::chrono::steady_clock::time_point timestamp_{};
 };

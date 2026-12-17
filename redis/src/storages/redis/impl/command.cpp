@@ -46,6 +46,11 @@ Command::Command(
     }
 }
 
+bool Command::IsTargetedUnsubscribe() const {
+    return control.force_server_id && !control.force_server_id->IsAny() && args.GetCommandCount() == 1 &&
+           args.begin()->IsUnsubscribeCommand();
+}
+
 logging::LogExtra Command::PrepareLogExtra() {
     const auto* span = tracing::Span::CurrentSpanUnchecked();
     if (span) {

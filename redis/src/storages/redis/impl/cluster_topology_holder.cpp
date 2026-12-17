@@ -11,6 +11,7 @@
 #include <userver/utils/fast_scope_guard.hpp>
 #include <userver/utils/text.hpp>
 #include "cluster_shards_query.hpp"
+#include "subscription_balancing.hpp"
 
 USERVER_NAMESPACE_BEGIN
 
@@ -156,13 +157,13 @@ ClusterTopologyHolder::ClusterTopologyHolder(
     const std::shared_ptr<engine::ev::ThreadPool>& redis_thread_pool,
     std::string shard_group_name,
     Credentials credentials,
-    const std::vector<std::string>& /*shards*/,
     const std::vector<ConnectionInfo>& conns,
     ConnectionSecurity connection_security,
     TopologyUpdateMethod topology_update_method,
     Hysteresis::Config hysteresis_config,
     std::chrono::seconds max_disconnect_time,
-    ConnectionMode connection_mode
+    ConnectionMode connection_mode,
+    SubscriptionBalancingStrategy subscription_strategy
 )
     : ev_thread_(sentinel_thread_control),
       redis_thread_pool_(redis_thread_pool),
@@ -228,7 +229,10 @@ ClusterTopologyHolder::ClusterTopologyHolder(
       connection_security_(connection_security),
       hysteresis_config_(hysteresis_config),
       max_disconnect_time_(max_disconnect_time),
-      connection_mode_(connection_mode)
+      connection_mode_(connection_mode),
+      track_subscription_sources_(
+          HasSubscriptions(connection_mode) && subscription_strategy != SubscriptionBalancingStrategy::kNone
+      )
 {
     log_extra_.Extend("shard_group_name", shard_group_name_);
     LOG_DEBUG() << log_extra_ << "Created ClusterTopologyHolder";
@@ -612,6 +616,10 @@ void ClusterTopologyHolder::UpdateClusterTopology() {
                 redis_thread_pool_,
                 nodes_
             );
+            if (track_subscription_sources_) {
+                const auto previous = topology_.Read();
+                topology.TrackSubscriptionSources(*previous, nodes_);
+            }
 
             LOG_INFO() << log_extra_ << [&infos_list = topology.GetShardInfos()](auto& out) {
                 out << "New Redis cluster topology: ";

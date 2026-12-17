@@ -88,6 +88,8 @@ public:
         const CommandControl& cc /*= {}*/
     ) const;
 
+    bool BalancesSubscriptionsByLoad() const { return balance_subscriptions_by_load_; }
+
     void WaitConnectedDebug(bool allow_empty_slaves, ConnectionKind kind = ConnectionKind::kCommand);
 
     void WaitConnectedOnce(RedisWaitConnected wait_connected, ConnectionKind kind = ConnectionKind::kCommand);
@@ -144,6 +146,7 @@ private:
     std::unique_ptr<TopologyHolderBase> topology_holder_;
     std::optional<utils::TokenBucket> topology_refresh_limit_;
     const KeyShardFactory key_shard_factory_;
+    const bool balance_subscriptions_by_load_;
     const std::unique_ptr<KeyShard> key_shard_;
     std::atomic<int> publish_shard_{0};
 

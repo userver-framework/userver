@@ -48,6 +48,7 @@ const auto kCheckRedisConnectedInterval = std::chrono::seconds(3);
 class SentinelImpl;
 class Shard;
 class SubscriptionStorageBase;
+class ClusterSubscriptionStorage;
 class SubscriptionLoadMonitor;
 class SubscriptionToken;
 struct PubsubClusterStatistics;
@@ -232,7 +233,11 @@ private:
 
     void InitLoadMonitor();
 
+    void CheckForcedShard(const CommandControl& control) const;
+
     CommandControl GetSubscriptionCommandControl(const CommandControl& cc) const;
+
+    CommandControl GetChannelSubscriptionControl(const CommandControl& overrides) const;
 
     std::unique_ptr<SentinelImpl> impl_;
     const std::string shard_group_name_;
@@ -247,6 +252,8 @@ private:
     const SubscriptionBalancingSettings subscription_balancing_settings_;
     rcu::Variable<CommandControl, rcu::SyncRcuTraits> subscriber_default_command_control_;
     std::unique_ptr<SubscriptionStorageBase> subscription_storage_;
+    // Aliases subscription_storage_ only for Redis Cluster with a load strategy.
+    ClusterSubscriptionStorage* load_balanced_storage_{nullptr};
     std::unique_ptr<SubscriptionLoadMonitor> load_monitor_;
 };
 

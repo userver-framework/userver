@@ -1,5 +1,7 @@
 #include "cluster_topology.hpp"
 
+#include <userver/utils/algo.hpp>
+
 #include <storages/redis/impl/cluster_shard.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -56,6 +58,7 @@ ClusterTopology::ClusterTopology(
             super_replicas.insert(super_replicas.end(), replicas.begin(), replicas.end());
             cluster_shards_.emplace_back(current_shard, std::move(master), std::move(replicas), info.master.Name());
         }
+        has_ambiguous_nodes_ = host_port_to_shard_.size() != all_instances_count;
         super_shard_ = ClusterShard(kUnknownShard, std::move(super_master), std::move(super_replicas), std::nullopt);
     }
 
@@ -75,6 +78,44 @@ ClusterTopology::ClusterTopology(
 }
 
 ClusterTopology::~ClusterTopology() = default;
+
+void ClusterTopology::TrackSubscriptionSources(const ClusterTopology& previous, const NodesStorage& nodes) {
+    if (!CanMoveSubscriptions() || !previous.CanMoveSubscriptions()) {
+        return;
+    }
+
+    // Shard indices can change when slots move. Match shards by the nodes they still share.
+    std::vector<std::optional<size_t>> successors(previous.GetShardsCount());
+    std::vector<std::optional<size_t>> predecessors(GetShardsCount());
+    for (const auto& [host, shard] : host_port_to_shard_) {
+        if (const auto old = previous.GetShardByHostPort(host)) {
+            auto& successor = successors[*old];
+            auto& predecessor = predecessors[shard];
+            if ((successor && *successor != shard) || (predecessor && *predecessor != *old)) {
+                return;  // Ambiguous membership. Treat missing sources as possible slot moves.
+            }
+            successor = shard;
+            predecessor = old;
+        }
+    }
+    // Keep this history only while the driver still tracks the node.
+    for (const auto& [host, node] : nodes) {
+        if (host_port_to_shard_.contains(host)) {
+            continue;
+        }
+        const auto old = previous.GetSubscriptionSourceShard(host);
+        if (old && successors[*old]) {
+            former_subscription_sources_.emplace(host, *successors[*old]);
+        }
+    }
+}
+
+std::optional<size_t> ClusterTopology::GetSubscriptionSourceShard(const std::string& host_port) const {
+    if (const auto shard = GetShardByHostPort(host_port)) {
+        return shard;
+    }
+    return utils::FindOptional(former_subscription_sources_, host_port);
+}
 
 bool ClusterTopology::IsReady(const HealthCheckParams& params, ConnectionKind kind) const {
     if (cluster_shards_.empty()) {

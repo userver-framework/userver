@@ -74,6 +74,19 @@ subscription_balancing:
     EXPECT_EQ(ParseSettings("metrics_level: 'off'").metrics_level, SubscriptionBalancingMetricsLevel::kOff);
 }
 
+TEST(SubscriptionBalancingConfig, OnlyFullMetricsNeedAPlanWhenMigrationsAreDisabled) {
+    SubscriptionBalancingSettings settings;
+    EXPECT_FALSE(settings.NeedsBalancePlan());
+    settings.strategy = SubscriptionBalancingStrategy::kByCpuLoad;
+    EXPECT_TRUE(settings.NeedsBalancePlan());
+    settings.migration_probability = 0;
+    EXPECT_FALSE(settings.NeedsBalancePlan());
+    settings.metrics_level = SubscriptionBalancingMetricsLevel::kOff;
+    EXPECT_FALSE(settings.NeedsBalancePlan());
+    settings.metrics_level = SubscriptionBalancingMetricsLevel::kFull;
+    EXPECT_TRUE(settings.NeedsBalancePlan());
+}
+
 TEST(SubscriptionBalancingConfig, RejectsInvalidValues) {
     for (const auto* yaml :
          {"strategy: cpu",
@@ -189,6 +202,11 @@ TEST(SubscriptionLoadEstimator, InvalidNumbersAreNotIdleNodes) {
 
 std::size_t LastIndex(std::size_t count) { return count - 1; }
 
+std::size_t UnexpectedIndexDraw(std::size_t) {
+    ADD_FAILURE() << "Unexpected index draw";
+    return 0;
+}
+
 double UnexpectedProbabilityDraw() {
     ADD_FAILURE() << "Unexpected migration probability check";
     return 0.0;
@@ -214,7 +232,6 @@ public:
     std::vector<SubscriptionBalanceSession> pool_sessions;
 
     SubscriptionBalancePlan Plan(
-        bool load_moves = true,
         double probability_draw = 0.5,
         utils::function_ref<std::size_t(std::size_t)> generate_index = [](std::size_t) { return 0u; },
         std::chrono::steady_clock::time_point now = kNow
@@ -226,17 +243,16 @@ public:
             pool_sessions,
             balancing_settings,
             now,
-            load_moves,
             [probability_draw] { return probability_draw; },
             generate_index
         );
     }
 
-    SubscriptionBalancePlan Cycle(std::chrono::steady_clock::time_point now, bool load_moves = true) {
+    SubscriptionBalancePlan Cycle(std::chrono::steady_clock::time_point now) {
         for (auto& [server, sample] : server_loads) {
             sample.timestamp = now;
         }
-        auto plan = Plan(load_moves, 0.5, LastIndex, now);
+        auto plan = Plan(0.5, LastIndex, now);
         pool_sessions = plan.pool_sessions;
         return plan;
     }
@@ -281,12 +297,12 @@ TEST_F(SubscriptionBalancePlanner, FreshLoadFromLastAvailableNodeEndsSession) {
 
     const auto now = kNow + 60s;
     server_loads.emplace(hot, SubscriptionLoadSample{100, now - balancing_settings.load_max_age - 1ms});
-    const auto stale = Plan(true, 0.5, LastIndex, now);
+    const auto stale = Plan(0.5, LastIndex, now);
     EXPECT_EQ(stale.missing_load, 1);
     EXPECT_EQ(stale.active_pools, 1);
 
     server_loads.at(hot).timestamp = now;
-    auto stopped = Plan(true, 0.5, LastIndex, now);
+    auto stopped = Plan(0.5, LastIndex, now);
     EXPECT_EQ(stopped.target_stops, 1);
     EXPECT_EQ(stopped.active_pools, 0);
 
@@ -334,7 +350,7 @@ TEST_F(SubscriptionBalancePlanner, InactivePoolDoesNotIncreaseMigrationBudget) {
     balancing_settings.strategy = SubscriptionBalancingStrategy::kByNetLoad;
     subscription_candidates.resize(100, subscription_candidates.front());
     subscription_candidates.push_back({other_hot, 1, kNow - 60s});
-    const auto plan = Plan(true, 0);
+    const auto plan = Plan(0);
     EXPECT_EQ(plan.moves.size(), 2);
     EXPECT_EQ(plan.active_pools, 1);
     EXPECT_EQ(plan.inactive, 1);
@@ -386,21 +402,6 @@ TEST_F(SubscriptionBalancePlanner, LowLoadPausesSessionAndZeroLoadReachesTarget)
     EXPECT_EQ(stopped.active_pools, 0);
 }
 
-TEST_F(SubscriptionBalancePlanner, RecoveryOnlyCallsPreserveSessionUntilLoadCycle) {
-    ASSERT_EQ(Cycle(kNow).sessions_started, 1);
-    subscription_candidates.front().current_server = ServerId::Generate();
-    server_loads.clear();
-    const auto recovery = Cycle(kNow + 21min, false);
-    ASSERT_EQ(recovery.moves.size(), 1);
-    EXPECT_TRUE(recovery.moves.front().recovery);
-    EXPECT_EQ(recovery.pool_sessions.front().started_at, kNow);
-    EXPECT_EQ(recovery.timeout_stops, 0);
-    const auto expired = Cycle(kNow + 22min);
-    EXPECT_EQ(expired.timeout_stops, 1);
-    ASSERT_EQ(expired.moves.size(), 1);
-    EXPECT_TRUE(expired.moves.front().recovery);
-}
-
 TEST_F(SubscriptionBalancePlanner, PoolsAndClientsHaveIndependentSessions) {
     const auto other_hot = ServerId::Generate();
     const auto other_cold = ServerId::Generate();
@@ -422,7 +423,6 @@ TEST_F(SubscriptionBalancePlanner, PoolsAndClientsHaveIndependentSessions) {
         {},
         balancing_settings,
         kNow + 30s,
-        true,
         [] { return 0.5; }
     );
     EXPECT_EQ(second_client.active_pools, 0);
@@ -451,7 +451,7 @@ TEST_F(SubscriptionBalancePlanner, ReceiverOnTargetBoundaryIsExcluded) {
     server_pools = {{first, second, cold, edge, hot}};
     server_loads =
         {{first, {50, kNow}}, {second, {50, kNow}}, {cold, {43, kNow}}, {edge, {49, kNow}}, {hot, {58, kNow}}};
-    const auto plan = Plan(true, 0.75, LastIndex);
+    const auto plan = Plan(0.75, LastIndex);
     ASSERT_EQ(plan.moves.size(), 1);
     EXPECT_EQ(plan.moves.front().target, cold);
 }
@@ -460,7 +460,7 @@ TEST_F(SubscriptionBalancePlanner, FractionalLoadOnReceiverBoundaryIsExcluded) {
     const auto edge = ServerId::Generate();
     server_pools = {{hot, edge, cold}};
     server_loads = {{hot, {652.60, kNow}}, {edge, {491.96, kNow}}, {cold, {361.44, kNow}}};
-    const auto plan = Plan(true, 0);
+    const auto plan = Plan(0);
     ASSERT_EQ(plan.moves.size(), 1);
     EXPECT_EQ(plan.moves.front().target, cold);
 }
@@ -514,14 +514,14 @@ TEST_F(SubscriptionBalancePlanner, SharedBudgetUsesOnlyEligibleSources) {
     balancing_settings = SubscriptionBalancingSettings{};
     balancing_settings.strategy = SubscriptionBalancingStrategy::kByNetLoad;
     subscription_candidates.resize(120, subscription_candidates.front());
-    EXPECT_EQ(Plan(true, 0).moves.size(), 2);
+    EXPECT_EQ(Plan(0).moves.size(), 2);
 
     subscription_candidates.push_back({other_warm, 1, kNow - 60s});
     subscription_candidates.push_back({other_hot, 1, kNow});
-    EXPECT_EQ(Plan(true, 0).moves.size(), 2);
+    EXPECT_EQ(Plan(0).moves.size(), 2);
 
     subscription_candidates.back().subscribed_at = kNow - 60s;
-    EXPECT_GT(Plan(true, 0).moves.size(), 2);
+    EXPECT_GT(Plan(0).moves.size(), 2);
 }
 
 TEST_F(SubscriptionBalancePlanner, PoolWithoutReceiverDoesNotRaiseSharedBudget) {
@@ -531,7 +531,7 @@ TEST_F(SubscriptionBalancePlanner, PoolWithoutReceiverDoesNotRaiseSharedBudget) 
     balancing_settings.migration_limit_half_excess_percent = 150;
     server_loads = {{hot, {121, kNow}}, {cold, {79, kNow}}};
     subscription_candidates.resize(100, subscription_candidates.front());
-    ASSERT_EQ(Plan(true, 0).moves.size(), 2);
+    ASSERT_EQ(Plan(0).moves.size(), 2);
 
     const auto source = ServerId::Generate();
     const auto first = ServerId::Generate();
@@ -541,7 +541,7 @@ TEST_F(SubscriptionBalancePlanner, PoolWithoutReceiverDoesNotRaiseSharedBudget) 
     server_loads.emplace(first, SubscriptionLoadSample{81, kNow});
     server_loads.emplace(second, SubscriptionLoadSample{81, kNow});
     subscription_candidates.push_back({source, 1, kNow - 60s});
-    const auto plan = Plan(true, 0);
+    const auto plan = Plan(0);
     EXPECT_EQ(plan.active_pools, 2);
     EXPECT_EQ(plan.no_migration_pair, 1);
     EXPECT_EQ(plan.moves.size(), 2);
@@ -570,7 +570,7 @@ TEST_F(SubscriptionBalancePlanner, UsesEachSourcesLoadAndChoosesAmongReceivers) 
     subscription_candidates.push_back({warm, 0, kNow - 60s});
     balancing_settings.max_migrations_per_cycle = 2;
     balancing_settings.migration_probability_half_excess_percent = 50;
-    const auto plan = Plan(true, 0.6, LastIndex);
+    const auto plan = Plan(0.6, LastIndex);
     ASSERT_EQ(plan.moves.size(), 1);
     EXPECT_EQ(plan.moves.front().candidate, 0);
     EXPECT_EQ(plan.moves.front().target, second_receiver);
@@ -584,7 +584,6 @@ TEST_F(SubscriptionBalancePlanner, MovesHotToCold) {
         const auto plan = Plan();
         ASSERT_EQ(plan.moves.size(), 1);
         EXPECT_EQ(plan.moves.front().target, cold);
-        EXPECT_FALSE(plan.moves.front().recovery);
     }
 }
 
@@ -597,16 +596,16 @@ TEST_F(SubscriptionBalancePlanner, ExponentialHalfActivityAndSharedBudget) {
     balancing_settings.target_load_deviation_percent = 2;
     balancing_settings.deviation_threshold_percent = 2;
     subscription_candidates.resize(1000, subscription_candidates.front());
-    EXPECT_EQ(Plan(true, 0.249).moves.size(), 151);
-    const auto skipped = Plan(true, 0.251);
+    EXPECT_EQ(Plan(0.249).moves.size(), 151);
+    const auto skipped = Plan(0.251);
     EXPECT_TRUE(skipped.moves.empty());
     EXPECT_EQ(skipped.probability_skips, subscription_candidates.size());
 
     server_loads.at(hot).load = 103;
     server_loads.at(cold).load = 99.5;
     server_loads.at(third).load = 97.5;
-    EXPECT_EQ(Plan(true, 0).moves.size(), 2);
-    EXPECT_TRUE(Plan(true, 0.01).moves.empty());
+    EXPECT_EQ(Plan(0).moves.size(), 2);
+    EXPECT_TRUE(Plan(0.01).moves.empty());
 }
 
 TEST_F(SubscriptionBalancePlanner, AppliesMigrationProbabilityIndependentlyToEachSubscription) {
@@ -621,7 +620,6 @@ TEST_F(SubscriptionBalancePlanner, AppliesMigrationProbabilityIndependentlyToEac
         pool_sessions,
         balancing_settings,
         kNow,
-        true,
         [&] { return std::generate_canonical<double, 53>(generator); }
     );
     EXPECT_GE(plan.moves.size(), 400);
@@ -647,7 +645,7 @@ TEST_F(SubscriptionBalancePlanner, OtherPoolsDoNotIncreaseSourceProbability) {
     balancing_settings.target_load_deviation_percent = 2;
     balancing_settings.deviation_threshold_percent = 2;
     subscription_candidates.push_back({other_hot, 1, kNow - 60s});
-    const auto plan = Plan(true, 0.1);
+    const auto plan = Plan(0.1);
     ASSERT_EQ(plan.moves.size(), 1);
     EXPECT_EQ(plan.moves.front().candidate, 1);
     EXPECT_EQ(plan.probability_skips, 1);
@@ -677,7 +675,7 @@ TEST_F(SubscriptionBalancePlanner, LowAndInvalidPoolsDoNotIncreaseExponentialBud
     subscription_candidates.resize(1000, subscription_candidates.front());
     subscription_candidates.push_back({low_hot, 1, kNow - 60s});
     subscription_candidates.push_back({stale_hot, 2, kNow - 60s});
-    const auto plan = Plan(true, 0);
+    const auto plan = Plan(0);
     EXPECT_EQ(plan.moves.size(), 2);
     EXPECT_EQ(plan.low_load, 1);
     EXPECT_EQ(plan.missing_load, 1);
@@ -694,7 +692,7 @@ TEST_F(SubscriptionBalancePlanner, ExponentialExtremeScalesRemainBounded) {
     EXPECT_EQ(Plan().moves.size(), subscription_candidates.size());
     balancing_settings.migration_limit_half_excess_percent = 1e300;
     balancing_settings.migration_probability_half_excess_percent = 1e300;
-    EXPECT_EQ(Plan(true, 0).moves.size(), 1);
+    EXPECT_EQ(Plan(0).moves.size(), 1);
     EXPECT_TRUE(Plan().moves.empty());
 }
 
@@ -732,7 +730,7 @@ TEST_F(SubscriptionBalancePlanner, MissingLoadTakesPrecedenceOverMinimumLoad) {
     EXPECT_EQ(missing.low_load, 0);
 }
 
-TEST_F(SubscriptionBalancePlanner, MinimumLoadDoesNotBlockOtherPoolsOrRecovery) {
+TEST_F(SubscriptionBalancePlanner, MinimumLoadDoesNotBlockOtherPools) {
     balancing_settings.min_load = 500;
     const auto second_hot = ServerId::Generate();
     const auto second_cold = ServerId::Generate();
@@ -740,19 +738,16 @@ TEST_F(SubscriptionBalancePlanner, MinimumLoadDoesNotBlockOtherPoolsOrRecovery) 
     server_loads.emplace(second_hot, SubscriptionLoadSample{800, kNow});
     server_loads.emplace(second_cold, SubscriptionLoadSample{0, kNow});
     subscription_candidates.push_back({second_hot, 1, kNow - 60s});
-    subscription_candidates.push_back({second_hot, 0, kNow});
     const auto plan = Plan();
     EXPECT_EQ(plan.low_load, 1);
-    ASSERT_EQ(plan.moves.size(), 2);
-    for (const auto& move : plan.moves) {
-        if (move.recovery) {
-            EXPECT_EQ(move.candidate, 2);
-            EXPECT_TRUE(move.target == hot || move.target == cold);
-        } else {
-            EXPECT_EQ(move.candidate, 1);
-            EXPECT_EQ(move.target, second_cold);
-        }
-    }
+    ASSERT_EQ(plan.moves.size(), 1);
+    EXPECT_EQ(plan.moves.front().candidate, 1);
+    EXPECT_EQ(plan.moves.front().target, second_cold);
+}
+
+TEST_F(SubscriptionBalancePlanner, UnavailableSourceIsIgnored) {
+    subscription_candidates.front().current_server = ServerId::Generate();
+    EXPECT_TRUE(Plan().moves.empty());
 }
 
 TEST_F(SubscriptionBalancePlanner, NoneAndEqualLoadsDoNotMoveHealthySubscriptions) {
@@ -789,26 +784,20 @@ TEST_F(SubscriptionBalancePlanner, ThresholdsAreExclusive) {
     }
 }
 
-TEST_F(SubscriptionBalancePlanner, IdleAndRecoveryOnlyPassesNeedNoRandomDrawsForHealthySubscriptions) {
+TEST_F(SubscriptionBalancePlanner, IdlePoolsNeedNoRandomDraws) {
     subscription_candidates.resize(10, subscription_candidates.front());
     server_loads.at(cold).load = server_loads.at(hot).load;
-    for (const bool allow_load_moves : {false, true}) {
-        const auto plan = PlanSubscriptionBalance(
-            subscription_candidates,
-            server_pools,
-            server_loads,
-            pool_sessions,
-            balancing_settings,
-            kNow,
-            allow_load_moves,
-            UnexpectedProbabilityDraw,
-            [](std::size_t) {
-                ADD_FAILURE() << "Unexpected index draw without eligible subscriptions";
-                return 0u;
-            }
-        );
-        EXPECT_TRUE(plan.moves.empty());
-    }
+    const auto plan = PlanSubscriptionBalance(
+        subscription_candidates,
+        server_pools,
+        server_loads,
+        pool_sessions,
+        balancing_settings,
+        kNow,
+        UnexpectedProbabilityDraw,
+        UnexpectedIndexDraw
+    );
+    EXPECT_TRUE(plan.moves.empty());
 }
 
 TEST_F(SubscriptionBalancePlanner, StopsSamplingEligibleSubscriptionsAfterLastMigration) {
@@ -825,7 +814,6 @@ TEST_F(SubscriptionBalancePlanner, StopsSamplingEligibleSubscriptionsAfterLastMi
                 pool_sessions,
                 balancing_settings,
                 kNow,
-                true,
                 [&] {
                     ++draws;
                     return 0.0;
@@ -844,13 +832,11 @@ TEST_F(SubscriptionBalancePlanner, StopsSamplingEligibleSubscriptionsAfterLastMi
     }
 }
 
-TEST_F(SubscriptionBalancePlanner, ZeroMigrationProbabilityOnlyDrawsForRecovery) {
+TEST_F(SubscriptionBalancePlanner, ZeroMigrationProbabilityCountsSkipsWithoutDrawing) {
     balancing_settings.migration_probability = 0;
     subscription_candidates.resize(3, subscription_candidates.front());
     subscription_candidates.push_back({hot, 0, kNow});
     subscription_candidates.push_back({cold, 0, kNow - 60s});
-    subscription_candidates.push_back({ServerId::Generate(), 0, kNow});
-    std::size_t index_draws = 0;
     const auto plan = PlanSubscriptionBalance(
         subscription_candidates,
         server_pools,
@@ -858,18 +844,12 @@ TEST_F(SubscriptionBalancePlanner, ZeroMigrationProbabilityOnlyDrawsForRecovery)
         pool_sessions,
         balancing_settings,
         kNow,
-        true,
         UnexpectedProbabilityDraw,
-        [&](std::size_t count) {
-            ++index_draws;
-            return count - 1;
-        }
+        UnexpectedIndexDraw
     );
     EXPECT_EQ(plan.probability_skips, 3);
-    ASSERT_EQ(plan.moves.size(), 1);
-    EXPECT_TRUE(plan.moves.front().recovery);
-    EXPECT_EQ(plan.moves.front().target, cold);
-    EXPECT_EQ(index_draws, 1);
+    EXPECT_EQ(plan.active_pools, 1);
+    EXPECT_TRUE(plan.moves.empty());
 }
 
 TEST_F(SubscriptionBalancePlanner, LimitsLoadMigrationsPerCycle) {
@@ -891,36 +871,6 @@ TEST_F(SubscriptionBalancePlanner, InvalidLoadSkipsWholePool) {
     const auto plan = Plan();
     EXPECT_TRUE(plan.moves.empty());
     EXPECT_EQ(plan.missing_load, 1);
-}
-
-TEST_F(SubscriptionBalancePlanner, RecoveryIgnoresLoadProbabilityBudgetAndCooldown) {
-    balancing_settings.min_load = 500;
-    const auto other = ServerId::Generate();
-    server_pools = {{cold, other}};
-    server_loads.clear();
-    balancing_settings.migration_probability = 0;
-    subscription_candidates.assign(10, {hot, 0, kNow});
-    std::size_t next_index = 0;
-
-    const auto plan = PlanSubscriptionBalance(
-        subscription_candidates,
-        server_pools,
-        server_loads,
-        pool_sessions,
-        balancing_settings,
-        kNow,
-        false,
-        UnexpectedProbabilityDraw,
-        [&](std::size_t count) { return next_index++ % count; }
-    );
-
-    ASSERT_EQ(plan.moves.size(), subscription_candidates.size());
-    std::set<ServerId> targets;
-    for (const auto& move : plan.moves) {
-        EXPECT_TRUE(move.recovery);
-        targets.insert(move.target);
-    }
-    EXPECT_EQ(targets, (std::set{cold, other}));
 }
 
 TEST_F(SubscriptionBalancePlanner, PoolsShareBudgetAndNeverCrossShards) {
@@ -977,7 +927,6 @@ TEST_F(SubscriptionBalancePlanner, IndependentClientsConvergeAndStopBelowThresho
                 sessions[index],
                 balancing_settings,
                 now,
-                true,
                 [&] { return std::generate_canonical<double, 53>(generators[index]); },
                 [&](std::size_t count) {
                     return std::uniform_int_distribution<std::size_t>{0, count - 1}(generators[index]);
@@ -995,18 +944,16 @@ TEST_F(SubscriptionBalancePlanner, IndependentClientsConvergeAndStopBelowThresho
     EXPECT_LE(server_loads.at(hot).load, 440);
     EXPECT_GE(server_loads.at(hot).load, 360);
     for (std::size_t index = 0; index < clients.size(); ++index) {
-        EXPECT_TRUE(
-            PlanSubscriptionBalance(
-                clients[index],
-                server_pools,
-                server_loads,
-                sessions[index],
-                balancing_settings,
-                now,
-                true,
-                [] { return 0.0; }
-            ).moves.empty()
+        const auto plan = PlanSubscriptionBalance(
+            clients[index],
+            server_pools,
+            server_loads,
+            sessions[index],
+            balancing_settings,
+            now,
+            [] { return 0.0; }
         );
+        EXPECT_TRUE(plan.moves.empty());
     }
 }
 

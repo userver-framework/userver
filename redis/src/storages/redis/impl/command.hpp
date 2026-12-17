@@ -1,5 +1,7 @@
 #pragma once
 
+#include <memory>
+
 #include <userver/logging/log_extra.hpp>
 #include <userver/storages/redis/fwd.hpp>
 
@@ -26,6 +28,8 @@ struct Command {
     );
 
     const std::string& GetName() const { return name; }
+
+    bool IsTargetedUnsubscribe() const;
 
     void ResetStartHandlingTime() { start_handling_time = std::chrono::steady_clock::now(); }
 

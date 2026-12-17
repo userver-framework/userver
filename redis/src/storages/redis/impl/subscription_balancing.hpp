@@ -34,6 +34,11 @@ struct SubscriptionBalancingSettings {
     std::size_t max_migrations_per_cycle{300};
     double migration_limit_half_excess_percent{150};
     double migration_probability_half_excess_percent{150};
+
+    bool NeedsBalancePlan() const {
+        return strategy != SubscriptionBalancingStrategy::kNone &&
+               (migration_probability > 0 || metrics_level == SubscriptionBalancingMetricsLevel::kFull);
+    }
 };
 
 SubscriptionBalancingSettings
@@ -74,7 +79,6 @@ struct SubscriptionBalanceCandidate {
 struct SubscriptionBalanceMove {
     std::size_t candidate{0};
     ServerId target;
-    bool recovery{false};
 };
 
 struct SubscriptionBalanceSession {
@@ -82,8 +86,8 @@ struct SubscriptionBalanceSession {
 };
 
 struct SubscriptionBalancePlan {
-    std::vector<SubscriptionBalanceMove> moves;
-    std::vector<SubscriptionBalanceSession> pool_sessions;
+    std::vector<SubscriptionBalanceMove> moves{};
+    std::vector<SubscriptionBalanceSession> pool_sessions{};
     std::size_t active_pools{0};
     std::size_t sessions_started{0};
     std::size_t target_stops{0};
@@ -95,7 +99,7 @@ struct SubscriptionBalancePlan {
     std::size_t probability_skips{0};
 };
 
-/// @brief Builds a subscription migration plan without executing it.
+/// @brief Plans load-based migrations. Subscriptions outside their pool are ignored.
 /// @param subscription_candidates Subscriptions with their current server, index
 /// into server_pools, and time of subscription to the current server.
 /// @param server_pools Available destination servers grouped by subscription placement
@@ -107,10 +111,6 @@ struct SubscriptionBalancePlan {
 /// maximum migration probability, the shared per-cycle migration budget, and
 /// their exponential half-activity excesses in percentage points.
 /// @param now Steady-clock time used to check sample age, cooldown and session timeout.
-/// @param allow_load_moves Enables load-based migrations. If false, only recovery
-/// of subscriptions whose current server is absent from their pool is planned;
-/// recovery ignores load samples, probability, budget, and cooldown. Recovery-only
-/// calls preserve session start times and do not start or stop sessions.
 /// @param draw_probability Draws a uniform value in [0, 1) for each migration probability check.
 /// @param generate_index Given a positive count, draws a uniform index in [0, count) to
 /// sample eligible subscriptions without replacement or choose a destination.
@@ -123,7 +123,6 @@ SubscriptionBalancePlan PlanSubscriptionBalance(
     const std::vector<SubscriptionBalanceSession>& pool_sessions,
     const SubscriptionBalancingSettings& balancing_settings,
     std::chrono::steady_clock::time_point now,
-    bool allow_load_moves,
     utils::function_ref<double()> draw_probability,
     utils::function_ref<std::size_t(std::size_t)> generate_index = [](auto count) { return utils::RandRange(count); }
 );

@@ -39,18 +39,18 @@ properties:
                       - RedisStandalone
                 allow_reads_from_master:
                     type: boolean
-                    description: allows read requests and subscriptions to master instances
+                    description: |
+                        Allows read requests and subscriptions to use master instances.
+                        Redis Cluster load-based subscription balancing includes masters regardless of this setting.
                     default: false
                 subscription_balancing: &subscription_balancing
                     type: object
-                    description: >-
-                        Samples load for subscription groups. Migration settings take effect once the client uses the subscription
-                        planner.
+                    description: Monitor Redis node load in all topologies and balance subscriptions by load in Redis Cluster
                     additionalProperties: false
                     properties:
                         strategy:
                             type: string
-                            description: Load metric used for subscription migration
+                            description: Load metric to sample and, in Redis Cluster, use for subscription migration
                             default: none
                             enum:
                               - none
@@ -59,8 +59,10 @@ properties:
                         metrics_level:
                             type: string
                             description: >-
-                                Full exports load and poll diagnostics. With basic or off, sampling continues
-                                without exporting these metrics.
+                                In Redis Cluster, basic exports the completed migration counter and full adds load, poll and migration
+                                diagnostics.
+                                In other topologies, full exports load and poll diagnostics only and basic exports none.
+                                Off disables metric export. Sampling continues at every level.
                             default: basic
                             enum:
                               - 'off'
@@ -74,8 +76,12 @@ properties:
                             type: string
                             description: >-
                                 Minimum interval between load balancing cycles and minimum time a subscription stays
-                                on its node before a load-based move. Recovery can start as soon as the node becomes
-                                unavailable. Defaults to the greater of 30s and load_poll_interval.
+                                on its node before a load-based move. Defaults to the greater of 30s and load_poll_interval.
+                                After a slot moves, the client starts recovery as soon as Redis sends an automatic
+                                sunsubscribe notification. If the subscription stays active on the previous shard,
+                                the client waits for the cluster topology to remain unchanged for this interval
+                                before moving the subscription itself.
+                                Master-only subscriptions are checked every 30 seconds with either load strategy.
                             default: 30s
                         load_max_age:
                             type: string
@@ -236,7 +242,9 @@ properties:
                       - RedisStandalone
                 allow_reads_from_master:
                     type: boolean
-                    description: allows subscriptions to master instance to distribute load
+                    description: |
+                        Allows subscriptions to use master instances to distribute load.
+                        Redis Cluster load-based subscription balancing includes masters regardless of this setting.
                     default: false
                 topology_update_method:
                     type: string

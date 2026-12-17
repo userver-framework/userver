@@ -21,9 +21,15 @@ components_manager:
                 enable_subscriptions: true
                 subscription_balancing:
                     strategy: by_net_load
-                    metrics_level: full
+                    metrics_level: $unified_net_metrics_level
+                    metrics_level#fallback: full
                     load_poll_interval: 100ms
+                    rebalance_interval: 200ms
                     load_max_age: 1s
+                    min_load: 1024
+                    migration_probability: 1
+                    max_migrations_per_cycle: 1
+                    migration_probability_half_excess_percent: 0.01
               - config_name: redis-cluster
                 db: redis-cluster-load-shared-cpu
                 sharding_strategy: RedisCluster
@@ -37,19 +43,20 @@ components_manager:
               - config_name: redis-cluster
                 db: redis-cluster-load-cpu
                 sharding_strategy: RedisCluster
-                subscription_balancing:
+                # [subscription balancing]
+                subscription_balancing: &cpu_balancing
                     strategy: by_cpu_load
                     metrics_level: full
+                    # [subscription balancing]
                     load_poll_interval: 100ms
+                    rebalance_interval: 200ms
                     load_max_age: 1s
+                    migration_probability: 1
+                    max_migrations_per_cycle: 1
               - config_name: redis-cluster
                 db: redis-cluster-load-shared-cpu
                 sharding_strategy: RedisCluster
-                subscription_balancing:
-                    strategy: by_cpu_load
-                    metrics_level: full
-                    load_poll_interval: 100ms
-                    load_max_age: 1s
+                subscription_balancing: *cpu_balancing
             thread_pools:
                 redis_thread_pool_size: 2
                 sentinel_thread_pool_size: 1

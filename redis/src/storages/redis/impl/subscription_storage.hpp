@@ -4,8 +4,10 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <type_traits>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -56,10 +58,16 @@ public:
     using ServerWeights = std::unordered_map<ServerId, size_t, ServerIdHasher>;
     using CommandCb = std::function<void(size_t shard, CommandPtr command)>;
     using ShardedCommandCb = std::function<void(const std::string& channel, CommandPtr command)>;
+
+    enum class SubscriptionKind {
+        kChannel,  ///< SUBSCRIBE to an exact channel name.
+        kPattern,  ///< PSUBSCRIBE to channels matching a pattern.
+        kSharded,  ///< SSUBSCRIBE to a channel on the shard that owns its slot.
+    };
+
     struct ChannelName {
         std::string channel;
-        bool pattern{false};
-        bool sharded{false};
+        SubscriptionKind kind;
     };
 
     virtual ~SubscriptionStorageBase() = default;
@@ -147,6 +155,11 @@ public:
     };
 
 protected:
+    struct UnsubscribeResult {
+        bool removed{false};
+        std::optional<ChannelName> routing_changed{};
+    };
+
     using MessageCallback = std::function<void(ServerId, const std::string& channel, const std::string& message)>;
     using PmessageCallback = std::function<
         void(ServerId, const std::string& pattern, const std::string& channel, const std::string& message)>;
@@ -166,6 +179,12 @@ protected:
         std::map<ServerId, std::vector<std::pair<ChannelName, FsmPtr>>> subscriptions_by_server;
         std::map<ServerId, size_t> need_subscription_count;
     };
+
+    virtual void HandleSubscriptionReply(
+        shard_subscriber::Fsm& fsm,
+        const ChannelName& name,
+        const shard_subscriber::Event& event
+    );
 
     template <typename CallbackMap, typename PcallbackMap>
     class SubscriptionStorageImpl {
@@ -188,10 +207,16 @@ protected:
         void Stop();
         void AssertInEvThread() const { UASSERT(thread_control_.IsCurrentThread()); }
 
-        void Unsubscribe(SubscriptionId subscription_id);
+        UnsubscribeResult Unsubscribe(SubscriptionId subscription_id);
 
         void ReadActions(FsmPtr fsm, const ChannelName& channel_name);
-        void HandleChannelAction(FsmPtr fsm, shard_subscriber::Action action, const ChannelName& channel_name);
+
+        void HandleChannelAction(
+            const FsmPtr& fsm,
+            const shard_subscriber::Action& action,
+            const ChannelName& channel_name
+        );
+
         void HandleServerStateChanged(
             const std::shared_ptr<shard_subscriber::Fsm>& fsm,
             const ChannelName& channel_name,
@@ -204,7 +229,7 @@ protected:
         void DeleteChannel(Map& callback_map, const ChannelName& channel_name, const FsmPtr& fsm);
 
         template <class Map>
-        bool DoUnsubscribe(Map& callback_map, SubscriptionId id, bool sharded);
+        UnsubscribeResult DoUnsubscribe(Map& callback_map, SubscriptionId id, SubscriptionKind kind);
 
         CommandPtr PrepareUnsubscribeCommand(const ChannelName& channel_name);
 
@@ -228,10 +253,16 @@ protected:
         RawPubsubClusterStatistics GetStatistics() const;
 
         template <typename Map>
-        static void RebalanceGatherSubscriptions(RebalanceState& state, Map& callback_map, bool pattern, bool sharded);
+        static void RebalanceGatherSubscriptions(RebalanceState& state, Map& callback_map, SubscriptionKind kind);
+
         void RebalanceCalculateNeedCount(RebalanceState& state);
 
         void RebalanceMoveSubscriptions(RebalanceState& state);
+
+        bool RequestsMaster(const CommandControl& control) const {
+            return control.force_request_to_master
+                .value_or(common_command_control_.force_request_to_master.value_or(false));
+        }
 
         void SetCommandControl(const CommandControl& control);
         void DoRebalance(size_t shard_idx, ServerWeights weights);
@@ -253,7 +284,16 @@ protected:
 
         SubscriptionId GetNextSubscriptionId();
 
-        const CommandControl& GetCommandControl(const ChannelName& channel_name) const;
+        template <typename Visitor>
+        decltype(auto) WithChannel(const ChannelName& name, Visitor visit) {
+            if (name.kind == SubscriptionKind::kSharded) {
+                return visit(sharded_callback_map.at(name.channel));
+            }
+            if (name.kind == SubscriptionKind::kPattern) {
+                return visit(pattern_callback_map.at(name.channel));
+            }
+            return visit(callback_map.at(name.channel));
+        }
 
         std::size_t GetShardsCount() const noexcept {
             AssertInEvThread();

@@ -153,21 +153,191 @@ then the internal representation of the topology is recreated,
 the new topology is gets ready (new connections may appear in it),
 and after that the active topology is replaced.
 
-### Subscription load monitoring
+### Subscription balancing by server load
 
-Set `subscription_balancing.strategy` to `by_cpu_load` or `by_net_load` in a subscription group
-to sample CPU usage or outgoing traffic on its Redis nodes. The default strategy is `none`.
-The group reuses command connections managed by its Redis topology to poll `INFO CPU` or `INFO STATS`.
-CPU usage is measured as a percentage of one CPU core and network load in KiB/s.
-Sampling leaves subscription placement and topology recovery unchanged.
+Set `subscription_balancing` in a `subscribe_groups` entry or in a `groups` entry with
+`enable_subscriptions: true`. For example, the following configuration enables CPU-based
+balancing and detailed metrics.
 
-Set `metrics_level: full` to export the seven group-level series under `redis-pubsub.balancing`:
-`nodes.total`, `nodes.valid`, `poll-errors`, `load.min`, `load.max`, `load.average` and
-`load.max-age-seconds`. Only fresh samples contribute to load aggregates. The `basic` and `"off"`
-levels omit load diagnostics.
+@snippet redis/functional_tests/cluster_auto_topology_pubsub/static_config.yaml subscription balancing
 
-Migration thresholds take effect once the Redis client uses the subscription planner. To choose
-them, use per-node Redis monitoring graphs for the selected metric (main-thread CPU usage or
+`none` preserves subscription count balancing and creates no load monitoring
+connections. `by_cpu_load` measures the Redis main thread CPU usage as the change
+in `used_cpu_sys_main_thread + used_cpu_user_main_thread` divided by elapsed time,
+expressed as a percentage of one CPU. `by_net_load` uses
+`instantaneous_output_kbps`, the total Redis network output rate in KiB/s.
+Both strategies collect load measurements in every topology. Only Redis Cluster uses
+these measurements to move subscriptions. Sentinel and Redis Standalone keep their
+existing subscription count balancing on changes in server availability.
+CPU monitoring requires both main thread counters. Missing counters disable load
+moves until valid measurements become available.
+
+If you already use `by_cpu_load` or `by_net_load` for monitoring in Redis Cluster,
+upgrading enables load-based moves with your existing configuration. To keep
+sampling without moving subscriptions based on load, set `migration_probability: 0`
+before upgrading. With this setting, only `metrics_level: full` runs the planner
+to count balancing sessions and skipped migrations. The client still recovers
+subscriptions when the topology changes.
+Set `strategy: none` to keep subscription count balancing and stop sampling.
+
+Load monitoring uses the command connections managed by the same topology as
+subscriptions and requires permission to execute `INFO CPU` or `INFO STATS`.
+The monitor samples all available subscription nodes, including masters that a subscription can explicitly request.
+For a subscription-only `subscribe_groups` entry, enabling load monitoring automatically
+enables command connections while preserving the subscription database index of zero.
+For a shared command and subscription group, the existing command connections are reused.
+When compatible `groups` and `subscribe_groups` entries share a topology,
+`subscription_balancing` is taken from `subscribe_groups`.
+
+Measurements are smoothed with an exponentially weighted average (new sample
+weight 0.2). A subscription is eligible for migration when its source exceeds
+`(1 + target_load_deviation_percent / 100)` times the average and a destination
+is below `(1 - target_load_deviation_percent / 100)` times the average.
+The default target deviation of 2 defines a 98–102% corridor. Equalities at
+the source and destination boundaries do not trigger migration.
+The average includes all eligible nodes in the balancing pool. Missing, invalid,
+or expired measurements prevent load moves within that pool. The client can still
+recover subscriptions from a failed node.
+
+`SUBSCRIBE` and `PSUBSCRIBE` can move across the whole Redis Cluster, including
+masters. `SSUBSCRIBE` moves only within the shard owning the channel's hash slot.
+
+To require a master, set @ref storages::redis::CommandControl::force_request_to_master
+to `true` when calling `Subscribe`, `Psubscribe` or `Ssubscribe` on
+@ref storages::redis::SubscribeClient. To apply the same policy to several
+subscriptions, pass the same command control to each call. The `subscribe_groups`
+and `REDIS_SUBSCRIBER_DEFAULT_COMMAND_CONTROL` schemas do not expose this flag.
+
+Callbacks for the same command and channel or pattern share one subscription
+within a group. In Redis Cluster with `by_cpu_load` or `by_net_load`, the first
+active callback determines whether the subscription requires a master. If it
+omits the flag, the client uses the current subscriber default. Replicas are
+allowed by default. An explicit value, including `false`, takes precedence.
+When that callback leaves, the client uses the next active callback's setting
+and leaves other routing options unchanged.
+
+Load balancing skips master-only subscriptions. Topology recovery runs separately.
+If a master disconnects, the client can immediately retry a master-only
+`SUBSCRIBE` or `PSUBSCRIBE` on another available master without a topology change.
+When a slot moves to another shard, Redis normally sends a `sunsubscribe`
+notification. The client resubscribes as soon as it receives the notification.
+If the old subscription is still active after the topology has remained unchanged
+for one `rebalance_interval`, the client moves it to an eligible server in the
+new shard, using its master when required. This gives Redis time to remove the
+subscription before the client sends a redundant `SUNSUBSCRIBE` to the old owner.
+
+The client moves each subscription one step at a time. It keeps the old
+subscription until the destination acknowledges the request. If the route
+changes in the meantime, the client waits for the reply, error or timeout.
+It cleans up an obsolete destination before retrying and reuses the original
+subscription if it is eligible again. If the destination lost the slot before
+acknowledging `SSUBSCRIBE`, the same wait for an automatic `sunsubscribe` applies
+to that destination. This protects other channels sharing the connection.
+
+With either load strategy in Redis Cluster, a separate timer checks master-only
+subscriptions every 30 seconds. After a failover or a policy change, a subscription
+can temporarily remain on a replica. The client moves it to an available master.
+Any current master can serve `SUBSCRIBE` or `PSUBSCRIBE`. For `SSUBSCRIBE`, the
+client uses the master of the shard owning the slot. If the old master disappears
+from the slot map but its connection stays open, the client uses nodes common
+to both topologies to identify the shard. If the slot stayed on that shard,
+the next master check can restore the subscription without waiting for
+`rebalance_interval`. Otherwise the client waits for `sunsubscribe` as described above.
+If the master is unavailable, the client retries on a later tick.
+This check runs independently of `INFO` sampling,
+`rebalance_interval`, migration limits, probability, cooldowns and metric export.
+
+Each node must belong to a single shard. If the topology lists an address in
+multiple shards or roles, the client defers new moves, including slot recovery
+and periodic master repairs, until it receives a consistent topology.
+It still processes replies and resubscribes after disconnects.
+
+Balancing uses an independent session for each pool and each client. The pool's
+maximum absolute deviation is `D = 100 * max(abs(load - average_load)) / average_load`.
+When all node loads are zero, `D = 0`. A session starts when
+`D >= deviation_threshold_percent` and `D > target_load_deviation_percent`,
+all samples are valid, at least two nodes are eligible, and `min_load` is met.
+By default, balancing starts at 10% deviation and stops at 2%.
+Each session has a fixed `release_timeout` (20 minutes by default). Missing samples,
+low load or a lack of suitable destinations can prevent moves without pausing the timeout.
+The first balancing cycle at or after expiry ends the session without starting new moves.
+The next cycle can start a session if the start conditions still hold. Pending moves finish normally.
+
+A topology version change resets sessions and delays load-based moves for at least
+one `rebalance_interval`. The client still resubscribes after disconnects and
+repairs master-only subscriptions within a shard during that interval.
+Recovery does not start or stop balancing sessions.
+
+Migration probability and the shared budget decrease exponentially near balance.
+For an excess `e = 100 * max(0, load / average_load - (1 + target_load_deviation_percent / 100))`
+percentage points above the upper load boundary, the activity is
+`g(e, h) = 1 - exp(-ln(2) * e / h)`. A source's migration probability is
+`migration_probability * g(e, migration_probability_half_excess_percent)`.
+The budget across all pools and all three subscription commands is
+`1 + round((max_migrations_per_cycle - 1) * g(e_max, migration_limit_half_excess_percent))`,
+where `e_max` is the largest excess among sources with an eligible subscription past its cooldown
+and a receiver below the target range in the same pool.
+Both half-excess settings are positive, finite numbers. With the defaults, an
+excess of 150 percentage points gives probability 0.25 and a budget of 151.
+Probability depends only on the source's own pool. Both excesses are measured relative to the average of their pool,
+independently of whether the metric is CPU or network load. A subscription
+must remain on its current server for at least `rebalance_interval` before a
+load move. Poll and balancing intervals have up to 20% random delay to spread
+work across clients.
+
+The default `rebalance_interval` is the greater of 30 seconds and `load_poll_interval`.
+Intervals must be positive, `rebalance_interval >= load_poll_interval`, and
+`load_max_age >= 2 * load_poll_interval`. The deviation must be finite and satisfy
+`0 < target_load_deviation_percent < 100`. The start threshold must be finite
+and at least the target. Equality disables the hysteresis gap. `release_timeout`
+must be positive. Probability must be in `[0, 1]`.
+The existing `REDIS_SUBSCRIPTIONS_REBALANCE_MIN_INTERVAL_SECONDS` dynamic setting
+controls subscription count balancing, including in Sentinel and Redis Standalone.
+Redis Cluster uses the static `rebalance_interval` for load-based migrations.
+Configuration changes require restarting the service.
+
+Initial placement uses the normal command routing. Migration subscribes to the
+new server before unsubscribing from the old server and retains the old
+subscription if the destination fails. Pub/Sub delivery semantics, including
+possible overlap during migration, still apply.
+
+`subscription_balancing.metrics_level` controls the metrics exported per subscription group.
+In Redis Cluster, the default `basic` exports one counter, `redis-pubsub.balancing.completed`, starting at zero.
+It counts load migrations when the destination acknowledges the subscription.
+Topology recovery and master repairs do not affect the migration counters.
+Use `full` for all 19 time series during a rollout, or `"off"` to disable their
+export. In Sentinel and Redis Standalone, `full` exports only the load monitoring metrics listed below.
+The other levels export no balancing metrics in these topologies. With strategy
+`none`, the group exports no balancing metrics at any level.
+
+Full statistics include `balancing.attempts`, `balancing.completed`,
+`balancing.errors`, and `balancing.skipped` with a `reason` label.
+The skip reasons describe which condition prevented a move.
+
+- `inactive` covers idle pools below the start threshold and the cycle that ends a timed-out session.
+- `missing_load` means at least one node lacks a valid sample.
+- `low_load` means the maximum load in the pool is below `min_load`.
+- `no_migration_pair` means an active pool lacks a source or destination outside the target range.
+- `probability` counts individual subscriptions skipped by the probability check.
+
+Empty pools and idle pools with only one node normally do not contribute to the
+skip counters. If an active session times out after its pool becomes empty,
+the client still increments `balancing.skipped{reason=inactive}`.
+
+`balancing.active-pools` reports the current session count,
+`balancing.sessions-started` counts session starts, and
+`balancing.sessions-stopped{reason=target|timeout}` counts session stops.
+Load monitoring aggregates metrics per subscription group. These include `balancing.nodes.total`,
+`balancing.nodes.valid`, `balancing.poll-errors`, and `balancing.load` metrics
+`min`, `max`, `average`, and `max-age-seconds`. The `min`, `max`, and
+`average` load values use fresh samples from available nodes. When no such
+samples exist, those three values and `nodes.valid` are zero.
+`max-age-seconds` includes stale samples.
+The polling error counter is cumulative, including errors from departed nodes.
+These metrics are present only for load strategies and have no per-node labels,
+so their number and snapshot size do not grow with the cluster size.
+
+To choose migration thresholds, use per-node Redis monitoring graphs for the selected metric (main-thread CPU usage or
 outgoing traffic). For each pool of nodes that can host a subscription, compare each node's load
 with the mean for that pool. At a stable placement, look for the largest percentage deviation
 above or below the mean. The client metrics above aggregate all pools in the subscription group.
@@ -177,10 +347,6 @@ ten subscriptions with equal traffic on three otherwise idle nodes are closest t
 `4 / 3 / 3`. The busiest node is still 20% above the mean, and moving one subscription to a quieter
 node just changes which node is busiest. Choose a `target_load_deviation_percent` that this placement
 can reach. Set `deviation_threshold_percent` above the largest deviation you normally see there.
-
-The first load-balancing cycle at or after `release_timeout` closes the expired session for that pool.
-If the pool still meets the start conditions, a new session can start on the following load-balancing
-cycle. Recovery-only passes preserve the session even after the timeout expires.
 
 ----------
 

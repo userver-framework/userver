@@ -35,18 +35,50 @@ std::chrono::milliseconds JitteredInterval(std::chrono::milliseconds interval) {
            std::chrono::milliseconds{static_cast<std::int64_t>(interval.count() * utils::RandRange(kTimerJitter))};
 }
 
+SubscriptionLoadSchedule::Clock::time_point DeadlineAfter(
+    SubscriptionLoadSchedule::Clock::time_point now,
+    std::chrono::milliseconds delay
+) {
+    using Clock = SubscriptionLoadSchedule::Clock;
+    constexpr auto kMaxDelay = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::duration::max());
+    if (delay > kMaxDelay || now > Clock::time_point::max() - delay) {
+        return Clock::time_point::max();
+    }
+    return now + delay;
+}
+
 }  // namespace
+
+SubscriptionLoadSchedule::Clock::time_point SubscriptionLoadSchedule::NextDeadline() const {
+    return std::min(next_poll, next_rebalance);
+}
+
+SubscriptionLoadSchedule::Due SubscriptionLoadSchedule::Advance(
+    Clock::time_point now,
+    const SubscriptionBalancingSettings& settings
+) {
+    const Due due{now >= next_poll, now >= next_rebalance};
+    if (due.poll) {
+        next_poll = DeadlineAfter(now, JitteredInterval(settings.load_poll_interval));
+    }
+    if (due.rebalance) {
+        next_rebalance = DeadlineAfter(now, JitteredInterval(settings.rebalance_interval));
+    }
+    return due;
+}
 
 class SubscriptionLoadMonitor::State : public std::enable_shared_from_this<SubscriptionLoadMonitor::State> {
 public:
     State(
         engine::ev::ThreadControl thread_control,
         SubscriptionBalancingSettings settings,
-        NodesProvider nodes_provider
+        NodesProvider nodes_provider,
+        RebalanceCallback rebalance_callback
     )
         : thread_control_(thread_control),
           settings_(settings),
-          nodes_provider_(std::move(nodes_provider))
+          nodes_provider_(std::move(nodes_provider)),
+          rebalance_callback_(std::move(rebalance_callback))
     {}
 
     State(const State&) = delete;
@@ -61,7 +93,13 @@ public:
             ev_timer_init(&timer_, OnTimer, 0, 0);
             const auto initial_delay = std::chrono::milliseconds{utils::RandRange(settings_.load_poll_interval.count())
             };
-            ArmTimer(initial_delay);
+            const auto now = std::chrono::steady_clock::now();
+            schedule_.next_poll = DeadlineAfter(now, initial_delay);
+            schedule_.next_rebalance =
+                rebalance_callback_
+                    ? DeadlineAfter(now, JitteredInterval(settings_.rebalance_interval))
+                    : SubscriptionLoadSchedule::Clock::time_point::max();
+            ArmTimer();
         });
     }
 
@@ -136,11 +174,12 @@ private:
             LOG_LIMITED_WARNING() << "Redis subscription load monitoring failed: " << ex;
         }
         if (!state.stopped_) {
-            state.ArmTimer(JitteredInterval(state.settings_.load_poll_interval));
+            state.ArmTimer();
         }
     }
 
-    void ArmTimer(std::chrono::milliseconds delay) {
+    void ArmTimer() {
+        const auto delay = schedule_.NextDeadline() - std::chrono::steady_clock::now();
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast)
         ev_timer_set(&timer_, std::max(0.0, ToEvDuration(delay)), 0);
         thread_control_.Start(timer_);
@@ -208,8 +247,13 @@ private:
 
     void Tick() {
         UASSERT(thread_control_.IsCurrentThread());
+        const auto due = schedule_.Advance(std::chrono::steady_clock::now(), settings_);
+        if (!due.poll && !due.rebalance) {
+            return;
+        }
         const auto node_holders = nodes_provider_();
         std::unordered_set<ServerId, ServerIdHasher> present;
+        SubscriptionServerLoads loads;
         for (const auto& holder : node_holders) {
             if (!holder) {
                 continue;
@@ -235,16 +279,28 @@ private:
                 node.estimator.Reset();
                 node.pending_poll.reset();
             }
-            Poll(node, *connection);
+            if (due.rebalance && connection->IsAvailable()) {
+                if (const auto sample = node.estimator.GetSample()) {
+                    loads.emplace(id, *sample);
+                }
+            }
+            if (due.poll) {
+                Poll(node, *connection);
+            }
         }
         std::erase_if(nodes_, [&present](const auto& entry) { return !present.contains(entry.first); });
+        if (due.rebalance) {
+            rebalance_callback_(loads, std::chrono::steady_clock::now());
+        }
     }
 
     mutable engine::ev::ThreadControl thread_control_;
     const SubscriptionBalancingSettings settings_;
     const NodesProvider nodes_provider_;
+    const RebalanceCallback rebalance_callback_;
     ev_timer timer_{};
     bool stopped_{false};
+    SubscriptionLoadSchedule schedule_{};
     std::uint64_t poll_errors_{0};
     std::uint64_t last_poll_id_{0};
     std::unordered_map<ServerId, Node, ServerIdHasher> nodes_;
@@ -253,9 +309,11 @@ private:
 SubscriptionLoadMonitor::SubscriptionLoadMonitor(
     engine::ev::ThreadControl thread_control,
     SubscriptionBalancingSettings settings,
-    NodesProvider nodes_provider
+    NodesProvider nodes_provider,
+    RebalanceCallback rebalance_callback
 )
-    : state_(std::make_shared<State>(thread_control, settings, std::move(nodes_provider)))
+    : state_(std::make_shared<State>(thread_control, settings, std::move(nodes_provider), std::move(rebalance_callback))
+      )
 {
     state_->Start();
 }

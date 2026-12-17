@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <vector>
 
 #include <userver/storages/redis/base.hpp>
 
@@ -78,7 +79,18 @@ public:
     std::vector<Action> PopAllPendingActions();
 
     ServerId GetCurrentServerId() const;
+
     bool CanBeRebalanced() const;
+
+    /// Return the destination if this reply belongs to the pending move.
+    ServerId GetRebalanceTarget(const Event& event) const;
+
+    /// Keep the source and wait for cleanup of the rejected destination.
+    void RejectSubscribeAck(const Event& event);
+
+    ServerId GetRejectedTarget() const;
+
+    void UnsubscribeRejectedTarget();
 
     std::chrono::steady_clock::time_point GetCurrentServerTimePoint() const;
 
@@ -98,8 +110,10 @@ private:
            reply */
         kRebalancingWaitSubscribe,
 
-        /* We've sent unsubscribe command with rebalancing_server_id, waiting the
-           reply */
+        // Redis may unsubscribe the rejected destination automatically after a slot move.
+        kRebalancingWaitAutoUnsubscribe,
+
+        // Waiting for an explicit unsubscribe from the old source or a rejected destination.
         kRebalancingWaitUnsubscribe,
 
         /* We're unsubscribed */
@@ -108,11 +122,15 @@ private:
 
     void SetNeedSubscription(bool need_subscription);
 
+    void FinishRebalance();
+
     void HandleSubscribing(const Event& event);
     bool HandlePreviousSubscribeReply(const Event& event);
     void HandleSubscribed(const Event& event);
     void HandleUnsubscribing(const Event& event);
+
     void HandleRebalancingWaitSubscribe(const Event& event);
+
     void HandleRebalancingWaitUnsubscribe(const Event& event);
     void HandleUnsubscribed(const Event& event);
 

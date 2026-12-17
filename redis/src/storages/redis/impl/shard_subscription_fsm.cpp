@@ -1,5 +1,7 @@
 #include "shard_subscription_fsm.hpp"
 
+#include <utility>
+
 #include <userver/logging/log.hpp>
 #include <userver/utils/assert.hpp>
 
@@ -87,6 +89,7 @@ void Fsm::OnEvent(const Event& event) {
             HandleRebalancingWaitSubscribe(event);
             return;
 
+        case State::kRebalancingWaitAutoUnsubscribe:
         case State::kRebalancingWaitUnsubscribe:
             HandleRebalancingWaitUnsubscribe(event);
             return;
@@ -106,6 +109,54 @@ std::vector<Action> Fsm::PopAllPendingActions() {
 ServerId Fsm::GetCurrentServerId() const { return current_server_id_; }
 
 bool Fsm::CanBeRebalanced() const { return state_ == State::kSubscribed && need_subscription_; }
+
+ServerId Fsm::GetRebalanceTarget(const Event& event) const {
+    if (state_ == State::kRebalancingWaitSubscribe && event.subscribe_request_id == rebalancing_subscribe_request_id_) {
+        return rebalancing_server_id_;
+    }
+    return {};
+}
+
+void Fsm::RejectSubscribeAck(const Event& event) {
+    UASSERT(!GetRebalanceTarget(event).IsAny());
+    UASSERT(event.type == Event::Type::kSubscribeReplyOk);
+    if (event.server_id == current_server_id_) {
+        // On the same connection both requests share one Redis subscription.
+        current_subscribe_request_id_ = event.subscribe_request_id;
+        rebalancing_server_id_ = {};
+        FinishRebalance();
+        return;
+    }
+    rebalancing_server_id_ = event.server_id;
+    ChangeState(State::kRebalancingWaitAutoUnsubscribe);
+}
+
+ServerId Fsm::GetRejectedTarget() const {
+    return state_ == State::kRebalancingWaitAutoUnsubscribe ? rebalancing_server_id_ : ServerId{};
+}
+
+void Fsm::UnsubscribeRejectedTarget() {
+    UASSERT(state_ == State::kRebalancingWaitAutoUnsubscribe);
+    ChangeState(State::kRebalancingWaitUnsubscribe);
+    EmitAction(Action(Action::Type::kUnsubscribe, rebalancing_server_id_));
+}
+
+void Fsm::FinishRebalance() {
+    if (current_server_id_.IsAny()) {
+        if (need_subscription_) {
+            ChangeState(State::kSubscribing);
+            EmitAction(Action(Action::Type::kSubscribe));
+        } else {
+            ChangeState(State::kUnsubscribed);
+            EmitAction(Action(Action::Type::kDeleteFsm));
+        }
+    } else if (need_subscription_) {
+        ChangeState(State::kSubscribed);
+    } else {
+        ChangeState(State::kUnsubscribing);
+        EmitAction(Action(Action::Type::kUnsubscribe, current_server_id_));
+    }
+}
 
 std::chrono::steady_clock::time_point Fsm::GetCurrentServerTimePoint() const { return current_server_subscription_tp_; }
 
@@ -290,8 +341,8 @@ void Fsm::HandleSubscribed(const Event& event) {
 
         case Event::Type::kUnsubscribeRequested:
             SetNeedSubscription(false);
-            EmitAction(Action(Action::Type::kUnsubscribe, current_server_id_));
             ChangeState(State::kUnsubscribing);
+            EmitAction(Action(Action::Type::kUnsubscribe, current_server_id_));
             break;
     }
 }
@@ -326,15 +377,7 @@ void Fsm::HandleUnsubscribing(const Event& event) {
             // must not finish this wait or trigger a new subscription.
             if (event.server_id == current_server_id_ && event.subscribe_request_id == current_subscribe_request_id_) {
                 current_server_id_ = ServerId();
-                if (need_subscription_) {
-                    // Subscription is needed again, or the replacement disconnected
-                    // during cleanup. The old unsubscribe is now complete, so retrying is safe.
-                    ChangeState(State::kSubscribing);
-                    EmitAction(Action(Action::Type::kSubscribe, ServerId()));
-                } else {
-                    ChangeState(State::kUnsubscribed);
-                    EmitAction(Action::Type::kDeleteFsm);
-                }
+                FinishRebalance();
             } else {
                 HandleErrorReplyFromOtherServerId(event.server_id);
             }
@@ -351,15 +394,6 @@ void Fsm::HandleUnsubscribing(const Event& event) {
 }
 
 void Fsm::HandleRebalancingWaitSubscribe(const Event& event) {
-    if (current_server_id_.IsAny()) {
-        LOG_ERROR() << "current_server_id_ must not be 'any' in this place. Buggy fsm?";
-        return;
-    }
-    if (rebalancing_server_id_.IsAny()) {
-        LOG_ERROR() << "rebalancing_server_id_ must not be 'any' in this place. Buggy fsm?";
-        return;
-    }
-
     switch (event.type) {
         case Event::Type::kSubscribeRequested:
             SetNeedSubscription(true);
@@ -370,46 +404,32 @@ void Fsm::HandleRebalancingWaitSubscribe(const Event& event) {
                 LOG_WARNING()
                     << "Got successful Subscribe reply from server_id=" << event.server_id.GetId()
                     << " while already subscribed to it";
-            } else if (event.server_id == rebalancing_server_id_ &&
+            } else if ((event.server_id == rebalancing_server_id_ || current_server_id_.IsAny()) &&
                        event.subscribe_request_id == rebalancing_subscribe_request_id_)
             {
-                // The pending target subscription is confirmed. It becomes current;
-                // the rebalance slot now holds the old subscription awaiting UNSUBSCRIBE.
                 current_server_subscription_tp_ = std::chrono::steady_clock::now();
-                LOG_DEBUG()
-                    << "Successfully subscribed to server_id=" << event.server_id.GetId() << " after rebalancing";
-                std::swap(current_server_id_, rebalancing_server_id_);
+                // After a disconnect, count balancing can receive the ACK from a
+                // different server. Load-based storage validates its pinned target.
+                rebalancing_server_id_ = std::exchange(current_server_id_, event.server_id);
                 std::swap(current_subscribe_request_id_, rebalancing_subscribe_request_id_);
-                EmitAction(Action(Action::Type::kUnsubscribe, rebalancing_server_id_));
-                ChangeState(State::kRebalancingWaitUnsubscribe);
-                // we can't make any subscribe request until we have got some
-                // 'unsubscribe' confirmation from rebalancing_server_id_
+                if (rebalancing_server_id_.IsAny()) {
+                    FinishRebalance();
+                } else {
+                    EmitAction(Action(Action::Type::kUnsubscribe, rebalancing_server_id_));
+                    ChangeState(State::kRebalancingWaitUnsubscribe);
+                }
             } else {
                 HandleOkReplyFromOtherServerId(event.server_id);
             }
             break;
 
         case Event::Type::kSubscribeReplyError:
-            // The current subscription disconnected before the target replied.
-            // Continue with the already pending target attempt instead of issuing another one.
             if (event.server_id == current_server_id_ && event.subscribe_request_id == current_subscribe_request_id_) {
                 current_server_id_ = ServerId();
-                rebalancing_server_id_ = ServerId();
-                ChangeState(State::kSubscribing);
-            } else if (event.server_id == rebalancing_server_id_ &&
-                       event.subscribe_request_id == rebalancing_subscribe_request_id_)
-            {
-                // The pending target attempt failed, but the current subscription is
-                // still valid. Keep it unless the caller requested unsubscription meanwhile.
+            } else if (event.subscribe_request_id == rebalancing_subscribe_request_id_) {
                 LOG_WARNING() << "Rebalance subscription to server_id=" << rebalancing_server_id_.GetId() << " failed";
                 rebalancing_server_id_ = ServerId();
-                ChangeState(State::kSubscribed);
-                if (need_subscription_) {
-                    // stay connected to current_server_id_
-                } else {
-                    EmitAction(Action(Action::Type::kUnsubscribe, current_server_id_));
-                    ChangeState(State::kUnsubscribing);
-                }
+                FinishRebalance();
             } else {
                 HandleErrorReplyFromOtherServerId(event.server_id);
             }
@@ -426,10 +446,6 @@ void Fsm::HandleRebalancingWaitSubscribe(const Event& event) {
 }
 
 void Fsm::HandleRebalancingWaitUnsubscribe(const Event& event) {
-    if (current_server_id_.IsAny()) {
-        LOG_ERROR() << "current_server_id_ must not be 'any' in this place. Buggy fsm?";
-        return;
-    }
     if (rebalancing_server_id_.IsAny()) {
         LOG_ERROR() << "rebalancing_server_id_ must not be 'any' in this place. Buggy fsm?";
         return;
@@ -451,25 +467,15 @@ void Fsm::HandleRebalancingWaitUnsubscribe(const Event& event) {
             break;
 
         case Event::Type::kSubscribeReplyError:
-            // The replacement disconnected before the old subscription's cleanup
-            // completed. Keep waiting for the old UNSUBSCRIBE before retrying: a new
-            // SUBSCRIBE on that same connection could receive the old unsubscribe reply.
+            // A disconnect does not finish cleanup. Reusing the connection being
+            // unsubscribed before its ACK could deliver that ACK to the new request.
             if (event.server_id == current_server_id_ && event.subscribe_request_id == current_subscribe_request_id_) {
-                current_server_id_ = rebalancing_server_id_;
-                current_subscribe_request_id_ = rebalancing_subscribe_request_id_;
-                rebalancing_server_id_ = ServerId();
-                ChangeState(State::kUnsubscribing);
+                current_server_id_ = {};
             } else if (event.server_id == rebalancing_server_id_ &&
                        event.subscribe_request_id == rebalancing_subscribe_request_id_)
             {
-                // The old subscription acknowledged UNSUBSCRIBE or disconnected.
-                // The replacement remains active; unsubscribe it too if the caller cancelled.
                 rebalancing_server_id_ = ServerId();
-                ChangeState(State::kSubscribed);
-                if (!need_subscription_) {
-                    EmitAction(Action(Action::Type::kUnsubscribe, current_server_id_));
-                    ChangeState(State::kUnsubscribing);
-                }
+                FinishRebalance();
             } else {
                 HandleErrorReplyFromOtherServerId(event.server_id);
             }
@@ -545,7 +551,7 @@ void Fsm::EmitAction(Action&& action) {
         action.subscribe_request_id = ++last_subscribe_request_id_;
     }
     LOG_INFO() << "Emitting action " << action.ToDebugString() << ", fsm=" << static_cast<void*>(this);
-    pending_actions_.push_back(action);
+    pending_actions_.push_back(std::move(action));
 }
 
 const std::string& Fsm::StateToDebugString(State state) {
@@ -553,6 +559,7 @@ const std::string& Fsm::StateToDebugString(State state) {
     static const std::string kSubscribed = "kSubscribed";
     static const std::string kUnsubscribing = "kUnsubscribing";
     static const std::string kRebalancingWaitSubscribe = "kRebalancingWaitSubscribe";
+    static const std::string kRebalancingWaitAutoUnsubscribe = "kRebalancingWaitAutoUnsubscribe";
     static const std::string kRebalancingWaitUnsubscribe = "kRebalancingWaitUnsubscribe";
     static const std::string kUnsubscribed = "kUnsubscribed";
 
@@ -568,6 +575,9 @@ const std::string& Fsm::StateToDebugString(State state) {
 
         case State::kRebalancingWaitSubscribe:
             return kRebalancingWaitSubscribe;
+
+        case State::kRebalancingWaitAutoUnsubscribe:
+            return kRebalancingWaitAutoUnsubscribe;
 
         case State::kRebalancingWaitUnsubscribe:
             return kRebalancingWaitUnsubscribe;

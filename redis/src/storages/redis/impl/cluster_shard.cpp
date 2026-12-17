@@ -70,7 +70,7 @@ bool ClusterShard::AsyncCommand(CommandPtr command) const {
             : ConnectionKind::kCommand;
 
     if (!read_only || !cc.force_server_id.IsAny()) {
-        if (const auto& instance = GetAvailableServer(command->control, read_only, kind); instance) {
+        if (const auto instance = GetAvailableServer(cc.force_server_id, read_only, kind)) {
             return instance->AsyncCommand(command);
         }
         return false;
@@ -177,11 +177,7 @@ void ClusterShard::GetNearestServersPing(
     );
 }
 
-ClusterShard::RedisPtr ClusterShard::GetAvailableServer(
-    const CommandControl& command_control,
-    bool read_only,
-    ConnectionKind kind
-) const {
+ClusterShard::RedisPtr ClusterShard::GetAvailableServer(ServerId server, bool read_only, ConnectionKind kind) const {
     const auto get = [kind](const RedisConnectionPtr& connection) { return connection->GetConnection(kind); };
     if (!read_only) {
         if (!master_) {
@@ -190,14 +186,13 @@ ClusterShard::RedisPtr ClusterShard::GetAvailableServer(
         return get(master_);
     }
 
-    const CommandControlImpl cc{command_control};
-    if (cc.force_server_id.IsAny()) {
+    if (server.IsAny()) {
         return {};
     }
 
     if (master_) {
         auto master = get(master_);
-        if (master && master->GetServerId() == cc.force_server_id) {
+        if (master && master->GetServerId() == server) {
             return master;
         }
     }
@@ -207,11 +202,11 @@ ClusterShard::RedisPtr ClusterShard::GetAvailableServer(
             continue;
         }
         auto replica = get(replica_connection);
-        if (replica && replica->GetServerId() == cc.force_server_id) {
+        if (replica && replica->GetServerId() == server) {
             return replica;
         }
     }
-    const logging::LogExtra log_extra({{"server_id", cc.force_server_id.GetId()}});
+    const logging::LogExtra log_extra({{"server_id", server.GetId()}});
     LOG_LIMITED_WARNING() << "server_id not found in Redis shard (dead server?)" << log_extra;
     return {};
 }
@@ -395,6 +390,31 @@ ClusterShard::ServersWeighted ClusterShard::GetAvailableServersWeighted(
         [&](const auto&, ServerId id) { weights.emplace(id, 1); }
     );
     return weights;
+}
+
+std::optional<ServerId> ClusterShard::GetAvailableSubscriptionMaster() const {
+    if (const auto redis = GetRedisIfAvailable(master_, CommandControlImpl{{}})) {
+        return redis->GetServerId();
+    }
+    return std::nullopt;
+}
+
+bool ClusterShard::IsSubscriptionServerAvailable(ServerId server) const {
+    const auto connection = GetAvailableServer(server, /*read_only=*/true, ConnectionKind::kSubscription);
+    return connection && connection->IsAvailable();
+}
+
+std::vector<ServerId> ClusterShard::GetAvailableSubscriptionServers() const {
+    std::vector<ServerId> servers;
+    servers.reserve(replicas_.size() + 1);
+    VisitAvailableSubscriptionNodes(
+        master_,
+        replicas_,
+        /*with_master=*/true,
+        CommandControlImpl{{}},
+        [&](const auto&, ServerId id) { servers.push_back(id); }
+    );
+    return servers;
 }
 
 std::vector<ClusterShard::RedisConnectionPtr> ClusterShard::GetSubscriptionLoadNodes() const {
