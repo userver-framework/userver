@@ -2408,6 +2408,7 @@
   "core/src/testsuite/dump_control.cpp":"taxi/uservices/userver/core/src/testsuite/dump_control.cpp",
   "core/src/testsuite/grpc_control.cpp":"taxi/uservices/userver/core/src/testsuite/grpc_control.cpp",
   "core/src/testsuite/http_allowed_urls_extra.cpp":"taxi/uservices/userver/core/src/testsuite/http_allowed_urls_extra.cpp",
+  "core/src/testsuite/http_allowed_urls_extra_test.cpp":"taxi/uservices/userver/core/src/testsuite/http_allowed_urls_extra_test.cpp",
   "core/src/testsuite/http_testpoint_client.cpp":"taxi/uservices/userver/core/src/testsuite/http_testpoint_client.cpp",
   "core/src/testsuite/http_testpoint_client_test.cpp":"taxi/uservices/userver/core/src/testsuite/http_testpoint_client_test.cpp",
   "core/src/testsuite/impl/actions/base.hpp":"taxi/uservices/userver/core/src/testsuite/impl/actions/base.hpp",

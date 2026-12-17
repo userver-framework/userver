@@ -98,6 +98,7 @@ TestsuiteSupport::TestsuiteSupport(
       redis_control_(ParseRedisControl(config, GetIncreasedTimeout())),
       mysql_control_(ParseMysqlControl(config)),
       testsuite_tasks_(ParseTestsuiteTasks(config)),
+      http_allowed_urls_extra_(std::make_shared<testsuite::HttpAllowedUrlsExtra>()),
       grpc_control_(ParseGrpcControl(config, GetIncreasedTimeout()))
 {}
 
@@ -119,7 +120,11 @@ const testsuite::MysqlControl& TestsuiteSupport::GetMysqlControl() { return mysq
 
 testsuite::TestsuiteTasks& TestsuiteSupport::GetTestsuiteTasks() { return *testsuite_tasks_; }
 
-testsuite::HttpAllowedUrlsExtra& TestsuiteSupport::GetHttpAllowedUrlsExtra() { return http_allowed_urls_extra_; }
+testsuite::HttpAllowedUrlsExtra& TestsuiteSupport::GetHttpAllowedUrlsExtra() { return *http_allowed_urls_extra_; }
+
+std::shared_ptr<const testsuite::HttpAllowedUrlsExtra> TestsuiteSupport::GetHttpAllowedUrlsExtraPtr() const {
+    return http_allowed_urls_extra_;
+}
 
 testsuite::GrpcControl& TestsuiteSupport::GetGrpcControl() { return grpc_control_; }
 

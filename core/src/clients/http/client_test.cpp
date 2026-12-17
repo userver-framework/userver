@@ -1,5 +1,6 @@
 #include <userver/clients/http/client.hpp>
 
+#include <memory>
 #include <set>
 #include <string_view>
 
@@ -28,6 +29,7 @@
 #include <userver/http/common_headers.hpp>
 #include <userver/http/http_version.hpp>
 #include <userver/logging/log.hpp>
+#include <userver/testsuite/http_allowed_urls_extra.hpp>
 #include <userver/tracing/tracing.hpp>
 #include <userver/utils/async.hpp>
 #include <userver/utils/userver_info.hpp>
@@ -1736,15 +1738,22 @@ UTEST(HttpClient, RequestReuseDifferentUrlAndTimeout) {
 
 UTEST_DEATH(HttpClientDeathTest, TestsuiteAllowedUrls) {
     const utest::SimpleServer http_server{EchoCallback{}};
+    const auto extra = std::make_shared<testsuite::HttpAllowedUrlsExtra>();
+    extra->SetAllowedUrlsExtra({http_server.GetBaseUrl()});
     auto http_client_ptr = utest::impl::CreateHttpClientCore();
     http_client_ptr->SetTestsuiteConfig({{"http://126.0.0.1"}, {}});
+    http_client_ptr->SetAllowedUrlsExtra(extra);
 
     UEXPECT_NO_THROW((void)http_client_ptr->CreateRequest().get("http://126.0.0.1").async_perform());
     UEXPECT_DEATH((void)http_client_ptr->CreateRequest().get("http://12.0.0.1").async_perform(), ".*");
 
-    http_client_ptr->SetAllowedUrlsExtra({"http://12.0"});
+    auto request = http_client_ptr->CreateRequest().get(http_server.GetBaseUrl());
+    extra->SetAllowedUrlsExtra({"http://12.0"});
+    http_client_ptr->SetTestsuiteConfig({{"http://126.0.0.2"}, {}});
+    UEXPECT_NO_THROW((void)request.async_perform());
+    UEXPECT_DEATH((void)http_client_ptr->CreateRequest().get(http_server.GetBaseUrl()).async_perform(), ".*");
     UEXPECT_NO_THROW((void)http_client_ptr->CreateRequest().get("http://12.0.0.1").async_perform());
-    UEXPECT_DEATH((void)http_client_ptr->CreateRequest().get("http://13.0.0.1").async_perform(), ".*");
+    UEXPECT_DEATH((void)http_client_ptr->CreateRequest().get("http://126.0.0.1").async_perform(), ".*");
 }
 
 UTEST(HttpClient, TestConnectTo) {

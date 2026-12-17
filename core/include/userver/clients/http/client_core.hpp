@@ -7,7 +7,9 @@
 #error Use clients::Http from clients/http.hpp instead
 #endif
 
+#include <atomic>
 #include <memory>
+#include <vector>
 
 #include <userver/moodycamel/concurrentqueue_fwd.h>
 
@@ -16,7 +18,6 @@
 #include <userver/clients/http/config.hpp>
 #include <userver/clients/http/request.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
-#include <userver/rcu/rcu.hpp>
 #include <userver/utils/fast_pimpl.hpp>
 #include <userver/utils/impl/internal_tag_fwd.hpp>
 #include <userver/utils/not_null.hpp>
@@ -26,6 +27,10 @@
 #include <userver/yaml_config/fwd.hpp>
 
 USERVER_NAMESPACE_BEGIN
+
+namespace testsuite {
+class HttpAllowedUrlsExtra;
+}  // namespace testsuite
 
 namespace tracing {
 class TracingManagerBase;
@@ -100,7 +105,7 @@ public:
     void SetTestsuiteConfig(TestsuiteConfig&& config);
 
     // For internal use only.
-    void SetAllowedUrlsExtra(std::vector<std::string>&& urls);
+    void SetAllowedUrlsExtra(std::shared_ptr<const testsuite::HttpAllowedUrlsExtra> urls);
 
     // For internal use only.
     void SetConfig(const impl::Config&);
@@ -156,7 +161,7 @@ private:
 
     // Testsuite support
     std::shared_ptr<const TestsuiteConfig> testsuite_config_;
-    rcu::Variable<std::vector<std::string>> allowed_urls_extra_;
+    std::shared_ptr<const testsuite::HttpAllowedUrlsExtra> allowed_urls_extra_;
 
     std::shared_ptr<curl::ConnectRateLimiter> connect_rate_limiter_;
 

@@ -93,7 +93,7 @@ HttpClientCore::HttpClientCore(const ComponentConfig& component_config, const Co
         http_client_->SetTestsuiteConfig({std::move(prefixes), timeout});
 
         auto& testsuite = context.FindComponent<components::TestsuiteSupport>();
-        testsuite.GetHttpAllowedUrlsExtra().RegisterHttpClient(*http_client_);
+        http_client_->SetAllowedUrlsExtra(testsuite.GetHttpAllowedUrlsExtraPtr());
     }
 
     auto& config_component = context.FindComponent<components::DynamicConfig>();
