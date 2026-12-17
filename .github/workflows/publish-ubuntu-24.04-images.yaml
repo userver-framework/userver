@@ -4,18 +4,25 @@ name: Build and publish ubuntu-24.04-userver images
     schedule:
       - cron: '30 5 * * 6'  # Every Saturday at 5:30
     workflow_dispatch:
+        inputs:
+            image_tag:
+                description: 'Release tag (e.g. v3.3) to build missing images, or latest to rebuild both images'
+                type: string
+                default: latest
     release:
         types: [published]
+
+concurrency: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.image_tag || 'latest' }}
 
 jobs:
     build_and_publish_base:
         runs-on: ubuntu-24.04
-        name: Build and publish base images
+        name: Build and publish Ubuntu 24.04 images
         permissions:
             contents: read
             packages: write
         env:
-            USERVER_IMAGE_TAG: ${{ github.event.release.tag_name || 'latest' }}
+            USERVER_IMAGE_TAG: ${{ github.event.release.tag_name || inputs.image_tag || 'latest' }}
         steps:
           - uses: actions/checkout@v7
 
@@ -28,18 +35,38 @@ jobs:
                 registry: ghcr.io
                 username: ${{ github.actor }}
                 password: ${{ secrets.GITHUB_TOKEN }}
-          - name: Build the ubuntu-24.04-userver-base Docker image
-            run: |
-                docker buildx create --name my-builder --driver docker-container
-                docker buildx use my-builder
-                docker buildx build \
-                    -f scripts/docker/ubuntu-24.04-base.dockerfile \
-                    --output type=image,name=ghcr.io/userver-framework/ubuntu-24.04-userver-base:${USERVER_IMAGE_TAG},oci-mediatypes=true,compression=zstd,force-compression=true,compression-level=20,push=true \
-                    .
-          - name: Build the ubuntu-24.04-userver Docker image
+
+          - name: Build and publish Ubuntu 24.04 images
+            shell: bash
             run: |-
-                docker buildx use my-builder
-                docker buildx build \
+                docker buildx create --driver docker-container --use
+
+                build_image() {
+                    local image="ghcr.io/userver-framework/$1"
+                    shift
+                    if [[ "$USERVER_IMAGE_TAG" != latest ]]; then
+                        local exists
+                        exists=$(skopeo list-tags "docker://$image" |
+                            jq -r --arg tag "$USERVER_IMAGE_TAG" '.Tags | index($tag) != null')
+                        if [[ "$exists" == true ]]; then
+                            echo "Skipping existing image $image:$USERVER_IMAGE_TAG"
+                            return
+                        fi
+                    fi
+                    docker buildx build \
+                        --tag "$image:$USERVER_IMAGE_TAG" \
+                        --output type=image,oci-mediatypes=true,compression=zstd,force-compression=true,compression-level=20,push=true \
+                        "$@"
+                }
+
+                base_context=.
+                if [[ "$USERVER_IMAGE_TAG" != latest ]]; then
+                    base_context="https://github.com/${GITHUB_REPOSITORY}.git?tag=${USERVER_IMAGE_TAG}"
+                fi
+                build_image ubuntu-24.04-userver-base \
+                    -f scripts/docker/ubuntu-24.04-base.dockerfile \
+                    "$base_context"
+                build_image ubuntu-24.04-userver \
                     -f scripts/docker/ubuntu-24.04-userver.dockerfile \
-                    --output type=image,name=ghcr.io/userver-framework/ubuntu-24.04-userver:${USERVER_IMAGE_TAG},oci-mediatypes=true,compression=zstd,force-compression=true,compression-level=20,push=true \
+                    --build-arg USERVER_IMAGE_TAG \
                     .
