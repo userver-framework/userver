@@ -44,6 +44,14 @@ public:
         const std::vector<crypto::Certificate>& extra_cert_authorities = {}
     );
 
+    /// @brief Starts a TLS client with @a context. Uses @a server_name only for SNI.
+    static TlsWrapper StartTlsClient(
+        Socket&& socket,
+        const std::string& server_name,
+        const crypto::SslCtx& context,
+        Deadline deadline
+    );
+
     /// Starts a TLS server on an opened socket
     static TlsWrapper StartTlsServer(Socket&& socket, const crypto::SslCtx& ctx, Deadline deadline);
 

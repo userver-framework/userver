@@ -1,6 +1,7 @@
 #include <userver/utest/utest.hpp>
 
 #include <openssl/opensslv.h>
+#include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <sys/socket.h>
 
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include <engine/io/tests/net_listener.hpp>
+#include <userver/crypto/ssl_ctx.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/get_all.hpp>
 #include <userver/engine/io/exception.hpp>
@@ -26,6 +28,7 @@
 #include <userver/fs/blocking/write.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/utils/async.hpp>
+#include <userver/utils/function_ref.hpp>
 #include <userver/utils/scope_guard.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -880,6 +883,34 @@ UTEST_MT(TlsWrapper, SmokeSameCtxTorture, 4) {
     engine::GetAll(tasks);
 }
 
+UTEST(TlsWrapper, ClientSendsSniWithoutServerVerification) {
+    constexpr auto kServerName = "service.example";
+    const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+    TcpListener listener;
+    auto [server, client] = listener.MakeSocketPair(deadline);
+
+    auto server_task = engine::AsyncNoTracing([&] {
+        bool received_sni = false;
+        const auto context = crypto::SslCtx::CreateServerTlsContext(
+            crypto::LoadCertificatesChainFromString(cert),
+            crypto::PrivateKey::LoadFromString(key)
+        );
+        auto* ctx = static_cast<SSL_CTX*>(context.GetRawSslCtx());
+        SSL_CTX_set_tlsext_servername_arg(ctx, &received_sni);
+        SSL_CTX_set_tlsext_servername_callback(ctx, +[](SSL* ssl, int*, void* arg) {
+            const auto* name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+            *static_cast<bool*>(arg) = name && std::string_view{name} == kServerName;
+            return SSL_TLSEXT_ERR_OK;
+        });
+        auto tls_server = io::TlsWrapper::StartTlsServer(std::move(server), context, deadline);
+        return received_sni;
+    });
+
+    const auto context = crypto::SslCtx::CreateClientTlsContext({});
+    auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), kServerName, context, deadline);
+    EXPECT_TRUE(server_task.Get());
+}
+
 UTEST(TlsWrapper, IpAddressAsServerName) {
     const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
 
@@ -1018,7 +1049,9 @@ UTEST(TlsWrapper, AdditionalCertAuthorityIsAcceptedWithoutServerName) {
     ExpectClientAcceptsServerWithoutServerName(cert);
 }
 
-TEST(TlsWrapper, DefaultCertAuthorityIsAcceptedWithAdditionalCertAuthorityWithoutServerName) {
+namespace {
+
+void RunWithDefaultCertAuthority(utils::function_ref<void()> test) {
     const auto ca_file = fs::blocking::TempFile::Create();
     fs::blocking::RewriteFileContents(ca_file.GetPath(), cert);
 
@@ -1039,7 +1072,38 @@ TEST(TlsWrapper, DefaultCertAuthorityIsAcceptedWithAdditionalCertAuthorityWithou
     // NOLINTNEXTLINE(concurrency-mt-unsafe)
     ASSERT_EQ(::setenv(ca_file_env, ca_file.GetPath().c_str(), 1), 0);
 
-    engine::RunStandalone([] { ExpectClientAcceptsServerWithoutServerName(other_cert); });
+    engine::RunStandalone(test);
+}
+
+}  // namespace
+
+TEST(TlsWrapper, DefaultCertAuthorityIsAcceptedWithAdditionalCertAuthorityWithoutServerName) {
+    RunWithDefaultCertAuthority([] { ExpectClientAcceptsServerWithoutServerName(other_cert); });
+}
+
+TEST(TlsWrapper, ClientCanSkipDefaultCertAuthorities) {
+    RunWithDefaultCertAuthority([] {
+        constexpr auto kServerName = "tlswrapper_test";
+        const auto server_context = crypto::SslCtx::CreateServerTlsContext(
+            crypto::LoadCertificatesChainFromString(cert),
+            crypto::PrivateKey::LoadFromString(key)
+        );
+        TcpListener listener;
+        const auto connect = [&](const crypto::SslCtx& context) {
+            const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+            auto [server, client] = listener.MakeSocketPair(deadline);
+            auto server_task = engine::AsyncNoTracing([&] {
+                auto tls_server = io::TlsWrapper::StartTlsServer(std::move(server), server_context, deadline);
+            });
+            auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), kServerName, context, deadline);
+            server_task.Get();
+        };
+
+        connect(crypto::SslCtx::CreateClientTlsContext(kServerName));
+        const auto context =
+            crypto::SslCtx::CreateClientTlsContext(kServerName, crypto::SslCtx::DefaultCertAuthorities::kSkip);
+        UEXPECT_THROW(connect(context), io::TlsException);
+    });
 }
 
 UTEST(TlsWrapper, InvalidSocket) {

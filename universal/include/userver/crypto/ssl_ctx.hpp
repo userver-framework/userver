@@ -21,6 +21,12 @@ namespace crypto {
 /// SSL context
 class SslCtx {
 public:
+    /// @brief Whether to load the default CA file and directory for a TLS client.
+    enum class DefaultCertAuthorities {
+        kLoad,  ///< Load the default CA certificates.
+        kSkip,  ///< Start with an empty trust store.
+    };
+
     static SslCtx CreateServerTlsContext(
         const crypto::CertificatesChain& cert_chain,
         const crypto::PrivateKey& key,
@@ -29,22 +35,26 @@ public:
 
     /// @brief Creates a TLS context for a client connection.
     ///
-    /// A non-empty @a server_name enables verification against the default trusted CA certificates
-    /// and checks the hostname or IP address against @a server_name. An empty @a server_name leaves
-    /// the context without server certificate verification.
-    static SslCtx CreateClientTlsContext(std::string_view server_name);
+    /// A non-empty @a server_name enables certificate verification and checks the hostname or IP
+    /// address against @a server_name. An empty @a server_name disables server certificate verification.
+    /// Set @a default_cas to `kSkip` to start with an empty trust store.
+    static SslCtx CreateClientTlsContext(
+        std::string_view server_name,
+        DefaultCertAuthorities default_cas = DefaultCertAuthorities::kLoad
+    );
 
     /// @brief Creates a TLS context for a client connection with a client certificate.
     ///
     /// Verification is enabled if @a server_name or @a extra_cert_authorities is non-empty.
-    /// @a extra_cert_authorities extends the default set of trusted CA certificates. A chain to a
-    /// default trusted CA is accepted even if it contains none of @a extra_cert_authorities.
+    /// @a extra_cert_authorities extends the default set of trusted CA certificates.
+    /// Set @a default_cas to `kSkip` to load only @a extra_cert_authorities.
     /// The hostname or IP address is checked only if @a server_name is non-empty.
     static SslCtx CreateClientTlsContext(
         std::string_view server_name,
         const crypto::Certificate& cert,
         const crypto::PrivateKey& key,
-        const std::vector<crypto::Certificate>& extra_cert_authorities = {}
+        const std::vector<crypto::Certificate>& extra_cert_authorities = {},
+        DefaultCertAuthorities default_cas = DefaultCertAuthorities::kLoad
     );
 
     SslCtx(SslCtx&&) noexcept;

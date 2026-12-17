@@ -472,10 +472,8 @@ TlsWrapper::TlsWrapper(Socket&& socket)
 }
 
 TlsWrapper TlsWrapper::StartTlsClient(Socket&& socket, const std::string& server_name, Deadline deadline) {
-    TlsWrapper wrapper{std::move(socket)};
-    wrapper.impl_->SetUp(crypto::SslCtx::CreateClientTlsContext(server_name));
-    wrapper.impl_->ClientConnect(server_name, deadline);
-    return wrapper;
+    const auto context = crypto::SslCtx::CreateClientTlsContext(server_name);
+    return StartTlsClient(std::move(socket), server_name, context, deadline);
 }
 
 TlsWrapper TlsWrapper::StartTlsClient(
@@ -486,8 +484,18 @@ TlsWrapper TlsWrapper::StartTlsClient(
     Deadline deadline,
     const std::vector<crypto::Certificate>& extra_cert_authorities
 ) {
+    const auto context = crypto::SslCtx::CreateClientTlsContext(server_name, cert, key, extra_cert_authorities);
+    return StartTlsClient(std::move(socket), server_name, context, deadline);
+}
+
+TlsWrapper TlsWrapper::StartTlsClient(
+    Socket&& socket,
+    const std::string& server_name,
+    const crypto::SslCtx& context,
+    Deadline deadline
+) {
     TlsWrapper wrapper{std::move(socket)};
-    wrapper.impl_->SetUp(crypto::SslCtx::CreateClientTlsContext(server_name, cert, key, extra_cert_authorities));
+    wrapper.impl_->SetUp(context);
     wrapper.impl_->ClientConnect(server_name, deadline);
     return wrapper;
 }
