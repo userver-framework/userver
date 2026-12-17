@@ -14,6 +14,7 @@ T ParseWithUniversalApi(std::string_view input) {
 
 #include <cstdint>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <variant>
@@ -92,6 +93,7 @@ TEST(Simple, DefaultArrays) {
     EXPECT_EQ(defaults.numbers, (std::vector{1, 2}));
     EXPECT_TRUE(defaults.empty.empty());
     EXPECT_EQ(defaults.text, (std::vector<std::string>{"a\"b", "c\\d", "café"}));
+    EXPECT_EQ(defaults.labels, (std::set<std::string>{"a", "b"}));
     EXPECT_EQ(
         defaults.limits,
         (std::vector{std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()})
@@ -130,6 +132,26 @@ TEST(Simple, ExplicitArraysOverrideDefaults) {
     EXPECT_EQ(dom.empty, (std::vector<std::string>{"present"}));
     ASSERT_EQ(dom.records.size(), 1);
     EXPECT_EQ(dom.records[0].name, "override");
+}
+
+TEST(Simple, ArrayDefaultsApplyIndependentlyToEachRecord) {
+    constexpr auto kInput = R"({"records":[{"name":"first","tags":[]},{"name":"second"}]})";
+    const auto dom = formats::json::FromString(kInput).As<ns::ObjectWithDefaultArrays>();
+    ASSERT_EQ(dom.records.size(), 2);
+    EXPECT_TRUE(dom.records[0].tags.s.empty());
+    EXPECT_EQ(dom.records[1].tags.s, std::vector<std::string>{"custom"});
+    EXPECT_EQ(CallSaxParser<ns::ObjectWithDefaultArrays>(kInput), dom);
+}
+
+TEST(Simple, ArrayDefaultsSurviveSerialization) {
+    const ns::ObjectWithDefaultArrays defaults;
+    const auto json = TestDomSerializer(defaults);
+    EXPECT_EQ(json["empty"], formats::json::MakeArray());
+    EXPECT_EQ(json["labels"], formats::json::MakeArray("a", "b"));
+    EXPECT_EQ(json["records"][0]["tags"], formats::json::MakeArray("custom"));
+    EXPECT_EQ(TestToJsonString(defaults), json);
+    EXPECT_EQ(TestWriteToStream(defaults), json);
+    EXPECT_EQ(json.As<ns::ObjectWithDefaultArrays>(), defaults);
 }
 
 TEST(Simple, NullArrayDoesNotUseDefault) {

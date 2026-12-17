@@ -22,6 +22,27 @@ def test_unknown_field(simple_parse):
     )
 
 
+@pytest.mark.parametrize(
+    'schema',
+    [
+        {'type': 'object', 'properties': {}, 'default': {}},
+        {'allOf': [{'type': 'object', 'properties': {}}], 'default': {}},
+        {'oneOf': [{'type': 'integer'}], 'default': 1},
+        {
+            'oneOf': [{'$ref': '#/definitions/other'}],
+            'discriminator': {'propertyName': 'kind'},
+            'default': {'kind': 'other'},
+        },
+        {'$ref': '#/definitions/other', 'default': []},
+    ],
+)
+def test_unsupported_default(simple_parse, schema):
+    with pytest.raises(front_parser.ParserError) as exc:
+        simple_parse(schema)
+    assert exc.value.infile_path == '/definitions/type/default'
+    assert '"default" is supported only for boolean, integer, number, string and array schemas' in exc.value.msg
+
+
 def test_duplicate_path(schema_parser):
     with pytest.raises(front_parser.ParserError) as exc:
         parser = schema_parser

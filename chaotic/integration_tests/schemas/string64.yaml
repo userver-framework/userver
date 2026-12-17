@@ -6,3 +6,14 @@ definitions:
             value:
                 type: string
                 format: byte
+
+    String64Defaults:
+        type: object
+        additionalProperties: false
+        properties:
+            values:
+                type: array
+                items:
+                    type: string
+                    format: byte
+                default: ['', 'YQBm/w', 'IlwK']

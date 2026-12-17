@@ -257,6 +257,9 @@ class SchemaParser:
         variants: list,
         input_: dict,
     ) -> types.OneOfWithDiscriminator:
+        if 'default' in input_:
+            raise types.FieldError('default', types.UNSUPPORTED_DEFAULT_MSG)
+
         with self._path_enter('discriminator') as _:
             types.OneOfDiscriminatorRaw(**input_['discriminator'])
 
@@ -533,6 +536,8 @@ class SchemaParser:
         fields.discard('x-usrv-cpp-name')
         fields.discard('x-taxi-cpp-name')
 
+        if 'default' in fields:
+            raise types.FieldError('default', types.UNSUPPORTED_DEFAULT_MSG + '. Set it on the referenced schema.')
         if fields:
             self._raise(f'Unknown field(s) {list(fields)}')
 

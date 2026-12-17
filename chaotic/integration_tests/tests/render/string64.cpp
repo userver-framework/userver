@@ -1,3 +1,5 @@
+#include <string>
+
 #include <userver/formats/json/inline.hpp>
 #include <userver/utest/assert_macros.hpp>
 
@@ -30,6 +32,21 @@ TEST(Simple, String64Sax) {
     auto obj = CallSaxParser<ns::ObjectString64>(ToString(json));
     EXPECT_EQ(obj.value, crypto::base64::String64{"hello, userver!"});
     EXPECT_EQ(TestWriteToStream(obj), json);
+}
+
+TEST(Simple, String64ArrayDefaultsPreserveBytes) {
+    using namespace std::string_literals;
+
+    const ns::String64Defaults defaults;
+    ASSERT_EQ(defaults.values.size(), 3);
+    EXPECT_TRUE(defaults.values[0].GetUnderlying().empty());
+    EXPECT_EQ(defaults.values[1].GetUnderlying(), "a\0f\xff"s);
+    EXPECT_EQ(defaults.values[2].GetUnderlying(), "\"\\\n");
+}
+
+TEST(Simple, String64ArrayDefaultsSerializeWithPadding) {
+    const auto obj = formats::json::MakeObject().As<ns::String64Defaults>();
+    EXPECT_EQ(TestDomSerializer(obj)["values"], formats::json::MakeArray("", "YQBm/w==", "IlwK"));
 }
 
 // TODO: add validation test for invalid base64 input once format:byte rejects malformed data

@@ -147,6 +147,12 @@ definitions:
                 items:
                     type: string
                 default: ['a"b', 'c\d', 'café']
+            labels:
+                type: array
+                x-usrv-cpp-container: std::set
+                items:
+                    type: string
+                default: [b, a]
             limits:
                 type: array
                 items:
@@ -172,6 +178,12 @@ definitions:
                         enabled:
                             type: boolean
                             default: true
+                        tags:
+                            type: array
+                            x-usrv-cpp-type: my::CustomArray<std::string>
+                            items:
+                                type: string
+                            default: [custom]
                 default:
                   - name: first
                   - name: second
