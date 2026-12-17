@@ -1,10 +1,13 @@
 #include <userver/utest/utest.hpp>
 
+#include <cstdlib>
 #include <type_traits>
 
 #include <userver/engine/mutex.hpp>
 #include <userver/engine/task/current_task.hpp>
+#include <userver/utest/death_tests.hpp>
 #include <userver/utils/async.hpp>
+#include <userver/utils/function_ref.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -95,6 +98,51 @@ class TestCaseMacrosParametric2 : public TestCaseMacrosParametric {};
 INSTANTIATE_UTEST_SUITE_P(TestCaseMacrosParametric2, TestCaseMacrosParametric2, testing::Values("foo"));
 
 UTEST_P(TestCaseMacrosParametric2, InstantiatedBeforeTest) {}
+
+namespace {
+
+/// [Custom test runner]
+class CustomRunner : public ::testing::Test {
+public:
+    static void RunTest(utest::TestRunOptions options, utils::function_ref<void()> test) {
+        EXPECT_FALSE(options.death_tests_enabled);
+        // Reserve an extra worker for the fixture.
+        ++options.worker_count;
+        utest::RunTest(options, test);
+    }
+
+    CustomRunner() { EXPECT_EQ(engine::current_task::GetWorkerCount(), 3); }
+};
+
+UTEST_F_MT(CustomRunner, ExtraWorker, 2) { EXPECT_EQ(engine::current_task::GetWorkerCount(), 3); }
+/// [Custom test runner]
+
+class CustomRunnerInline : public ::testing::Test {
+public:
+    static void RunTest(utest::TestRunOptions, utils::function_ref<void()> test) { test(); }
+};
+
+UTEST_F(CustomRunnerInline, RunsOutsideCoroutineEngine) { EXPECT_FALSE(engine::current_task::IsTaskProcessorThread()); }
+
+class CustomRunnerDeathTest : public TestCaseMacrosParametric {
+public:
+    static void RunTest(utest::TestRunOptions options, utils::function_ref<void()> test) {
+        death_tests_enabled = options.death_tests_enabled;
+        utest::RunTest(options, test);
+    }
+
+protected:
+    static inline bool death_tests_enabled{false};
+};
+
+UTEST_P_DEATH(CustomRunnerDeathTest, DeathAssertions) {
+    ASSERT_TRUE(death_tests_enabled);
+    UEXPECT_DEATH(std::abort(), "");
+}
+
+INSTANTIATE_UTEST_SUITE_P(Foo, CustomRunnerDeathTest, testing::Values("foo"));
+
+}  // namespace
 
 template <typename T>
 class TestCaseMacrosTyped : public TestCaseMacrosFixture {

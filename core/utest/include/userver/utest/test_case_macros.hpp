@@ -4,27 +4,52 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 
+#include <userver/utils/function_ref.hpp>
+
 USERVER_NAMESPACE_BEGIN
+
+namespace utest {
+
+/// @ingroup userver_utest
+/// @brief Execution settings requested by the test macro.
+struct TestRunOptions final {
+    /// Number of worker threads requested by the test.
+    std::size_t worker_count{1};
+    /// Whether the test needs support for death assertions.
+    bool death_tests_enabled{false};
+};
+
+/// @ingroup userver_utest
+/// @brief Runs the entire test, including fixture construction and destruction,
+/// in a temporary coroutine engine using @ref ::engine::RunStandalone "userver::engine::RunStandalone".
+///
+/// A fixture can provide a public static `RunTest` with this signature to replace
+/// the default runner. It must invoke `test` exactly once in the chosen execution
+/// context and wait for it to finish before returning. It can delegate to this function.
+void RunTest(TestRunOptions options, utils::function_ref<void()> test);
+
+}  // namespace utest
 
 namespace utest::impl {
 
 class EnrichedTestBase {
 public:
     virtual ~EnrichedTestBase() = default;
+
     virtual void SetUp() = 0;
+
     virtual void TearDown() = 0;
+
     virtual void TestBody() = 0;
 };
 
-enum class DeathTestsEnabled : bool {};
+using TestRunner = decltype(&utest::RunTest);
 
-// The work horse of the test suite. Takes a test class returned by 'factory'
-// in a 'std::unique_ptr' and runs the usual test cycle (mimicking gtest),
-// all in a coroutine environment.
-void DoRunTest(std::size_t thread_count, DeathTestsEnabled, std::function<std::unique_ptr<EnrichedTestBase>()> factory);
+void DoRunTest(TestRunner runner, TestRunOptions options, std::function<std::unique_ptr<EnrichedTestBase>()> factory);
 
 void RunSetUpTestSuite(void (*set_up_test_suite)());
 void RunTearDownTestSuite(void (*tear_down_test_suite)());
@@ -36,8 +61,18 @@ void RunTearDownTestSuite(void (*tear_down_test_suite)());
 template <typename UserFixture>
 // NOLINTNEXTLINE(fuchsia-multiple-inheritance)
 class EnrichedFixture : public UserFixture, public EnrichedTestBase {
+public:
+    static constexpr TestRunner GetTestRunner() {
+        if constexpr (requires { static_cast<TestRunner>(&UserFixture::RunTest); }) {
+            return &UserFixture::RunTest;
+        } else {
+            return &utest::RunTest;
+        }
+    }
+
 protected:
     void SetUp() override { return UserFixture::SetUp(); }
+
     void TearDown() override { return UserFixture::TearDown(); }
 
 private:
@@ -53,16 +88,18 @@ public:
 };
 
 // 'TestLauncher' and 'TestLauncherParametric' take the enriched user's test
-// class and run it in a coroutine environment via 'DoRunTest'.
+// class and run it in the chosen execution context via 'DoRunTest'.
 template <typename UserFixture>
 class TestLauncher : public WithStaticMethods<::testing::Test, UserFixture> {
 public:
     // Called from UTEST_F, TYPED_UTEST and TYPED_UTEST_P macros
     template <typename EnrichedTest>
     static void RunTest(std::size_t thread_count, bool death_tests_enabled) {
-        utest::impl::DoRunTest(thread_count, DeathTestsEnabled{death_tests_enabled}, [] {
-            return std::make_unique<EnrichedTest>();
-        });
+        utest::impl::DoRunTest(
+            EnrichedFixture<UserFixture>::GetTestRunner(),
+            {.worker_count = thread_count, .death_tests_enabled = death_tests_enabled},
+            [] { return std::make_unique<EnrichedTest>(); }
+        );
     }
 };
 
@@ -80,9 +117,11 @@ public:
         // the enriched fixture without using gtest internals.
         auto factory = std::make_unique<testing::internal::ParameterizedTestFactory<EnrichedTest>>(parameter);
 
-        utest::impl::DoRunTest(thread_count, DeathTestsEnabled{death_tests_enabled}, [&] {
-            return std::unique_ptr<EnrichedTest>{dynamic_cast<EnrichedTest*>(factory->CreateTest())};
-        });
+        utest::impl::DoRunTest(
+            EnrichedFixture<UserFixture>::GetTestRunner(),
+            {.worker_count = thread_count, .death_tests_enabled = death_tests_enabled},
+            [&factory] { return std::unique_ptr<EnrichedTest>{dynamic_cast<EnrichedTest*>(factory->CreateTest())}; }
+        );
     }
 };
 

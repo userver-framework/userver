@@ -56,8 +56,8 @@ use `UTEST` instead of `TEST` in the test header:
 
 There are `U`-versions for all gtest macros that declare tests and test groups:
 `UTEST_F`, `UTEST_P`, `INSTANTIATE_UTEST_SUITE_P` etc. Test fixture's
-constructor, destructor, `SetUp` and `TearDown` are executed in the same
-coroutine environment as the test body.
+constructor, destructor, `SetUp` and `TearDown` run in the same execution
+context as the test body.
 
 By default, a single-threaded `TaskProcessor` is used. It is usually enough,
 because userver engine enables concurrency even on 1 thread. However, some tests
@@ -73,6 +73,23 @@ For DEATH-tests (when testing aborts or assertion fails) use `UTEST_DEATH`. It
 configures gtest-DEATH-checks to work in multithreaded environment. Also it
 disables using of `ev_default_loop` and catching of `SIGCHLD` signal to work
 with gtest's `waitpid()` calls.
+
+### Custom test runner
+
+For `UTEST_F`, `UTEST_P`, and typed tests, a fixture can define a public static
+`RunTest` with the same signature as @ref ::utest::RunTest "userver::utest::RunTest".
+The macro passes the requested worker count and death test flag in
+@ref ::utest::TestRunOptions "userver::utest::TestRunOptions". The callback covers
+the entire fixture lifetime, from construction through destruction. Call it
+exactly once and wait for it to finish before returning. Suite setup and
+teardown run separately.
+
+To adjust the options and keep the default engine setup, delegate to
+@ref ::utest::RunTest "userver::utest::RunTest".
+The runner can also invoke the callback in a component's execution context
+or run it directly without starting a coroutine engine.
+
+@snippet core/utest/src/utest/test_case_macros_test.cpp  Custom test runner
 
 ### Exception assertions
 

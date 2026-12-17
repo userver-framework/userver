@@ -15,6 +15,16 @@
 
 USERVER_NAMESPACE_BEGIN
 
+namespace utest {
+
+void RunTest(TestRunOptions options, utils::function_ref<void()> test) {
+    // Let gtest's waitpid() handle SIGCHLD instead of ev_default_loop.
+    const engine::TaskProcessorPoolsConfig config{.ev_default_loop_disabled = options.death_tests_enabled};
+    engine::RunStandalone(options.worker_count, config, test);
+}
+
+}  // namespace utest
+
 namespace utest::impl {
 
 namespace {
@@ -65,56 +75,42 @@ bool IsCurrentTestCancelled() {
     return current_test_status.Skipped() || current_test_status.HasFatalFailure();
 }
 
-void DoRunTest(
-    std::size_t worker_threads,
-    const engine::TaskProcessorPoolsConfig& config,
-    std::function<std::unique_ptr<EnrichedTestBase>()> factory
-) {
-    UASSERT(factory);
+void RunTestWithFixture(const std::function<std::unique_ptr<EnrichedTestBase>()>& factory) {
+    const auto test = CallLoggingExceptions("the test fixture's constructor", factory);
+    if (!test) {
+        return;  // test fixture's constructor has thrown
+    }
+    if (IsCurrentTestCancelled()) {
+        return;
+    }
 
-    engine::RunStandalone(worker_threads, config, [&] {
-        auto test = CallLoggingExceptions("the test fixture's constructor", factory);
-        if (!test) {
-            return;  // test fixture's constructor has thrown
-        }
-        if (IsCurrentTestCancelled()) {
-            return;
-        }
+    const utils::FastScopeGuard tear_down_guard{[&test]() noexcept {
+        // gtest invokes TearDown even if SetUp fails
+        CallLoggingExceptions("TearDown()", [&test] { test->TearDown(); });
+    }};
 
-        const utils::FastScopeGuard tear_down_guard{[&]() noexcept {
-            // gtest invokes TearDown even if SetUp fails
-            CallLoggingExceptions("TearDown()", [&] { test->TearDown(); });
-        }};
+    CallLoggingExceptions("SetUp()", [&test] { test->SetUp(); });
+    if (IsCurrentTestCancelled()) {
+        return;
+    }
 
-        CallLoggingExceptions("SetUp()", [&] { test->SetUp(); });
-        if (IsCurrentTestCancelled()) {
-            return;
-        }
-
-        CallLoggingExceptions("the test body", [&] { test->TestBody(); });
-    });
+    CallLoggingExceptions("the test body", [&test] { test->TestBody(); });
 }
 
 }  // namespace
 
-void DoRunTest(
-    std::size_t thread_count,
-    DeathTestsEnabled death_tests_enabled,
-    std::function<std::unique_ptr<EnrichedTestBase>()> factory
-) {
-    engine::TaskProcessorPoolsConfig config{};
-    if (static_cast<bool>(death_tests_enabled)) {
+void DoRunTest(TestRunner runner, TestRunOptions options, std::function<std::unique_ptr<EnrichedTestBase>()> factory) {
+    UASSERT(runner);
+    UASSERT(factory);
+    if (options.death_tests_enabled) {
         EXPECT_THAT(
             testing::UnitTest::GetInstance()->current_test_info()->test_suite_name(),
             testing::EndsWith("DeathTest")
         ) << "Tests that use UEXPECT_DEATH should have 'DeathTest' suffix "
              "in their 'test suite name'";
         testing::FLAGS_gtest_death_test_style = "threadsafe";
-        // Disable using of `ev_default_loop` and catching of `SIGCHLD` signal to
-        // work with gtest's `waitpid()` calls.
-        config.ev_default_loop_disabled = true;
     }
-    DoRunTest(thread_count, config, std::move(factory));
+    runner(options, [&factory] { RunTestWithFixture(factory); });
 }
 
 void RunSetUpTestSuite(void (*set_up_test_suite)()) {
