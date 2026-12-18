@@ -81,7 +81,7 @@ void PortInfo::Init(
             ? component_context.GetTaskProcessor(*listener_config.task_processor)
             : engine::current_task::GetTaskProcessor();
 
-    request_handler.emplace(component_context, config, access_tskv_registry, is_monitor);
+    request_handler.emplace(component_context, config, access_tskv_registry, is_monitor, listener_config.error_pages);
 
     endpoint_info = std::make_shared<net::EndpointInfo>(listener_config, *request_handler);
 

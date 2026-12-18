@@ -37,7 +37,8 @@ HttpRequestHandler::HttpRequestHandler(
     const components::ComponentContext& component_context,
     const ServerConfig& config,
     const logging::impl::AccessTskvLogExtraRegistry& access_tskv_registry,
-    bool is_monitor
+    bool is_monitor,
+    ErrorPages error_pages
 )
     : access_tskv_registry_(access_tskv_registry),
       ratelimit_reason_key_(access_tskv_registry.GetFieldKey("upstream_http_x_yataxi_ratelimit_reason")),
@@ -45,6 +46,7 @@ HttpRequestHandler::HttpRequestHandler(
       is_monitor_(is_monitor),
       server_name_(config.server_name),
       allow_set_response_ratelimited_by_(config.allow_set_response_ratelimited_by),
+      error_pages_(std::move(error_pages)),
       rate_limit_(utils::TokenBucket::MakeUnbounded()),
       metrics_(component_context.FindComponent<components::StatisticsStorage>().GetMetricsStorage()),
       config_source_(component_context.FindComponent<components::DynamicConfig>().GetSource())
@@ -68,11 +70,16 @@ engine::TaskWithResult<void> HttpRequestHandler::StartFailsafeTask(std::shared_p
 ) const {
     const auto* handler = http_request->GetHttpHandler();
 
-    return engine::AsyncNoTracing([request = std::move(http_request), handler]() {
+    // Neither the handler nor the middlewares run on this path, so the error
+    // pages are the only way to customize the response the server reports here.
+    return engine::AsyncNoTracing([request = std::move(http_request), handler, error_pages = &error_pages_]() {
         if (handler) {
             handler->ReportMalformedRequest(*request);
         }
         auto& response = GetHttpResponseImpl(*request);
+        if (const auto* error_page = error_pages->Find(response.GetStatus())) {
+            ApplyErrorPage(*error_page, response);
+        }
         response.SetHeadersEnd();
         response.SetReady();
     });
