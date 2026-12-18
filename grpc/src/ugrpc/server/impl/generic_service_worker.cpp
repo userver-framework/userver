@@ -5,7 +5,9 @@
 
 #include <userver/utils/assert.hpp>
 
+#include <userver/ugrpc/impl/async_service.hpp>
 #include <userver/ugrpc/server/generic_service_base.hpp>
+#include <userver/ugrpc/server/impl/service_worker_data.hpp>
 #include <userver/ugrpc/server/impl/service_worker_impl.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -28,10 +30,7 @@ using GenericCallbackCallTraits = CallbackCallTraits<GenericCallTraits>;
 
 class CallbackGenericService final : public grpc::CallbackGenericService {
 public:
-    CallbackGenericService(
-        GenericServiceBase& generic_service,
-        ServiceData<grpc::AsyncGenericService>& generic_service_data
-    )
+    CallbackGenericService(GenericServiceBase& generic_service, ServiceData& generic_service_data)
         : method_data_{generic_service_data, 0, generic_service, &GenericServiceBase::Handle}
     {}
 
@@ -41,7 +40,7 @@ public:
     }
 
 private:
-    MethodData<grpc::AsyncGenericService, GenericCallbackCallTraits> method_data_;
+    const MethodData<GenericCallbackCallTraits> method_data_;
 };
 
 }  // namespace
@@ -54,7 +53,8 @@ struct GenericServiceWorker::Impl {
     {}
 
     GenericServiceBase& generic_service;
-    ServiceData<grpc::AsyncGenericService> generic_service_data;
+    ugrpc::impl::AsyncGenericService async_service;
+    ServiceData generic_service_data;
     CallbackGenericService callback_generic_service;
 };
 
@@ -69,14 +69,19 @@ GenericServiceWorker& GenericServiceWorker::operator=(GenericServiceWorker&&) no
 GenericServiceWorker::~GenericServiceWorker() = default;
 
 grpc::AsyncGenericService& GenericServiceWorker::GetAsyncService() {
-    return impl_->generic_service_data.async_service.GetAsyncGenericService();
+    return impl_->async_service.GetAsyncGenericService();
 }
 
 grpc::CallbackGenericService& GenericServiceWorker::GetCallbackService() { return impl_->callback_generic_service; }
 
 void GenericServiceWorker::Start() {
     UASSERT(!impl_->generic_service_data.internals.use_callback_api);
-    impl::StartProcessing(impl_->generic_service_data, impl_->generic_service, &GenericServiceBase::Handle);
+    impl::StartProcessing(
+        impl_->async_service,
+        impl_->generic_service_data,
+        impl_->generic_service,
+        &GenericServiceBase::Handle
+    );
 }
 
 }  // namespace ugrpc::server::impl
