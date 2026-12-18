@@ -24,6 +24,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <cerrno>
 #include <csignal>
 
 #include <array>
@@ -560,9 +561,10 @@ private:
                 continue;
             }
             if (nread == -1) {
-                // Docs say this can only happen if the userfaultfd has not been
-                // initialized correctly, and then the read fails with EINVAL.
-                // Shouldn't happen, but still.
+                // The faulting thread can wake up between poll and read, leaving no pending event.
+                if (errno == EAGAIN || errno == EINTR) {
+                    continue;
+                }
                 LogWarningWithErrno("Failed to read an userfaultfd event", false, logging::Level::kError);
                 break;
             }

@@ -22,6 +22,8 @@ namespace {
 
 namespace sqs_model = Aws::SQS::Model;
 
+using SqsJsonClientDeathTest = SqsJsonClient;
+
 void SampleSqsJsonClient(clients::http::Client& http_client) {
     /// [Sample SQS JsonClient]
     sqs::ClientSettings settings;
@@ -103,7 +105,7 @@ UTEST_F(SqsJsonClient, DocumentationSnippets) {
     UEXPECT_NO_THROW(SampleSqsSendAndReceive(*client));
 }
 
-UTEST_F(SqsJsonClient, RegionIsRequired) {
+UTEST_F_DEATH(SqsJsonClientDeathTest, RegionIsRequired) {
     auto http_client = utest::CreateHttpClient();
     sqs::ClientSettings settings;
     settings.endpoint = "https://sqs.example.com";
