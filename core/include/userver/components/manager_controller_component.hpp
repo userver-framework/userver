@@ -63,6 +63,7 @@ class Manager;
 /// worker_threads | threads count for the task processor | -
 /// os-scheduling | OS scheduling mode for the task processor threads. 'idle' sets the lowest priority. 'low-priority' sets the priority below 'normal' but higher than 'idle'. | normal
 /// completion-handoff-max-streak | Maximum number of consecutive handoffs per worker, including completion and scoped handoffs. At the limit, the next handoff candidate goes directly to the regular queue. Set to `0` to disable all handoffs. | 3
+/// enable-handoff-scope | Set to `false` to disable scoped handoffs. Handoffs on task completion remain subject to `completion-handoff-max-streak`. | true
 /// spinning-iterations | tunes the number of spin-wait iterations in case of an empty task queue before threads go to sleep | 1000
 /// task-processor-queue | Task queue mode for the task processor. `global-task-queue` default task queue. `work-stealing-task-queue` experimental with potentially better scalability than `global-task-queue`. 'pull-pin-task-queue' - experimental queue where each task gets pinned to a thread-specific queue and is executed only in that thread. See also @ref engine::TaskQueueType | global-task-queue
 /// task-trace | optional dictionary of tracing options | empty (disabled)

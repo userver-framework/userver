@@ -31,6 +31,7 @@ struct TaskProcessorConfig {
     std::string thread_name;
     OsScheduling os_scheduling{OsScheduling::kNormal};
     std::uint32_t handoff_max_streak{3};
+    bool enable_handoff_scope{true};
     int spinning_iterations{1000};
     TaskQueueType task_processor_queue{TaskQueueType::kGlobalTaskQueue};
 

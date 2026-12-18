@@ -56,6 +56,8 @@ public:
     // Called only on the worker stack.
     void AllowHandoffForCurrentStep() noexcept;
 
+    bool IsHandoffScopeEnabled() const noexcept { return config_.enable_handoff_scope; }
+
     void Adopt(impl::TaskContext& context);
 
     impl::CountedCoroutinePtr GetCoroutine();

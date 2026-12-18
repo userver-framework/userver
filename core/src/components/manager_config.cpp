@@ -214,6 +214,12 @@ properties:
                         At the limit, the next handoff candidate goes directly to the regular queue.
                         Set to 0 to disable all handoffs.
                     defaultDescription: 3
+                enable-handoff-scope:
+                    type: boolean
+                    description: |
+                        Allow tasks scheduled inside engine::impl::HandoffScope to use the worker's handoff slot.
+                        With this option disabled, continuation handoffs remain subject to completion-handoff-max-streak.
+                    defaultDescription: true
                 spinning-iterations:
                     type: integer
                     description: |

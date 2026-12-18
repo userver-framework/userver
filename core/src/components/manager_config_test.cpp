@@ -253,6 +253,7 @@ components_manager:
       worker_threads: 8
       completion-handoff-max-streak: 0
     fs-task-processor:
+      enable-handoff-scope: false
       task-processor-queue: global-task-queue
 )",
         {},
@@ -263,12 +264,14 @@ components_manager:
     const auto main = std::ranges::find(mc.task_processors, "main-task-processor", &engine::TaskProcessorConfig::name);
     ASSERT_NE(main, mc.task_processors.end());
     EXPECT_EQ(main->handoff_max_streak, 0);
+    EXPECT_TRUE(main->enable_handoff_scope);
     EXPECT_EQ(main->worker_threads, 8);
     EXPECT_EQ(main->task_processor_queue, engine::TaskQueueType::kPullPinTaskQueue);
 
     const auto fs = std::ranges::find(mc.task_processors, "fs-task-processor", &engine::TaskProcessorConfig::name);
     ASSERT_NE(fs, mc.task_processors.end());
     EXPECT_EQ(fs->handoff_max_streak, 4);
+    EXPECT_FALSE(fs->enable_handoff_scope);
     EXPECT_EQ(fs->worker_threads, 3);
     EXPECT_EQ(fs->task_processor_queue, engine::TaskQueueType::kGlobalTaskQueue);
 }

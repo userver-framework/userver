@@ -134,6 +134,30 @@ TEST_P(CompletionHandoffTest, ZeroLimitMakesScopedTaskAvailableToAnotherWorker) 
     });
 }
 
+TEST(CompletionHandoffOrder, DisablingScopePreservesCompletionHandoff) {
+    engine::TaskProcessorConfig config;
+    config.worker_threads = 1;
+    config.task_processor_queue = engine::TaskQueueType::kGlobalTaskQueue;
+    config.enable_handoff_scope = false;
+    engine::TaskProcessor processor{config, engine::impl::MakeTaskProcessorPools({})};
+    engine::impl::RunOnTaskProcessorSync(processor, [] {
+        auto predecessor = engine::AsyncNoTracing([] {});
+        engine::TaskWithResult<void> observer;
+        engine::TaskWithResult<bool> child;
+        {
+            const engine::impl::HandoffScope scope;
+            child = engine::AsyncNoTracing([&] {
+                observer = engine::AsyncNoTracing([] {});
+                return predecessor.IsFinished();
+            });
+        }
+        EXPECT_TRUE(child.Get()) << "The scoped child should queue behind its predecessor";
+        EXPECT_FALSE(observer.IsFinished()) << "The child's completion should hand off to its waiter";
+        observer.Get();
+        predecessor.Get();
+    });
+}
+
 TEST(CompletionHandoffOrder, ExhaustedStreakQueuesScopedTaskImmediately) {
     RunOnSingleWorker(engine::TaskQueueType::kGlobalTaskQueue, 1, [] {
         const engine::impl::HandoffScope scope;
