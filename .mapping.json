@@ -2196,6 +2196,7 @@
   "core/src/server/congestion_control/sensor.cpp":"taxi/uservices/userver/core/src/server/congestion_control/sensor.cpp",
   "core/src/server/handlers/auth/apikey/auth_checker_apikey.cpp":"taxi/uservices/userver/core/src/server/handlers/auth/apikey/auth_checker_apikey.cpp",
   "core/src/server/handlers/auth/apikey/auth_checker_apikey.hpp":"taxi/uservices/userver/core/src/server/handlers/auth/apikey/auth_checker_apikey.hpp",
+  "core/src/server/handlers/auth/apikey/auth_checker_apikey_test.cpp":"taxi/uservices/userver/core/src/server/handlers/auth/apikey/auth_checker_apikey_test.cpp",
   "core/src/server/handlers/auth/apikey/factories.cpp":"taxi/uservices/userver/core/src/server/handlers/auth/apikey/factories.cpp",
   "core/src/server/handlers/auth/apikey/factories.hpp":"taxi/uservices/userver/core/src/server/handlers/auth/apikey/factories.hpp",
   "core/src/server/handlers/auth/auth_checker.cpp":"taxi/uservices/userver/core/src/server/handlers/auth/auth_checker.cpp",

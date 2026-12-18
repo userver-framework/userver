@@ -63,6 +63,12 @@ AuthCheckerApiKey::AuthCheckerApiKey(const HandlerAuthConfig& auth_config, const
             }
         }
     }
+    // server::http::impl::HandlerMethodIndex::AddHandler routes HEAD to the GET handler, so a HEAD
+    // request reaches a GET-only handler and must be checked against the same keys as GET.
+    auto& head_keys = keys_by_method_[static_cast<int>(http::HttpMethod::kHead)];
+    if (!head_keys) {
+        head_keys = keys_by_method_[static_cast<int>(http::HttpMethod::kGet)];
+    }
 }
 
 [[nodiscard]] AuthCheckResult AuthCheckerApiKey::CheckAuth(const http::HttpRequest& request, request::RequestContext&)
