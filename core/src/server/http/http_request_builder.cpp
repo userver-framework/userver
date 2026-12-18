@@ -91,6 +91,11 @@ HttpRequestBuilder& HttpRequestBuilder::SetIsFinal(bool is_final) {
     return *this;
 }
 
+HttpRequestBuilder& HttpRequestBuilder::SetWebsocketExtendedConnect(bool is_websocket_extended_connect) {
+    request_->pimpl_->is_websocket_extended_connect = is_websocket_extended_connect;
+    return *this;
+}
+
 HttpRequestBuilder& HttpRequestBuilder::SetHttpHandler(const handlers::HttpHandlerBase& handler) {
     request_->SetHttpHandler(handler);
     return *this;

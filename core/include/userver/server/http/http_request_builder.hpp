@@ -47,6 +47,8 @@ public:
     /// @cond
     HttpRequestBuilder& SetIsFinal(bool is_final);
 
+    HttpRequestBuilder& SetWebsocketExtendedConnect(bool is_websocket_extended_connect);
+
     HttpRequestBuilder& SetHttpHandler(const handlers::HttpHandlerBase& handler);
 
     HttpRequestBuilder& SetTaskProcessor(engine::TaskProcessor& task_processor);
