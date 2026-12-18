@@ -39,6 +39,7 @@ public:
         const request::HttpRequestConfig& handler_defaults_config,
         std::unique_ptr<engine::io::RwBase> peer_socket,
         const engine::io::Sockaddr& remote_address,
+        const engine::io::Sockaddr& local_address,
         const http::RequestHandlerBase& request_handler,
         Stats& stats,
         request::ResponseDataAccounter& data_accounter
@@ -80,6 +81,7 @@ private:
     std::vector<HttpRequestPtr> pending_requests_;
 
     engine::io::Sockaddr remote_address_;
+    engine::io::Sockaddr local_address_;
     std::unique_ptr<http::Http2Session> parser_;
     utils::SlotMap<RequestTaskContext, std::vector> handler_tasks_;
 };

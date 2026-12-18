@@ -106,6 +106,13 @@ public:
     /// @return Request remote (peer's) address
     const engine::io::Sockaddr& GetRemoteAddress() const;
 
+    /// @return Local (server-side) address of the connection the request arrived on, i.e. the address and port the
+    /// client connected to on this server. Unlike GetHost(), it comes from the socket rather than from request headers.
+    /// @note The address has engine::io::AddrDomain::kUnspecified domain if it is not available, for example if the
+    /// transport has no socket address or the system failed to report it. Not every address domain has a port: check
+    /// engine::io::Sockaddr::HasPort() before calling engine::io::Sockaddr::Port().
+    const engine::io::Sockaddr& GetLocalAddress() const;
+
     /// @return First argument value with name `arg_name` or an empty string if no
     /// such argument.
     /// Arguments are extracted from:

@@ -45,6 +45,7 @@ Http2Connection::Http2Connection(
     const request::HttpRequestConfig& handler_defaults_config,
     std::unique_ptr<engine::io::RwBase> peer_socket,
     const engine::io::Sockaddr& remote_address,
+    const engine::io::Sockaddr& local_address,
     const http::RequestHandlerBase& request_handler,
     Stats& stats,
     request::ResponseDataAccounter& data_accounter
@@ -55,7 +56,8 @@ Http2Connection::Http2Connection(
       request_handler_(request_handler),
       stats_(stats),
       data_accounter_(data_accounter),
-      remote_address_(remote_address)
+      remote_address_(remote_address),
+      local_address_(local_address)
 {
     UASSERT(config_.http_version == USERVER_NAMESPACE::http::HttpVersion::k2);
     LOG_DEBUG() << "Incoming connection from " << GetPeerName() << ", fd " << GetFd();
@@ -206,6 +208,7 @@ std::unique_ptr<http::Http2Session> Http2Connection::MakeParser() {
         stats_.parser_stats,
         data_accounter_,
         remote_address_,
+        local_address_,
         &GetSocket()
     );
 }
@@ -235,7 +238,8 @@ void Http2Connection::EnsureHttp2() {
         },
         stats_.parser_stats,
         data_accounter_,
-        remote_address_
+        remote_address_,
+        local_address_
     );
     while (pending_requests_.empty()) {
         if (reader.IsEmpty() && !reader.TryRead(GetSocket(), GetFd())) {

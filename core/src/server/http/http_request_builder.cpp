@@ -37,6 +37,11 @@ HttpRequestBuilder& HttpRequestBuilder::SetRemoteAddress(engine::io::Sockaddr re
     return *this;
 }
 
+HttpRequestBuilder& HttpRequestBuilder::SetLocalAddress(engine::io::Sockaddr local_address) {
+    request_->pimpl_->local_address = std::move(local_address);
+    return *this;
+}
+
 HttpRequestBuilder& HttpRequestBuilder::SetMethod(HttpMethod method) {
     request_->pimpl_->method = method;
     GetHttpResponseImpl(*request_).SetHeadRequest(method == HttpMethod::kHead);

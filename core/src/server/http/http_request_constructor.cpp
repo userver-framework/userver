@@ -47,13 +47,15 @@ HttpRequestConstructor::HttpRequestConstructor(
     Config config,
     const HandlerInfoIndex& handler_info_index,
     request::ResponseDataAccounter& data_accounter,
-    engine::io::Sockaddr remote_address
+    engine::io::Sockaddr remote_address,
+    engine::io::Sockaddr local_address
 )
     : config_(config),
       handler_info_index_(handler_info_index),
       builder_(data_accounter)
 {
     builder_.SetRemoteAddress(std::move(remote_address));
+    builder_.SetLocalAddress(std::move(local_address));
 }
 
 HttpRequestConstructor::~HttpRequestConstructor() = default;

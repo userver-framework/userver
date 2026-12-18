@@ -9,6 +9,7 @@
 
 #include <server/net/create_socket.hpp>
 #include <server/net/http2_connection.hpp>
+#include <server/net/local_address.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/io/exception.hpp>
 #include <userver/engine/io/socket.hpp>
@@ -119,8 +120,9 @@ void ListenerImpl::AcceptConnection(engine::io::Socket& request_socket, const Po
 void ListenerImpl::ProcessConnection(engine::io::Socket peer_socket, const PortConfig& port_config) {
     using USERVER_NAMESPACE::http::HttpVersion;
 
-    if (peer_socket.Getsockname().Domain() == engine::io::AddrDomain::kInet6 ||
-        peer_socket.Getsockname().Domain() == engine::io::AddrDomain::kInet)
+    const auto local_address = GetLocalAddressOrUnspecified(peer_socket);
+    if (local_address.Domain() == engine::io::AddrDomain::kInet6 ||
+        local_address.Domain() == engine::io::AddrDomain::kInet)
     {
         peer_socket.SetOption(IPPROTO_TCP, TCP_NODELAY, 1);
     }
@@ -154,6 +156,7 @@ void ListenerImpl::ProcessConnection(engine::io::Socket peer_socket, const PortC
             endpoint_info_->listener_config.handler_defaults,
             std::move(socket),
             remote_address,
+            local_address,
             endpoint_info_->request_handler,
             *stats_,
             data_accounter_
@@ -178,6 +181,7 @@ void ListenerImpl::ProcessConnection(engine::io::Socket peer_socket, const PortC
         endpoint_info_->listener_config.handler_defaults,
         std::move(extracted_socket),
         std::move(remote_address),
+        local_address,
         endpoint_info_->request_handler,
         *stats_,
         data_accounter_
