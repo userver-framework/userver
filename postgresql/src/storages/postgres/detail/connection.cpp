@@ -1,6 +1,7 @@
 #include <storages/postgres/detail/connection.hpp>
 
 #include <storages/postgres/detail/connection_impl.hpp>
+#include <storages/postgres/detail/dsn.hpp>
 #include <userver/clients/dns/exception.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -27,7 +28,8 @@ std::unique_ptr<Connection> Connection::Connect(
     const testsuite::PostgresControl& testsuite_pg_ctl,
     const error_injection::Settings& ei_settings,
     engine::SemaphoreLock&& size_lock,
-    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+    const DsnAddressHints* address_hints
 ) {
     // NOLINTNEXTLINE(clang-analyzer-cplusplus.NewDeleteLeaks)
     std::unique_ptr<Connection> conn(new Connection());
@@ -48,7 +50,11 @@ std::unique_ptr<Connection> Connection::Connect(
     );
     if (resolver) {
         try {
-            conn->pimpl_->AsyncConnect(ResolveDsnHostaddrs(dsn, *resolver, deadline), deadline);
+            const auto resolved =
+                address_hints
+                    ? address_hints->Resolve(dsn, *resolver, deadline)
+                    : ResolveDsnHostaddrs(dsn, *resolver, deadline);
+            conn->pimpl_->AsyncConnect(resolved, deadline);
         } catch (const std::exception& ex) {
             throw ConnectionError{ex.what()};
         }

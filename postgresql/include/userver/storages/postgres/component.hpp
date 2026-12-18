@@ -4,6 +4,8 @@
 /// @brief @copybrief components::Postgres
 
 #include <chrono>
+#include <memory>
+#include <vector>
 
 #include <userver/components/component_base.hpp>
 #include <userver/dynamic_config/snapshot.hpp>
@@ -13,6 +15,12 @@
 #include <userver/utils/statistics/fwd.hpp>
 
 USERVER_NAMESPACE_BEGIN
+
+namespace storages::postgres::detail {
+
+class SvcbDiscovery;
+
+}  // namespace storages::postgres::detail
 
 namespace components {
 
@@ -118,6 +126,49 @@ namespace components {
 /// The `shard_number` parameter is required in both formats and must match the
 /// index of cluster description object in the alias array.
 ///
+/// ## Experimental SVCB discovery
+///
+/// Set `dns-svcb-names` to one SVCB owner name per shard to discover cluster
+/// membership, for example `_postgresql.cluster.example.com`. Requires the async
+/// DNS resolver and c-ares >= 1.28; older versions remain supported without this
+/// option. Each shard requires at least two bootstrap DSNs, preventing the
+/// existing single-DSN mode from assuming a primary during DNS failures.
+/// The initial DSNs must have identical
+/// non-endpoint options within each shard. Their credentials, database and TLS
+/// settings from the first DSN are preserved, including on secdist updates.
+/// Stale `hostaddr` values are removed. Hostname verification, when enabled,
+/// uses only targets within `dns-svcb-target-suffixes`; the default is the parent
+/// domain after removing leading service labels (e.g. `_5432._postgresql`).
+/// Matching is case-insensitive at label boundaries.
+/// This experimental binding delegates identity to the allowed target namespace,
+/// not the RFC 9460 original-service TLS identity. Trust DNS and all allowed
+/// suffixes; do not use a shared suffix to isolate mutually untrusted tenants.
+///
+/// This experimental PostgreSQL binding uses all compatible ServiceMode records
+/// as members, not just the lowest priority. Roles, replication lag and RTT are
+/// still checked through PostgreSQL without changes to the discovery algorithm.
+/// Candidates have canonical hostname/port order. Priority is not a primary hint
+/// or a split-brain tie-breaker in this draft. Unknown optional metadata is ignored.
+/// Supports `port` (defaulting to the bootstrap port or 5432), `ipv4hint` and
+/// `ipv6hint`. Additional A/AAAA and hints permit immediate connection while
+/// ordinary A/AAAA resolution verifies the potentially incomplete suggestions.
+/// Suggestions are private to discovered DSNs, never inserted into the shared DNS
+/// cache. Suggestions are supplied only when opening a connection; A/AAAA
+/// completion does not change DSNs or recreate pools.
+/// Existing known addresses take precedence over hints. FQDNs remain in the DSNs
+/// for TLS verification. Unsupported mandatory parameters, ALPN and ECH records
+/// are skipped. Malformed recognized parameters reject the entire RRset, retaining
+/// last-good membership instead of silently removing the affected endpoint.
+/// CNAME, AliasMode, root targets and RRsets with fewer than two compatible
+/// endpoints are not supported in this draft. The last restriction
+/// avoids switching to the existing one-DSN mode, which assumes a primary.
+///
+/// Lookups have a one-second deadline. Refreshes follow the RRset TTL (bounded
+/// to 1s..1h, without jitter). DNS errors, empty and unusable responses preserve
+/// the last good membership, or the bootstrap addresses before the first success;
+/// they are retried after five seconds. This does not bypass the existing SQL
+/// topology-check interval or accelerate primary selection.
+///
 /// Please see [PostgreSQL documentation](https://www.postgresql.org/docs/12/libpq-connect.html#LIBPQ-CONNSTRING)
 /// on connection strings.
 ///
@@ -170,6 +221,8 @@ private:
     storages::postgres::DatabasePtr database_;
 
     dynamic_config::Source config_source_;
+
+    std::vector<std::unique_ptr<storages::postgres::detail::SvcbDiscovery>> svcb_discovery_;
 };
 
 template <>

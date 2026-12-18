@@ -6,6 +6,7 @@
 #include <vector>
 
 #include <userver/clients/dns/common.hpp>
+#include <userver/clients/dns/svcb.hpp>
 #include <userver/engine/future.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
 
@@ -34,6 +35,8 @@ public:
     NetResolver(NetResolver&&) = delete;
 
     engine::Future<Response> Resolve(std::string name);
+
+    engine::Future<SvcbResponse> ResolveSvcb(std::string name);
 
 private:
     class Impl;

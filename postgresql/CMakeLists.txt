@@ -42,6 +42,7 @@ userver_module(
     LINK_LIBRARIES_PRIVATE userver-libpq
     INCLUDE_DIRS_PRIVATE "${LIBPQ_VERSION_DIR}"
     UTEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/*_test.cpp"
+    UTEST_LINK_LIBRARIES userver-libpq
     DBTEST_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/*_pgtest.cpp"
     DBTEST_LINK_LIBRARIES userver-postgresql-utest
     DBTEST_DATABASES postgresql
