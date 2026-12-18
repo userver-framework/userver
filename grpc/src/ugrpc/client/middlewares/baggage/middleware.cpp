@@ -13,9 +13,15 @@ namespace ugrpc::client::middlewares::baggage {
 void Middleware::PreStartCall(MiddlewareCallContext& context) const {
     const auto* bg = USERVER_NAMESPACE::baggage::BaggageManager::TryGetBaggage();
     if (bg) {
-        LOG_DEBUG() << "Send baggage " << bg->ToString();
+        const auto header = bg->ToString();
+        const auto validation = ugrpc::impl::ValidateMetadata(ugrpc::impl::kXBaggage, header);
+        if (!validation.has_value()) {
+            LOG_LIMITED_WARNING() << "Skipping baggage: " << validation.error();
+            return;
+        }
+        LOG_DEBUG() << "Send baggage " << header;
         auto& client_context = context.GetClientContext();
-        client_context.AddMetadata(ugrpc::impl::kXBaggage, ugrpc::impl::ToGrpcString(bg->ToString()));
+        client_context.AddMetadata(ugrpc::impl::kXBaggage, ugrpc::impl::ToGrpcString(header));
     }
 }
 
