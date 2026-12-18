@@ -17,7 +17,8 @@ namespace ugrpc::server::impl {
 logging::impl::LogExtraTskvFormatter FormatLogMessage(
     const std::multimap<grpc::string_ref, grpc::string_ref>& metadata,
     std::string_view peer,
-    std::chrono::system_clock::time_point start_time,
+    std::string_view authority,
+    std::chrono::steady_clock::time_point start_time,
     std::string_view call_name,
     std::optional<grpc::StatusCode> code
 );

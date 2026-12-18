@@ -1,10 +1,11 @@
 #include <ugrpc/server/middlewares/access_log/middleware.hpp>
 
+#include <userver/logging/impl/logger_base.hpp>
 #include <userver/logging/level.hpp>
+#include <userver/ugrpc/impl/to_string.hpp>
 #include <userver/utils/impl/internal_tag.hpp>
 
 #include <ugrpc/server/impl/format_log_message.hpp>
-#include <userver/logging/impl/logger_base.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -28,7 +29,8 @@ void WriteAccessLog(
             auto formatter = impl::FormatLogMessage(
                 server_context.client_metadata(),
                 server_context.peer(),
-                context.GetSpan().GetStartSystemTime(),
+                ugrpc::impl::ToStringView(server_context.ExperimentalGetAuthority()),
+                context.GetCallAcceptTime(),
                 context.GetCallName(),
                 status.has_value() ? std::make_optional(status->error_code()) : std::nullopt
             );
@@ -51,7 +53,7 @@ Middleware::Middleware(Settings&& settings)
       registry_(settings.access_tskv_registry)
 {}
 
-void Middleware::OnCallFinish(MiddlewareCallContext& context, const std::optional<grpc::Status>& status) const {
+void Middleware::PostCallFinish(MiddlewareCallContext& context, const std::optional<grpc::Status>& status) const {
     WriteAccessLog(context, status, *logger_, registry_);
 }
 

@@ -31,7 +31,7 @@ Middleware::Middleware(const Settings& settings, std::shared_ptr<utils::TokenBuc
 
 void Middleware::OnCallStart(MiddlewareCallContext& context) const {
     if (!CheckRatelimit(*rate_limit_, context.GetCallName())) {
-        impl::AddRatelimitMetadata(context.GetServerContext());
+        impl::AddRatelimitMetadata(context.GetServerContext(), context.GetStorageContext());
         context.SetError(grpc::Status{settings_.reject_status_code, "Congestion control: rate limit exceeded"});
         return;
     }

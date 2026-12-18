@@ -1,5 +1,9 @@
 #include <ugrpc/server/impl/format_log_message.hpp>
 
+#include <chrono>
+#include <map>
+#include <string_view>
+
 #include <userver/utils/assert.hpp>
 
 #include <benchmark/benchmark.h>
@@ -11,36 +15,37 @@ USERVER_NAMESPACE_BEGIN
 void FormatLogMessage(benchmark::State& state) {
     const std::multimap<grpc::string_ref, grpc::string_ref> metadata = {
         {"user-agent", "grpc-go/1.45.0"},
+        {"x-real-ip", "203.0.113.42"},
     };
-    std::string peer = "2a02:aaaa:aaaa:aaaa::1:1f";
-    std::chrono::system_clock::time_point start_time(std::chrono::seconds{1024 * 1024 * 42});
-    std::string_view call_name = "hello.HelloService/SayHello";
+    const auto start_time = std::chrono::steady_clock::now() - 42s;
+    const auto format = [&] {
+        return ugrpc::server::impl::FormatLogMessage(
+            metadata,
+            "ipv6:%5B2001:db8::1%5D:8080",
+            "service.example:443",
+            start_time,
+            "hello.HelloService/SayHello",
+            grpc::StatusCode::OK
+        );
+    };
 
     // NOLINTNEXTLINE(clang-analyzer-deadcode.DeadStores)
     for (auto _ : state) {
-        auto
-            result = ugrpc::server::impl::FormatLogMessage(metadata, peer, start_time, call_name, grpc::StatusCode::OK);
+        auto result = format();
         benchmark::DoNotOptimize(result);
     }
 
-    auto result = ugrpc::server::impl::FormatLogMessage(metadata, peer, start_time, call_name, grpc::StatusCode::OK);
-
-    const std::string_view log_line_view{result.ExtractTextLogItem().log_line};  // Convert SmallString to string_view
-
-    UINVARIANT(log_line_view.starts_with("tskv\ttimestamp=1971-05-"), "Fail");
-    UINVARIANT(log_line_view.find("\ttimezone=") != std::string::npos, "Fail 1");
+    auto result = format();
+    const std::string_view line{result.ExtractTextLogItem().log_line};
+    UINVARIANT(line.starts_with("tskv\ttimestamp="), "Missing TSKV timestamp");
     UINVARIANT(
-        log_line_view
-                .find("\tuser_agent=grpc-go/1.45.0\t"
-                      "ip=2a02:aaaa:aaaa:aaaa::1:1f\t"
-                      "x_real_ip=2a02:aaaa:aaaa:aaaa::1:1f\t"
-                      "request=hello.HelloService/SayHello\t"
-                      "request_time=") != std::string::npos,
-        "Fail 2"
+        line.find("\ttimezone=+0000\tstatus=200\tprotocol=HTTP/2.0\tmethod=POST"
+                  "\trequest=hello.HelloService/SayHello\tuser_agent=grpc-go/1.45.0"
+                  "\tvhost=service.example:443\tip=2001:db8::1\tx_real_ip=203.0.113.42"
+                  "\trequest_time=") != std::string_view::npos,
+        "Unexpected access log request fields"
     );
-
-    UINVARIANT(log_line_view.find("\tgrpc_status=0\t") != std::string::npos, "Fail 3");
-    UINVARIANT(log_line_view.find("\tgrpc_status_code=OK\n") != std::string::npos, "Fail 4");
+    UINVARIANT(line.ends_with("\tgrpc_status=0\tgrpc_status_code=OK\n"), "Unexpected gRPC status fields");
 }
 
 BENCHMARK(FormatLogMessage);

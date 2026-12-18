@@ -1,8 +1,15 @@
 #include <userver/utest/utest.hpp>
 
+#include <utility>
+
+#include <gmock/gmock.h>
+#include <grpcpp/support/status.h>
+
 #include <ugrpc/server/middlewares/access_log/middleware.hpp>
 #include <userver/logging/access_tskv_log_extra.hpp>
 #include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
+#include <userver/ugrpc/client/call_options.hpp>
+#include <userver/ugrpc/client/exceptions.hpp>
 #include <userver/ugrpc/server/middlewares/access_log/log_extra.hpp>
 #include <userver/utest/log_capture_fixture.hpp>
 #include <userver/utils/regex.hpp>
@@ -18,15 +25,18 @@ namespace {
 constexpr std::string_view kBaseTskvPattern =
     R"(tskv\t)"
     R"(timestamp=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\t)"
-    R"(timezone=[-+]\d{2}\d{2}\t)"
-    R"(user_agent=.+\t)"
-    R"(ip=[.0-9a-f:\[\]]+\:[0-9]+\t)"
-    R"(x_real_ip=[.0-9a-f:\[\]]+\:[0-9]+\t)"
-    R"(request=[a-zA-Z./0-9]+\t)"
-    R"(request_time=\d+\.\d+\t)"
-    R"(upstream_response_time=\d+\.\d+\t)"
-    R"(grpc_status=\d+\t)"
-    R"(grpc_status_code=[A-Z_]+)";
+    R"(timezone=\+0000\t)"
+    R"(status=200\t)"
+    R"(protocol=HTTP/2\.0\t)"
+    R"(method=POST\t)"
+    R"(request=sample\.ugrpc\.UnitTestService/SayHello\t)"
+    R"(user_agent=[^\t]+\t)"
+    R"(vhost=localhost:\d+\t)"
+    R"(ip=[.0-9a-f:]+\t)"
+    R"(x_real_ip=192\.168\.0\.1\t)"
+    R"(request_time=\d+\.\d{3}\t)"
+    R"(upstream_response_time=\d+\.\d{3}\t)"
+    R"(grpc_status=0\tgrpc_status_code=OK)";
 
 class UnitTestService final : public sample::ugrpc::UnitTestServiceBase {
 public:
@@ -66,11 +76,18 @@ private:
     logging::AccessTskvLogKey unknown_;
 };
 
+class RejectInPreCallStartMiddleware final : public ugrpc::server::MiddlewareBase {
+public:
+    void PreCallStart(ugrpc::server::MiddlewareCallContext& context) const override {
+        context.SetError(grpc::Status{grpc::StatusCode::PERMISSION_DENIED, "Rejected before the handler task"});
+    }
+};
+
 class GrpcAccessLog : public ugrpc::tests::ServiceFixtureBase {
 protected:
     ~GrpcAccessLog() override { StopServer(); }
 
-    std::string CallAndGetAccessLog(ugrpc::server::Middlewares middlewares = {}) {
+    void StartServerWithAccessLog(ugrpc::server::Middlewares middlewares = {}) {
         ugrpc::server::middlewares::access_log::Settings settings{
             .access_tskv_logger = access_logger_.GetLogger(),
             .access_tskv_registry = registry_,
@@ -82,13 +99,21 @@ protected:
         SetServerMiddlewares(std::move(middlewares));
         RegisterService(service_);
         StartServer();
+    }
 
+    std::string CallAndGetAccessLog(ugrpc::server::Middlewares middlewares = {}) {
+        StartServerWithAccessLog(std::move(middlewares));
         auto client = MakeClient<sample::ugrpc::UnitTestServiceClient>();
         sample::ugrpc::GreetingRequest request;
         request.set_name("userver");
-        static_cast<void>(client.SayHello(request));
-        GetServer().StopServing();
+        ugrpc::client::CallOptions options;
+        options.AddMetadata("x-real-ip", "192.168.0.1");
+        static_cast<void>(client.SayHello(request, std::move(options)));
+        return StopServingAndGetAccessLog();
+    }
 
+    std::string StopServingAndGetAccessLog() {
+        GetServer().StopServing();
         return GetSingleLog(access_logger_.GetAll()).GetLogRaw();
     }
 
@@ -115,6 +140,22 @@ UTEST_F(GrpcAccessLog, WritesRegisteredFields) {
         std::string{kBaseTskvPattern} + R"(\tsession_id=abc\\tdef\tclient_id=sample-client\ttenant_id=sample-tenant\n)"
     };
     EXPECT_TRUE(utils::regex_match(log, expected)) << log;
+}
+
+UTEST_F(GrpcAccessLog, WritesLogForEarlyRejection) {
+    StartServerWithAccessLog({std::make_shared<RejectInPreCallStartMiddleware>()});
+    auto client = MakeClient<sample::ugrpc::UnitTestServiceClient>();
+
+    UEXPECT_THROW(client.SayHello(sample::ugrpc::GreetingRequest{}), ugrpc::client::PermissionDeniedError);
+
+    const auto log = StopServingAndGetAccessLog();
+    EXPECT_THAT(log, testing::HasSubstr("\tstatus=200\t"));
+    EXPECT_THAT(log, testing::HasSubstr("\tx_real_ip=-\t"));
+    EXPECT_THAT(
+        log,
+        testing::EndsWith("\tgrpc_status=7\tgrpc_status_code=PERMISSION_DENIED"
+                          "\tsession_id=-\tclient_id=-\ttenant_id=-\n")
+    );
 }
 
 USERVER_NAMESPACE_END

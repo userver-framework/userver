@@ -279,7 +279,7 @@ private:
         if (!early_finish_status_) {
             // All 'PreCallStart' were successful but we still need to finish call - this occurs
             // only when congestion control denied the call
-            impl::AddRatelimitMetadata(server_context_);
+            impl::AddRatelimitMetadata(server_context_, state.storage_context);
             early_finish_status_ = grpc::Status{kRatelimitedStatusCode, "Congestion control: rate limit exceeded"};
         }
         impl::NormalizeStatus(*early_finish_status_);
