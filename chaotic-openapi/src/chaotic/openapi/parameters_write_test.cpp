@@ -192,6 +192,25 @@ UTEST(OpenapiParameters, SinkHttpClient) {
     EXPECT_TRUE(called);
 }
 
+UTEST(OpenapiParameters, SinkHttpClientEncodesPathVariable) {
+    auto http_client_ptr = utest::CreateHttpClient();
+    std::vector<std::string> paths;
+    const utest::HttpServerMock http_server([&paths](const utest::HttpServerMock::HttpRequest& request) {
+        paths.push_back(request.path);
+        return utest::HttpServerMock::HttpResponse{};
+    });
+
+    for (const std::string value : {"..%2f..%2fetc", "foo#bar"}) {
+        auto request = http_client_ptr->CreateRequest();
+        co::ParameterSinkHttpClient sink(request, http_server.GetBaseUrl() + "/items/{name}");
+        co::WriteParameter<co::TrivialParameter<co::In::kPath, kName, std::string>>(value, sink);
+        sink.Flush();
+        const auto response = request.perform();
+    }
+
+    EXPECT_EQ(paths, (std::vector<std::string>{"/items/..%252f..%252fetc", "/items/foo%23bar"}));
+}
+
 UTEST(OpenapiParameters, InvalidPathVariable) {
     ParameterSinkMock sink;
 
@@ -202,6 +221,11 @@ UTEST(OpenapiParameters, InvalidPathVariable) {
 
     EXPECT_THROW(
         (co::WriteParameter<co::TrivialParameter<co::In::kPath, kTest, std::string, std::string>>("foo/bar", sink)),
+        std::runtime_error
+    );
+
+    EXPECT_THROW(
+        (co::WriteParameter<co::TrivialParameter<co::In::kPath, kTest, std::string, std::string>>("..", sink)),
         std::runtime_error
     );
 }
