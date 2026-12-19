@@ -11,7 +11,6 @@
 #include <userver/http/predefined_header.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/server/http/http_response.hpp>
-#include <userver/utils/impl/projecting_view.hpp>
 #include <userver/utils/small_string.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -173,8 +172,8 @@ private:
             }
             header_writer.AddKeyValue(key, value);
         }
-        for (const auto& value : USERVER_NAMESPACE::utils::impl::MakeValuesView(response_.cookies_)) {
-            header_writer.AddCookie(value);
+        for (const Cookie* cookie : response_.cookies_order_) {
+            header_writer.AddCookie(*cookie);
         }
         return header_writer;
     }

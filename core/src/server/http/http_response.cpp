@@ -274,10 +274,16 @@ void HttpResponse::SetCookie(Cookie cookie) {
     auto node = cookies_.extract(it);
     UASSERT(node);
     node.key() = node.mapped().Name();
-    cookies_.insert(std::move(node));
+    const auto result = cookies_.insert(std::move(node));
+    if (result.inserted) {
+        cookies_order_.push_back(&result.position->second);
+    }
 }
 
-void HttpResponse::ClearCookies() { cookies_.clear(); }
+void HttpResponse::ClearCookies() {
+    cookies_order_.clear();
+    cookies_.clear();
+}
 
 HttpResponse::HeadersMapKeys HttpResponse::GetSystemHeaderNames() const {
     return HttpResponse::HeadersMapKeys{system_headers_};

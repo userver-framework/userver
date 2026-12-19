@@ -61,6 +61,18 @@ std::vector<std::string_view> GetContentLengthValues(std::string_view reply) {
     return values;
 }
 
+std::vector<std::string_view> GetSetCookieValues(std::string_view reply) {
+    constexpr std::string_view kPrefix = "Set-Cookie: ";
+    const auto headers = reply.substr(0, reply.find("\r\n\r\n"));
+    std::vector<std::string_view> values;
+    for (const auto line : utils::text::SplitIntoStringViewVector(headers, "\r\n")) {
+        if (line.starts_with(kPrefix)) {
+            values.push_back(line.substr(kPrefix.size()));
+        }
+    }
+    return values;
+}
+
 TEST(HttpResponse, ThrottleHostnameDisabledByDefault) {
     server::request::ResponseDataAccounter accounter;
     const ResponseContext context{accounter};
@@ -324,6 +336,37 @@ UTEST(HttpResponse, StreamedContentLength) {
     EXPECT_THAT(reply, testing::HasSubstr("\r\nTransfer-Encoding: chunked\r\n"));
     EXPECT_THAT(GetContentLengthValues(reply), testing::IsEmpty());
     EXPECT_EQ(response.GetHeader(http::headers::kContentLength), "12345");
+}
+
+UTEST(HttpResponse, CookiesSentInSetOrder) {
+    server::request::ResponseDataAccounter accounter;
+    const ResponseContext context{accounter};
+
+    // Enough cookies for the map to rehash several times; names out of any
+    // lexicographic or hash order.
+    std::vector<std::string> expected;
+    for (int i = 32; i > 0; --i) {
+        auto name = fmt::format("c{}", (i * 7) % 33);
+        context.response.SetCookie(server::http::Cookie{name, "v"});
+        expected.push_back(name + "=v");
+    }
+    // A cookie that was already set keeps its value and its place.
+    context.response.SetCookie(server::http::Cookie{"c7", "other"});
+
+    EXPECT_THAT(GetSetCookieValues(SendAndReadResponse(context.response)), testing::ElementsAreArray(expected));
+}
+
+UTEST(HttpResponse, ClearCookiesResetsOrder) {
+    server::request::ResponseDataAccounter accounter;
+    const ResponseContext context{accounter};
+
+    context.response.SetCookie(server::http::Cookie{"a", "1"});
+    context.response.SetCookie(server::http::Cookie{"b", "2"});
+    context.response.ClearCookies();
+    context.response.SetCookie(server::http::Cookie{"c", "3"});
+    context.response.SetCookie(server::http::Cookie{"a", "4"});
+
+    EXPECT_THAT(GetSetCookieValues(SendAndReadResponse(context.response)), testing::ElementsAre("c=3", "a=4"));
 }
 
 UTEST(HttpResponse, FollowsRequestFieldsSetAfterConstruction) {
