@@ -54,6 +54,7 @@ libxxhash-dev
 libyaml-cpp-dev
 libyaml-cpp0.8
 libzstd-dev
+linux-libc-dev
 netbase
 ninja-build
 odbc-postgresql

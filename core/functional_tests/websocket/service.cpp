@@ -109,8 +109,8 @@ public:
                 }
                 chat.Send(message);
             } else {
-                // we could've sent yet another server::websocket::Message
-                // e.g. chat.SendBinary(server::websocket::Message{ "blah", {}, true });
+                // Let the worker process I/O for other connections.
+                engine::Yield();
             }
         }
         if (message.close_status) {
