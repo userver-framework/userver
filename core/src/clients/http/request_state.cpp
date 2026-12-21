@@ -548,7 +548,7 @@ void RequestState::OnCompleted(std::shared_ptr<RequestState> holder, std::error_
             err = easy.rate_limit_error();
         }
 
-        holder->middlewares_pipeline_.HookOnError(*holder, err);
+        holder->middlewares_pipeline_.HookOnError(holder->GetEditableRequestInstance(), err);
 
         span.AddTag(tracing::kErrorFlag, true);
         span.AddTag(tracing::kErrorMessage, err.message());
@@ -593,7 +593,7 @@ void RequestState::OnCompleted(std::shared_ptr<RequestState> holder, std::error_
             span.AddTag(tracing::kErrorFlag, true);
         }
 
-        holder->middlewares_pipeline_.HookOnCompleted(*holder, *holder->response());
+        holder->middlewares_pipeline_.HookOnCompleted(holder->GetEditableRequestInstance(), *holder->response());
 
         holder->FinishSpan();
 
@@ -639,7 +639,7 @@ void RequestState::OnRetry(std::shared_ptr<RequestState> holder, std::error_code
         (err && !holder->retry_.on_fails) || holder->is_cancelled_.load();
 
     if (!not_need_retry) {
-        not_need_retry = !holder->middlewares_pipeline_.HookOnRetry(*holder);
+        not_need_retry = !holder->middlewares_pipeline_.HookOnRetry(holder->GetEditableRequestInstance());
     }
 
     if (not_need_retry) {
@@ -751,7 +751,7 @@ void RequestState::ParseHeader(std::string_view header) try
 }
 
 void RequestState::SetMiddlewaresList(const std::vector<utils::NotNull<MiddlewareBase*>>& middlewares) {
-    middlewares_pipeline_ = MiddlewaresPipeline(middlewares);
+    middlewares_pipeline_ = impl::MiddlewaresPipeline(middlewares);
 }
 
 void RequestState::SetIncompleteTlsConnectionCloseExpected(bool expect) {
@@ -919,7 +919,7 @@ void RequestState::PerformRequest(curl::easy::handler_type handler) {
 
     UpdateTimeoutHeader();
 
-    middlewares_pipeline_.HookPerformRequest(*this);
+    middlewares_pipeline_.HookPerformRequest(GetEditableRequestInstance());
 
     if (resolver_ && retry_.current == 1) {
         engine::DetachUnscopedUnsafe(
@@ -1259,7 +1259,7 @@ void RequestState::StartNewSpan(utils::impl::SourceLocation location) {
     if (!initially_invalid_baggage) {
         auto request_editable_instance = GetEditableRequestInstance();
         tracing_manager_->FillRequestWithTracingContext(span, request_editable_instance);
-        middlewares_pipeline_.HookCreateSpan(*this, span);
+        middlewares_pipeline_.HookCreateSpan(request_editable_instance, span);
         baggage_header = read_baggage_header();
     }
     span.AddTag(
@@ -1302,7 +1302,7 @@ void RequestState::StartNewSpan(utils::impl::SourceLocation location) {
 }
 
 void RequestState::FinishSpan() {
-    middlewares_pipeline_.HookOnRequestFinished(*this, span_storage_->Get());
+    middlewares_pipeline_.HookOnRequestFinished(GetEditableRequestInstance(), span_storage_->Get());
     span_storage_.reset();
 }
 

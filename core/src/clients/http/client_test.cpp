@@ -1,8 +1,12 @@
 #include <userver/clients/http/client.hpp>
 
+#include <chrono>
 #include <memory>
+#include <optional>
 #include <set>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include <fmt/format.h>
 #include <gmock/gmock.h>
@@ -15,7 +19,10 @@
 #include <userver/clients/http/client_core.hpp>
 #include <userver/clients/http/connect_to.hpp>
 #include <userver/clients/http/error.hpp>
+#include <userver/clients/http/impl/middleware_request_backend.hpp>
+#include <userver/clients/http/impl/middlewares_pipeline.hpp>
 #include <userver/clients/http/middlewares/base.hpp>
+#include <userver/clients/http/request.hpp>
 #include <userver/clients/http/streamed_response.hpp>
 #include <userver/concurrent/queue.hpp>
 #include <userver/crypto/certificate.hpp>
@@ -32,7 +39,9 @@
 #include <userver/testsuite/http_allowed_urls_extra.hpp>
 #include <userver/tracing/tracing.hpp>
 #include <userver/utils/async.hpp>
+#include <userver/utils/not_null.hpp>
 #include <userver/utils/userver_info.hpp>
+#include <userver/utils/zstring_view.hpp>
 
 #include <userver/utest/http_client.hpp>
 #include <userver/utest/log_capture_fixture.hpp>
@@ -621,7 +630,47 @@ std::string DifferentUrlsRetry(
 
 }  // namespace sample2
 
+class MockMiddlewareRequestBackend final : public clients::http::impl::MiddlewareRequestBackend {
+public:
+    MOCK_METHOD(void, SetHeader, (std::string_view, std::string_view), (override));
+    MOCK_METHOD(void, AddQueryParams, (std::string_view), (override));
+    MOCK_METHOD(void, SetTimeout, (std::chrono::milliseconds), (override));
+    MOCK_METHOD(void, SetProxy, (utils::zstring_view), (override));
+    MOCK_METHOD(bool, IsProxySet, (), (const, override));
+    MOCK_METHOD(const std::string&, GetOriginalUrl, (), (const, override));
+    MOCK_METHOD(clients::http::HttpMethod, GetMethod, (), (const, noexcept, override));
+    MOCK_METHOD(std::optional<std::string_view>, GetUrlTemplate, (), (const, noexcept, override));
+};
+
 }  // namespace
+
+TEST(HttpClient, MiddlewareEditsAlternativeRequest) {
+    struct Middleware final : clients::http::MiddlewareBase {
+        void HookPerformRequest(clients::http::MiddlewareRequest& request) override {
+            request.SetHeader("X-Url", request.GetOriginalUrl());
+            EXPECT_FALSE(request.IsProxySet());
+            request.SetProxy("http://proxy");
+            EXPECT_EQ(request.GetMethod(), clients::http::HttpMethod::kGet);
+            EXPECT_EQ(request.GetUrlTemplate(), "/items/{id}");
+            request.AddQueryParams("page=2");
+            request.SetTimeout(std::chrono::seconds{3});
+        }
+    } middleware;
+
+    const std::string url{"http://host/items/1"};
+    MockMiddlewareRequestBackend backend;
+    EXPECT_CALL(backend, GetOriginalUrl()).WillOnce(testing::ReturnRef(url));
+    EXPECT_CALL(backend, SetHeader("X-Url", url));
+    EXPECT_CALL(backend, IsProxySet()).WillOnce(testing::Return(false));
+    EXPECT_CALL(backend, SetProxy(utils::zstring_view{"http://proxy"}));
+    EXPECT_CALL(backend, GetMethod()).WillOnce(testing::Return(clients::http::HttpMethod::kGet));
+    EXPECT_CALL(backend, GetUrlTemplate()).WillOnce(testing::Return("/items/{id}"));
+    EXPECT_CALL(backend, AddQueryParams("page=2"));
+    EXPECT_CALL(backend, SetTimeout(std::chrono::milliseconds{3000}));
+
+    const std::vector<utils::NotNull<clients::http::MiddlewareBase*>> middlewares{middleware};
+    clients::http::impl::MiddlewaresPipeline{middlewares}.HookPerformRequest(clients::http::MiddlewareRequest{backend});
+}
 
 UTEST(HttpClient, PostEcho) {
     const EchoCallback cb;

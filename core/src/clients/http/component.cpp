@@ -2,8 +2,8 @@
 
 #include <ranges>
 
+#include <userver/clients/http/client_core.hpp>
 #include <userver/clients/http/middlewares/component.hpp>
-
 #include <userver/clients/http/middlewares/pipeline_component.hpp>
 #include <userver/components/component_config.hpp>
 #include <userver/components/component_context.hpp>
@@ -20,9 +20,7 @@ USERVER_NAMESPACE_BEGIN
 
 namespace components {
 
-namespace {
-
-std::vector<utils::NotNull<clients::http::MiddlewareBase*>> FindMiddlewares(
+std::vector<utils::NotNull<clients::http::MiddlewareBase*>> impl::FindMiddlewares(
     middlewares::impl::MiddlewaresMap middlewares_map,
     const components::ComponentContext& context
 ) {
@@ -45,6 +43,8 @@ std::vector<utils::NotNull<clients::http::MiddlewareBase*>> FindMiddlewares(
                                           }));
 }
 
+namespace {
+
 bool ShouldWaitForDynamicConfigs(const ComponentConfig& component_config, const ComponentContext& context) {
     return component_config["wait-for-dynamic-configs"]
         .As<bool>(context.GetComponentName() != HttpClient::kDynamicConfigClientName);
@@ -63,7 +63,7 @@ std::unique_ptr<clients::http::Client> MakeHttpClient(
     return std::make_unique<clients::http::ClientWithMiddlewares>(
         utils::impl::InternalTag{},
         core_component.GetHttpClientCore(utils::impl::InternalTag{}),
-        FindMiddlewares(component_config["middlewares"].As<middlewares::impl::MiddlewaresMap>({}), context),
+        impl::FindMiddlewares(component_config["middlewares"].As<middlewares::impl::MiddlewaresMap>({}), context),
         component_config["allow-url-userinfo"].As<bool>(false)
             ? clients::http::ClientOptions::kAllowUserInfo
             : clients::http::ClientOptions::kNone

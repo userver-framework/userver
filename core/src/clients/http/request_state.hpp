@@ -9,12 +9,12 @@
 #include <system_error>
 #include <vector>
 
-#include <clients/http/middlewares/pipeline.hpp>
 #include <userver/clients/dns/resolver_fwd.hpp>
 #include <userver/clients/http/config.hpp>
 #include <userver/clients/http/error.hpp>
 #include <userver/clients/http/expected_status_codes.hpp>
 #include <userver/clients/http/form.hpp>
+#include <userver/clients/http/impl/middlewares_pipeline.hpp>
 #include <userver/clients/http/local_stats.hpp>
 #include <userver/clients/http/request.hpp>
 #include <userver/clients/http/response_future.hpp>
@@ -284,7 +284,7 @@ private:
 
     clients::dns::Resolver* resolver_{nullptr};
     std::optional<std::string> proxy_url_;
-    MiddlewaresPipeline middlewares_pipeline_;
+    impl::MiddlewaresPipeline middlewares_pipeline_;
 
     struct StreamData {
         StreamData(Queue::Producer&& queue_producer)

@@ -3,12 +3,17 @@
 /// @file userver/clients/http/middlewares/pipeline_component.hpp
 /// @brief @copybrief clients::http::MiddlewarePipelineComponent
 
+#include <vector>
+
 #include <userver/components/component_base.hpp>
 #include <userver/middlewares/impl/middleware_pipeline_config.hpp>
+#include <userver/utils/not_null.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
 namespace clients::http {
+
+class MiddlewareBase;
 
 /// @ingroup userver_components
 ///
@@ -36,6 +41,15 @@ private:
 };
 
 }  // namespace clients::http
+
+namespace components::impl {
+
+std::vector<utils::NotNull<clients::http::MiddlewareBase*>> FindMiddlewares(
+    middlewares::impl::MiddlewaresMap middlewares_map,
+    const components::ComponentContext& context
+);
+
+}  // namespace components::impl
 
 template <>
 inline constexpr bool components::kHasValidate<clients::http::MiddlewarePipelineComponent> = true;

@@ -25,12 +25,18 @@ enum class HttpMethod;
 class RequestState;
 class Response;
 
+namespace impl {
+class MiddlewareRequestBackend;
+}
+
 /// @brief Auxiliary entity that allows editing request to a client
 /// from middlewares
 class MiddlewareRequest final {
 public:
     /// @cond
     explicit MiddlewareRequest(RequestState& state);
+
+    explicit MiddlewareRequest(impl::MiddlewareRequestBackend& backend);
     /// @endcond
 
     void SetHeader(std::string_view name, std::string_view value);
@@ -53,7 +59,8 @@ public:
     std::optional<std::string_view> GetUrlTemplate() const noexcept;
 
 private:
-    RequestState& state_;
+    RequestState* const state_{nullptr};
+    impl::MiddlewareRequestBackend* const alternative_{nullptr};
 };
 
 /// @brief Base class for HTTP Client middlewares
