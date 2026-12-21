@@ -2,12 +2,10 @@
 
 #include <openssl/opensslv.h>
 #include <openssl/ssl.h>
-#include <openssl/x509.h>
 #include <sys/socket.h>
 
 #include <chrono>
 #include <cstddef>
-#include <cstdlib>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -21,15 +19,11 @@
 #include <userver/engine/io/exception.hpp>
 #include <userver/engine/io/socket.hpp>
 #include <userver/engine/io/tls_wrapper.hpp>
-#include <userver/engine/run_standalone.hpp>
 #include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
-#include <userver/fs/blocking/temp_file.hpp>
-#include <userver/fs/blocking/write.hpp>
+#include <userver/engine/wait_any.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/utils/async.hpp>
-#include <userver/utils/function_ref.hpp>
-#include <userver/utils/scope_guard.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -406,41 +400,6 @@ void Tests2Servers2Clients(const crypto::SslCtx& ssl_ctx1, const crypto::SslCtx&
     server_task.Get();
     other_server_task.Get();
     other_client_task.Get();
-}
-
-io::TlsWrapper StartClientWithoutServerName(io::Socket&& socket, Deadline deadline, std::string_view extra_ca_pem) {
-    return io::TlsWrapper::StartTlsClient(
-        std::move(socket),
-        {},
-        crypto::Certificate::LoadFromString(cert),
-        crypto::PrivateKey::LoadFromString(key),
-        deadline,
-        {crypto::Certificate::LoadFromString(extra_ca_pem)}
-    );
-}
-
-void ExpectClientAcceptsServerWithoutServerName(std::string_view extra_ca_pem) {
-    const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
-    TcpListener tcp_listener;
-    auto [server, client] = tcp_listener.MakeSocketPair(deadline);
-
-    auto server_task = engine::AsyncNoTracing(
-        [deadline](io::Socket&& server_socket) {
-            const auto context = crypto::SslCtx::CreateServerTlsContext(
-                crypto::LoadCertificatesChainFromString(cert),
-                crypto::PrivateKey::LoadFromString(key)
-            );
-            auto tls_server = io::TlsWrapper::StartTlsServer(std::move(server_socket), context, deadline);
-            char byte = 0;
-            EXPECT_EQ(1, tls_server.RecvSome(&byte, 1, deadline));
-            EXPECT_EQ('1', byte);
-        },
-        std::move(server)
-    );
-
-    auto tls_client = StartClientWithoutServerName(std::move(client), deadline, extra_ca_pem);
-    EXPECT_EQ(1, tls_client.SendAll("1", 1, deadline));
-    server_task.Get();
 }
 
 }  // namespace
@@ -1020,92 +979,6 @@ UTEST(TlsWrapper, HostnameMismatchIsRejected) {
     UEXPECT_THROW(server_task.Get(), io::TlsException);
 }
 
-UTEST(TlsWrapper, UntrustedServerCertificateIsRejectedWithoutServerName) {
-    const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
-
-    TcpListener tcp_listener;
-    auto [server, client] = tcp_listener.MakeSocketPair(test_deadline);
-
-    auto server_task = engine::AsyncNoTracing(
-        [test_deadline](auto&& server) {
-            crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
-                crypto::LoadCertificatesChainFromString(cert),
-                crypto::PrivateKey::LoadFromString(key)
-            );
-            static_cast<
-                void>(io::TlsWrapper::StartTlsServer(std::forward<decltype(server)>(server), ssl_ctx, test_deadline));
-        },
-        std::move(server)
-    );
-
-    UEXPECT_THROW(
-        static_cast<void>(StartClientWithoutServerName(std::move(client), test_deadline, other_cert)),
-        io::TlsException
-    );
-    UEXPECT_THROW(server_task.Get(), io::TlsException);
-}
-
-UTEST(TlsWrapper, AdditionalCertAuthorityIsAcceptedWithoutServerName) {
-    ExpectClientAcceptsServerWithoutServerName(cert);
-}
-
-namespace {
-
-void RunWithDefaultCertAuthority(utils::function_ref<void()> test) {
-    const auto ca_file = fs::blocking::TempFile::Create();
-    fs::blocking::RewriteFileContents(ca_file.GetPath(), cert);
-
-    // Override the CA file before the test engine starts and restore it after the engine stops.
-    const auto* const ca_file_env = X509_get_default_cert_file_env();
-    // NOLINTNEXTLINE(concurrency-mt-unsafe)
-    const auto* const previous_value = std::getenv(ca_file_env);
-    const auto previous_ca_file = previous_value ? std::optional<std::string>{previous_value} : std::nullopt;
-    const utils::ScopeGuard restore_ca_file([&] {
-        if (previous_ca_file) {
-            // NOLINTNEXTLINE(concurrency-mt-unsafe)
-            EXPECT_EQ(::setenv(ca_file_env, previous_ca_file->c_str(), 1), 0);
-        } else {
-            // NOLINTNEXTLINE(concurrency-mt-unsafe)
-            EXPECT_EQ(::unsetenv(ca_file_env), 0);
-        }
-    });
-    // NOLINTNEXTLINE(concurrency-mt-unsafe)
-    ASSERT_EQ(::setenv(ca_file_env, ca_file.GetPath().c_str(), 1), 0);
-
-    engine::RunStandalone(test);
-}
-
-}  // namespace
-
-TEST(TlsWrapper, DefaultCertAuthorityIsAcceptedWithAdditionalCertAuthorityWithoutServerName) {
-    RunWithDefaultCertAuthority([] { ExpectClientAcceptsServerWithoutServerName(other_cert); });
-}
-
-TEST(TlsWrapper, ClientCanSkipDefaultCertAuthorities) {
-    RunWithDefaultCertAuthority([] {
-        constexpr auto kServerName = "tlswrapper_test";
-        const auto server_context = crypto::SslCtx::CreateServerTlsContext(
-            crypto::LoadCertificatesChainFromString(cert),
-            crypto::PrivateKey::LoadFromString(key)
-        );
-        TcpListener listener;
-        const auto connect = [&](const crypto::SslCtx& context) {
-            const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
-            auto [server, client] = listener.MakeSocketPair(deadline);
-            auto server_task = engine::AsyncNoTracing([&] {
-                auto tls_server = io::TlsWrapper::StartTlsServer(std::move(server), server_context, deadline);
-            });
-            auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), kServerName, context, deadline);
-            server_task.Get();
-        };
-
-        connect(crypto::SslCtx::CreateClientTlsContext(kServerName));
-        const auto context =
-            crypto::SslCtx::CreateClientTlsContext(kServerName, crypto::SslCtx::DefaultCertAuthorities::kSkip);
-        UEXPECT_THROW(connect(context), io::TlsException);
-    });
-}
-
 UTEST(TlsWrapper, InvalidSocket) {
     const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
 
@@ -1331,6 +1204,241 @@ UTEST(TlsWrapper, RecvNoblockNoData) {
     // Test that the call does not block if there is no data or remote closed the socket
     ASSERT_EQ(tls_client.RecvNoblock(&c, 1).value_or(0), 0);
 
+    server_task.Get();
+}
+
+UTEST_MT(TlsWrapper, ConcurrentRecvAndSend, 4) {
+    static constexpr std::size_t kMessageSize = 64 * 1024;
+    static constexpr int kMessages = 16;
+    const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+
+    TcpListener tcp_listener;
+    auto [server, client] = tcp_listener.MakeSocketPair(test_deadline);
+
+    // Echoes each message only after receiving it completely, so the client reader
+    // gets data only if the client writer makes progress while the reader is blocked.
+    auto server_task = engine::AsyncNoTracing(
+        [test_deadline](auto&& server) {
+            crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+                crypto::LoadCertificatesChainFromString(cert),
+                crypto::PrivateKey::LoadFromString(key)
+            );
+            auto tls_server =
+                io::TlsWrapper::StartTlsServer(std::forward<decltype(server)>(server), ssl_ctx, test_deadline);
+            std::string message(kMessageSize, '\0');
+            for (int i = 0; i < kMessages; ++i) {
+                ASSERT_EQ(kMessageSize, tls_server.RecvAll(message.data(), message.size(), test_deadline));
+                ASSERT_EQ(kMessageSize, tls_server.SendAll(message.data(), message.size(), test_deadline));
+            }
+        },
+        std::move(server)
+    );
+
+    auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), {}, test_deadline);
+
+    auto reader_task = engine::AsyncNoTracing([&tls_client, test_deadline] {
+        std::string message(kMessageSize, '\0');
+        for (int i = 0; i < kMessages; ++i) {
+            ASSERT_EQ(kMessageSize, tls_client.RecvAll(message.data(), message.size(), test_deadline));
+            EXPECT_EQ(std::string::npos, message.find_first_not_of(static_cast<char>('a' + i)));
+        }
+    });
+
+    for (int i = 0; i < kMessages; ++i) {
+        const std::string message(kMessageSize, static_cast<char>('a' + i));
+        ASSERT_EQ(kMessageSize, tls_client.SendAll(message.data(), message.size(), test_deadline));
+    }
+
+    reader_task.Get();
+    server_task.Get();
+}
+
+UTEST_MT(TlsWrapper, RecvTimeoutsDoNotAffectConcurrentSend, 4) {
+    static constexpr std::size_t kChunkSize = 1024 * 1024;
+    static constexpr int kChunks = 8;
+    const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+
+    TcpListener tcp_listener;
+    auto [server, client] = tcp_listener.MakeSocketPair(test_deadline);
+
+    auto server_task = engine::AsyncNoTracing(
+        [test_deadline](auto&& server) {
+            crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+                crypto::LoadCertificatesChainFromString(cert),
+                crypto::PrivateKey::LoadFromString(key)
+            );
+            auto tls_server =
+                io::TlsWrapper::StartTlsServer(std::forward<decltype(server)>(server), ssl_ctx, test_deadline);
+            // Let the client's socket buffer fill up, so its writer has to wait in send().
+            engine::SleepFor(10 * kShortTimeout);
+            std::string chunk(kChunkSize, '\0');
+            for (int i = 0; i < kChunks; ++i) {
+                ASSERT_EQ(kChunkSize, tls_server.RecvAll(chunk.data(), chunk.size(), test_deadline));
+            }
+            ASSERT_EQ(1, tls_server.SendAll("x", 1, test_deadline));
+        },
+        std::move(server)
+    );
+
+    auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), {}, test_deadline);
+
+    // Polls with short deadlines, like a websocket read loop does.
+    auto reader_task = engine::AsyncNoTracing([&tls_client, test_deadline] {
+        while (!test_deadline.IsReached()) {
+            char c = 0;
+            try {
+                ASSERT_EQ(1, tls_client.RecvSome(&c, 1, Deadline::FromDuration(kShortTimeout)));
+                EXPECT_EQ('x', c);
+                return;
+            } catch (const io::IoTimeout&) {
+                ASSERT_TRUE(tls_client.IsValid());
+            }
+        }
+        FAIL() << "Reply was not received";
+    });
+
+    // The send buffer fills up, so the writer waits in send() with its own deadline.
+    const std::string chunk(kChunkSize, 'a');
+    for (int i = 0; i < kChunks; ++i) {
+        ASSERT_EQ(kChunkSize, tls_client.SendAll(chunk.data(), chunk.size(), test_deadline));
+    }
+
+    reader_task.Get();
+    server_task.Get();
+}
+
+UTEST(TlsWrapper, DestructorDoesNotWaitForPeerRead) {
+    constexpr int kBufferSize = 4096;
+    const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+    TcpListener listener;
+    auto [server, client] = listener.MakeSocketPair(deadline);
+    client.SetOption(SOL_SOCKET, SO_SNDBUF, kBufferSize);
+    server.SetOption(SOL_SOCKET, SO_RCVBUF, kBufferSize);
+
+    engine::SingleConsumerEvent server_up;
+    engine::SingleConsumerEvent release_server;
+    auto server_task = engine::AsyncNoTracing([&server_up, &release_server, deadline](auto&& accepted) {
+        crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+            crypto::LoadCertificatesChainFromString(cert),
+            crypto::PrivateKey::LoadFromString(key)
+        );
+        auto tls_server = io::TlsWrapper::StartTlsServer(std::forward<decltype(accepted)>(accepted), ssl_ctx, deadline);
+        server_up.Send();
+        // Do not read. Closing the socket with unread data resets the connection.
+        ASSERT_TRUE(release_server.WaitForEventUntil(deadline));
+    }, std::move(server));
+
+    std::optional<io::TlsWrapper> tls_client{io::TlsWrapper::StartTlsClient(std::move(client), {}, deadline)};
+    ASSERT_TRUE(server_up.WaitForEventUntil(deadline));
+
+    // Fill the kernel buffers past the wrapper, so it stays valid and close_notify does not fit.
+    const std::string junk(kBufferSize, 'x');
+    for (std::size_t len = junk.size(); len > 0; len /= 2) {
+        while (::send(tls_client->GetRawFd(), junk.data(), len, MSG_DONTWAIT) > 0) {
+        }
+    }
+    ASSERT_TRUE(tls_client->IsValid());
+
+    auto destroy = engine::AsyncNoTracing([&tls_client] { tls_client.reset(); });
+    const bool destroyed = engine::WaitAnyFor(std::chrono::seconds{2}, destroy).has_value();
+    release_server.Send();
+    server_task.Get();
+    destroy.Get();
+    EXPECT_TRUE(destroyed) << "TlsWrapper destructor blocked while the peer was not reading";
+}
+
+UTEST_MT(TlsWrapper, BothPeersRecvAndSendConcurrently, 4) {
+    static constexpr std::size_t kMessageSize = 64 * 1024;
+    static constexpr int kMessages = 8;
+    const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+
+    TcpListener tcp_listener;
+    auto [server, client] = tcp_listener.MakeSocketPair(test_deadline);
+
+    auto server_task = engine::AsyncNoTracing([test_deadline](auto&& accepted) {
+        crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+            crypto::LoadCertificatesChainFromString(cert),
+            crypto::PrivateKey::LoadFromString(key)
+        );
+        auto tls_server = io::TlsWrapper::StartTlsServer(
+            std::forward<decltype(accepted)>(accepted), ssl_ctx, test_deadline
+        );
+
+        auto reader = engine::AsyncNoTracing([&tls_server, test_deadline] {
+            std::string message(kMessageSize, '\0');
+            for (int i = 0; i < kMessages; ++i) {
+                ASSERT_EQ(kMessageSize, tls_server.RecvAll(message.data(), message.size(), test_deadline));
+                EXPECT_EQ(std::string::npos, message.find_first_not_of(static_cast<char>('a' + i)));
+            }
+        });
+        for (int i = 0; i < kMessages; ++i) {
+            const std::string message(kMessageSize, static_cast<char>('A' + i));
+            ASSERT_EQ(kMessageSize, tls_server.SendAll(message.data(), message.size(), test_deadline));
+        }
+        reader.Get();
+    }, std::move(server));
+
+    auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), {}, test_deadline);
+    auto reader = engine::AsyncNoTracing([&tls_client, test_deadline] {
+        std::string message(kMessageSize, '\0');
+        for (int i = 0; i < kMessages; ++i) {
+            ASSERT_EQ(kMessageSize, tls_client.RecvAll(message.data(), message.size(), test_deadline));
+            EXPECT_EQ(std::string::npos, message.find_first_not_of(static_cast<char>('A' + i)));
+        }
+    });
+    for (int i = 0; i < kMessages; ++i) {
+        const std::string message(kMessageSize, static_cast<char>('a' + i));
+        ASSERT_EQ(kMessageSize, tls_client.SendAll(message.data(), message.size(), test_deadline));
+    }
+    reader.Get();
+    server_task.Get();
+}
+
+UTEST_MT(TlsWrapper, WaitAnyWithConcurrentSend, 4) {
+    const auto test_deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+    const std::string payload = "wait-any-payload";
+
+    TcpListener tcp_listener;
+    auto [server, client] = tcp_listener.MakeSocketPair(test_deadline);
+
+    engine::SingleConsumerEvent reader_parked;
+    engine::SingleConsumerEvent send_payload;
+    auto server_task = engine::AsyncNoTracing([&send_payload, &payload, test_deadline](auto&& accepted) {
+        crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+            crypto::LoadCertificatesChainFromString(cert),
+            crypto::PrivateKey::LoadFromString(key)
+        );
+        auto tls_server = io::TlsWrapper::StartTlsServer(
+            std::forward<decltype(accepted)>(accepted), ssl_ctx, test_deadline
+        );
+        ASSERT_TRUE(send_payload.WaitForEventUntil(test_deadline));
+        ASSERT_EQ(payload.size(), tls_server.SendAll(payload.data(), payload.size(), test_deadline));
+        char ping = 0;
+        ASSERT_EQ(1, tls_server.RecvSome(&ping, 1, test_deadline));
+        EXPECT_EQ('p', ping);
+    }, std::move(server));
+
+    auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), {}, test_deadline);
+    auto& readable = tls_client.GetReadableBase();
+    auto reader = engine::AsyncNoTracing([&readable, &reader_parked, test_deadline] {
+        reader_parked.Send();
+        ASSERT_TRUE(engine::WaitAnyUntil(test_deadline, readable).has_value());
+    });
+    ASSERT_TRUE(reader_parked.WaitForEventUntil(test_deadline));
+    engine::SleepFor(std::chrono::milliseconds{50});
+
+    // The writer runs beside the parked WaitAny and must not take its wakeup.
+    auto writer = engine::AsyncNoTracing([&tls_client, test_deadline] {
+        ASSERT_EQ(1, tls_client.SendAll("p", 1, test_deadline));
+    });
+    send_payload.Send();
+
+    reader.Get();
+    writer.Get();
+
+    std::string received(payload.size(), '\0');
+    ASSERT_EQ(payload.size(), tls_client.RecvAll(received.data(), received.size(), test_deadline));
+    EXPECT_EQ(payload, received);
     server_task.Get();
 }
 

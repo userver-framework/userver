@@ -21,8 +21,8 @@ namespace engine::io {
 
 /// Class for TLS communications over a Socket.
 ///
-/// Not thread safe. E.g. you MAY NOT read and write concurrently from multiple
-/// coroutines.
+/// One reader coroutine and one writer coroutine may run at the same time,
+/// each with its own deadline.
 ///
 /// Usage example:
 /// @snippet core/src/engine/io/tls_wrapper_test.cpp TLS wrapper usage
@@ -142,7 +142,7 @@ private:
 
     class Impl;
     class ReadContextAccessor;
-    constexpr static size_t kSize = 336;
+    constexpr static size_t kSize = 704;
     constexpr static size_t kAlignment = 8;
     utils::FastPimpl<Impl, kSize, kAlignment> impl_;
 };

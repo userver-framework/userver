@@ -1,20 +1,24 @@
 #include <benchmark/benchmark.h>
 
-#include <openssl/opensslv.h>
-#include <sys/socket.h>
+#include <openssl/bio.h>
 
-#include <stdexcept>
+#include <time.h>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
 #include <string>
 #include <vector>
 
-#include <engine/io/tests/net_listener.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/io/socket.hpp>
 #include <userver/engine/io/tls_wrapper.hpp>
 #include <userver/engine/run_standalone.hpp>
 #include <userver/engine/single_consumer_event.hpp>
-#include <userver/logging/log.hpp>
-#include <userver/utils/async.hpp>
+#include <userver/engine/sleep.hpp>
+#include <userver/engine/task/cancel.hpp>
+
+#include <engine/io/tests/net_listener.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -177,5 +181,294 @@ BENCHMARK(TlsWriteAllBuffered)->RangeMultiplier(2)->Range(1 << 6, 1 << 12)->Unit
 }
 
 BENCHMARK(TlsWriteAllDefault)->RangeMultiplier(2)->Range(1 << 6, 1 << 12)->Unit(benchmark::kNanosecond);
+
+// One client coroutine: RecvNoblock, then SendAll. The timer covers both calls.
+// Two client coroutines: a reader stays blocked in RecvSome; the writer calls SendAll.
+// The timer covers SendAll only.
+//
+// range(0) is the payload size in bytes.
+// range(1) is the target send rate. 0 means send as fast as the socket allows.
+// The pacing wait is outside the timer.
+// p50_us / p90_us / p95_us / p99_us are that same latency. achieved_rps is the rate actually sustained.
+enum class DuplexMode { kTryRecvInSender, kReaderBlocked };
+
+int64_t ThreadCpuNs() {
+    struct timespec ts {};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    return static_cast<int64_t>(ts.tv_sec) * 1'000'000'000LL + ts.tv_nsec;
+}
+
+int64_t Percentile(std::vector<int64_t> samples, double p) {
+    if (samples.empty()) {
+        return 0;
+    }
+    std::sort(samples.begin(), samples.end());
+    const auto idx = static_cast<std::size_t>(p * static_cast<double>(samples.size() - 1));
+    return samples[idx];
+}
+
+void RunDuplex(benchmark::State& state, DuplexMode mode) {
+    engine::RunStandalone(4, [&]() {
+        const auto deadline = Deadline::FromDuration(kDeadlineMaxTime);
+        const auto payload_size = static_cast<std::size_t>(state.range(0));
+        const auto target_rps = state.range(1);
+        const auto period = target_rps > 0 ? std::chrono::nanoseconds(1'000'000'000 / target_rps)
+                                            : std::chrono::nanoseconds::zero();
+
+        TcpListener tcp_listener;
+        auto [server, client] = tcp_listener.MakeSocketPair(deadline);
+
+        crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+            crypto::LoadCertificatesChainFromString(cert),
+            crypto::PrivateKey::LoadFromString(key)
+        );
+        auto server_task = engine::AsyncNoTracing(
+            [deadline, &ssl_ctx](auto&& server) {
+                auto tls_server =
+                    io::TlsWrapper::StartTlsServer(std::forward<decltype(server)>(server), ssl_ctx, deadline);
+                std::array<std::byte, 16 * 1024> buf{};
+                while (!engine::current_task::ShouldCancel()) {
+                    try {
+                        if (tls_server.RecvSome(buf.data(), buf.size(), deadline) == 0) {
+                            break;
+                        }
+                    } catch (...) {
+                        if (engine::current_task::ShouldCancel()) {
+                            break;
+                        }
+                        throw;
+                    }
+                }
+            },
+            std::move(server)
+        );
+
+        auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), {}, deadline);
+        const std::string payload(payload_size, 'x');
+
+        engine::TaskWithResult<void> reader;
+        if (mode == DuplexMode::kReaderBlocked) {
+            reader = engine::AsyncNoTracing([&tls_client, deadline] {
+                std::array<std::byte, 256> buf{};
+                while (!engine::current_task::ShouldCancel()) {
+                    try {
+                        if (tls_client.RecvSome(buf.data(), buf.size(), deadline) == 0) {
+                            break;
+                        }
+                    } catch (...) {
+                        if (engine::current_task::ShouldCancel()) {
+                            break;
+                        }
+                        throw;
+                    }
+                }
+            });
+        }
+
+        std::array<std::byte, 1> scratch{};
+        std::vector<int64_t> samples;
+        samples.reserve(static_cast<std::size_t>(state.max_iterations));
+        int64_t cpu_ns = 0;
+        int64_t over_period = 0;
+        const auto wall0 = std::chrono::steady_clock::now();
+        auto next = wall0;
+        for ([[maybe_unused]] auto _ : state) {
+            if (target_rps > 0) {
+                const auto wait_from = std::chrono::steady_clock::now();
+                if (wait_from + std::chrono::microseconds(200) < next) {
+                    engine::SleepUntil(next - std::chrono::microseconds(100));
+                }
+                while (std::chrono::steady_clock::now() < next) {
+                }
+                next += period;
+            }
+
+            const auto cpu0 = ThreadCpuNs();
+            const auto t0 = std::chrono::steady_clock::now();
+            if (mode == DuplexMode::kTryRecvInSender) {
+                benchmark::DoNotOptimize(tls_client.RecvNoblock(scratch.data(), scratch.size()));
+            }
+            const auto sent = tls_client.SendAll(payload.data(), payload.size(), deadline);
+            const auto t1 = std::chrono::steady_clock::now();
+            cpu_ns += ThreadCpuNs() - cpu0;
+            benchmark::DoNotOptimize(sent);
+
+            const auto lat_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+            samples.push_back(lat_ns);
+            if (target_rps > 0 && lat_ns > period.count()) {
+                ++over_period;
+            }
+            state.SetIterationTime(static_cast<double>(lat_ns) / 1e9);
+        }
+        const auto wall_ns =
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - wall0).count();
+
+        state.SetItemsProcessed(state.iterations());
+        state.SetBytesProcessed(state.iterations() * static_cast<std::int64_t>(payload.size()));
+        const auto n = static_cast<double>(samples.size());
+        state.counters["p50_us"] = static_cast<double>(Percentile(samples, 0.50)) / 1e3;
+        state.counters["p90_us"] = static_cast<double>(Percentile(samples, 0.90)) / 1e3;
+        state.counters["p95_us"] = static_cast<double>(Percentile(samples, 0.95)) / 1e3;
+        state.counters["p99_us"] = static_cast<double>(Percentile(samples, 0.99)) / 1e3;
+        state.counters["cpu_us"] = n > 0 ? static_cast<double>(cpu_ns) / 1e3 / n : 0;
+        state.counters["achieved_rps"] = wall_ns > 0 ? n * 1e9 / static_cast<double>(wall_ns) : 0;
+        state.counters["over_period_pct"] = n > 0 ? 100.0 * static_cast<double>(over_period) / n : 0;
+
+        if (reader.IsValid()) {
+            reader.RequestCancel();
+            reader.Get();
+        }
+        {
+            auto raw_client = tls_client.StopTls(deadline);
+            raw_client.Close();
+        }
+        server_task.RequestCancel();
+        try {
+            server_task.Get();
+        } catch (const engine::TaskCancelledException&) {
+        }
+    });
+}
+
+void TlsTryRecv(benchmark::State& state) { RunDuplex(state, DuplexMode::kTryRecvInSender); }
+
+void TlsFullDuplex(benchmark::State& state) { RunDuplex(state, DuplexMode::kReaderBlocked); }
+
+BENCHMARK(TlsTryRecv)
+    ->ArgsProduct({
+        {64, 1024, 16384, 65536},
+        {0, 500, 2000, 10000},
+    })
+    ->Iterations(400)
+    ->UseManualTime()
+    ->Unit(benchmark::kMicrosecond);
+
+BENCHMARK(TlsFullDuplex)
+    ->ArgsProduct({
+        {64, 1024, 16384, 65536},
+        {0, 500, 2000, 10000},
+    })
+    ->Iterations(400)
+    ->UseManualTime()
+    ->Unit(benchmark::kMicrosecond);
+
+// Socket pair is already open, then both
+// sides run StartTls*. That includes BIO creation (socket BIO on release,
+// BIO pair on the current wrapper) and the handshake.
+void TlsSetup(benchmark::State& state) {
+    engine::RunStandalone(2, [&]() {
+        const auto deadline = Deadline::FromDuration(kDeadlineMaxTime);
+        crypto::SslCtx ssl_ctx = crypto::SslCtx::CreateServerTlsContext(
+            crypto::LoadCertificatesChainFromString(cert),
+            crypto::PrivateKey::LoadFromString(key)
+        );
+
+        std::vector<int64_t> samples;
+        samples.reserve(static_cast<std::size_t>(state.max_iterations));
+
+        for ([[maybe_unused]] auto _ : state) {
+            TcpListener tcp_listener;
+            auto [server, client] = tcp_listener.MakeSocketPair(deadline);
+
+            engine::SingleConsumerEvent go;
+            engine::SingleConsumerEvent server_ready;
+            engine::SingleConsumerEvent release_server;
+
+            auto server_task = engine::AsyncNoTracing(
+                [&ssl_ctx, &go, &server_ready, &release_server, deadline](auto&& accepted) {
+                    if (!go.WaitForEvent()) {
+                        return;
+                    }
+                    auto tls_server = io::TlsWrapper::StartTlsServer(
+                        std::forward<decltype(accepted)>(accepted), ssl_ctx, deadline
+                    );
+                    server_ready.Send();
+                    if (!release_server.WaitForEvent()) {
+                        return;
+                    }
+                    auto raw = tls_server.StopTls(deadline);
+                    raw.Close();
+                },
+                std::move(server)
+            );
+
+            const auto t0 = std::chrono::steady_clock::now();
+            go.Send();
+            auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), {}, deadline);
+            const auto t1 = std::chrono::steady_clock::now();
+
+            const auto lat_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(t1 - t0).count();
+            samples.push_back(lat_ns);
+            state.SetIterationTime(static_cast<double>(lat_ns) / 1e9);
+
+            if (!server_ready.WaitForEvent()) {
+                server_task.RequestCancel();
+                server_task.Get();
+                return;
+            }
+            release_server.Send();
+            auto raw_client = tls_client.StopTls(deadline);
+            raw_client.Close();
+            server_task.Get();
+        }
+
+        const auto n = static_cast<double>(samples.size());
+        state.counters["p50_us"] = n > 0 ? static_cast<double>(Percentile(samples, 0.50)) / 1e3 : 0;
+        state.counters["p90_us"] = n > 0 ? static_cast<double>(Percentile(samples, 0.90)) / 1e3 : 0;
+        state.counters["p95_us"] = n > 0 ? static_cast<double>(Percentile(samples, 0.95)) / 1e3 : 0;
+        state.counters["p99_us"] = n > 0 ? static_cast<double>(Percentile(samples, 0.99)) / 1e3 : 0;
+        state.SetItemsProcessed(state.iterations());
+    });
+}
+
+BENCHMARK(TlsSetup)->Iterations(200)->UseManualTime()->Unit(benchmark::kMicrosecond);
+
+int BenchBioWrite(BIO*, const char*, size_t, size_t* written) noexcept {
+    *written = 0;
+    return 0;
+}
+
+int BenchBioRead(BIO*, char*, size_t, size_t* read) noexcept {
+    *read = 0;
+    return 0;
+}
+
+// range 0: one BIO_new of a socket-style method (release SetUp, per connection).
+// range 1: BIO_new_bio_pair with the same 17 KiB buffers as TlsWrapper.
+void BioCreate(benchmark::State& state) {
+    const bool pair = state.range(0) == 1;
+    const BIO_METHOD* method = nullptr;
+    if (!pair) {
+        static BIO_METHOD* storage = nullptr;
+        if (storage == nullptr) {
+            storage = BIO_meth_new(BIO_get_new_index(), "bench-socket");
+            BIO_meth_set_write_ex(storage, &BenchBioWrite);
+            BIO_meth_set_read_ex(storage, &BenchBioRead);
+        }
+        method = storage;
+    }
+
+    for ([[maybe_unused]] auto _ : state) {
+        if (pair) {
+            BIO* internal = nullptr;
+            BIO* external = nullptr;
+            if (1 != BIO_new_bio_pair(&internal, 17 * 1024, &external, 17 * 1024)) {
+                state.SkipWithError("BIO_new_bio_pair failed");
+                return;
+            }
+            BIO_free(internal);
+            BIO_free(external);
+        } else {
+            BIO* bio = BIO_new(method);
+            if (bio == nullptr) {
+                state.SkipWithError("BIO_new failed");
+                return;
+            }
+            BIO_free(bio);
+        }
+    }
+}
+
+BENCHMARK(BioCreate)->Arg(0)->Arg(1)->Unit(benchmark::kNanosecond);
 
 USERVER_NAMESPACE_END
