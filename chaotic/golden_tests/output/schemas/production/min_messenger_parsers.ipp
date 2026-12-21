@@ -16,7 +16,7 @@
 namespace ns {
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1CurrentUser_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("token")
         .Case("login")
         .Case("name")
@@ -51,7 +51,7 @@ V1CurrentUser Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1ChannelMessage_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
         .Case("id")
         .Case("timestamp")
@@ -90,7 +90,7 @@ V1ChannelMessage Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1ChannelMessageByTimestampRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("channel_id")
         .Case("from")
         .Case("to")
@@ -125,7 +125,7 @@ V1ChannelMessageByTimestampRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1ChannelMessageByTimestampResponse_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("messages")
     ;
 };
@@ -152,7 +152,7 @@ V1ChannelMessageByTimestampResponse Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1ChannelMessageNewRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
         .Case("channel_id")
         .Case("message")
@@ -187,7 +187,7 @@ V1ChannelMessageNewRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1ChannelMessageNewResponse_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("message_id")
     ;
 };
@@ -214,7 +214,7 @@ V1ChannelMessageNewResponse Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1ChannelNotificationListRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
         .Case("channel_id")
     ;
@@ -245,7 +245,7 @@ V1ChannelNotificationListRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1ChannelNotificationListResponse_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("notifications")
     ;
 };
@@ -272,7 +272,7 @@ V1ChannelNotificationListResponse Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1ChannelNotificationNewRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
         .Case("channel_id")
         .Case("message_id")
@@ -311,7 +311,7 @@ V1ChannelNotificationNewRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1ChannelNotificationNewResponse_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
     ;
 };
 
@@ -334,12 +334,12 @@ V1ChannelNotificationNewResponse Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1Error__Details_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
     ;
 };
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1Error_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("code")
         .Case("message")
         .Case("details")
@@ -393,7 +393,7 @@ V1Error Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1File_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("login")
         .Case("filename")
         .Case("content")
@@ -428,7 +428,7 @@ V1File Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1FileByUriRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
         .Case("uri")
     ;
@@ -459,7 +459,7 @@ V1FileByUriRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1FileNewResponse_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
         .Case("uri")
     ;
@@ -490,7 +490,7 @@ V1FileNewResponse Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__V1LikeTriggerRequest__Animation_Mapping = [](auto selector) {
-    return selector().template Type<V1LikeTriggerRequest::Animation, std::string_view>()
+    return selector().template Type<V1LikeTriggerRequest::Animation, USERVER_NAMESPACE::utils::StringLiteral>()
         .Case(V1LikeTriggerRequest::Animation::kLike, "like")
         .Case(V1LikeTriggerRequest::Animation::kDislike, "dislike")
         .Case(V1LikeTriggerRequest::Animation::kHeart, "heart")
@@ -502,7 +502,7 @@ constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__V1LikeTriggerRequest__An
 };
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1LikeTriggerRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
         .Case("idempotency_token")
         .Case("channel_id")
@@ -558,7 +558,7 @@ V1LikeTriggerRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1UserAuthorizationRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("login")
         .Case("password")
     ;
@@ -589,7 +589,7 @@ V1UserAuthorizationRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1UserAuthorizationResponse_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
     ;
 };
@@ -616,7 +616,7 @@ V1UserAuthorizationResponse Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1UserRegistrationRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("login")
         .Case("name")
         .Case("email")
@@ -659,7 +659,7 @@ V1UserRegistrationRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1UserStatus_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
     ;
 };
 
@@ -683,7 +683,7 @@ V1UserStatus Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1UserStatusByLoginRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
         .Case("login")
     ;
@@ -714,7 +714,7 @@ V1UserStatusByLoginRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1UserStatusByLoginResponse_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("status")
     ;
 };
@@ -741,7 +741,7 @@ V1UserStatusByLoginResponse Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1UserStatusUpdateRequest_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("current_user")
         .Case("status")
     ;
@@ -772,7 +772,7 @@ V1UserStatusUpdateRequest Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__V1UserStatusUpdateResponse_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
     ;
 };
 

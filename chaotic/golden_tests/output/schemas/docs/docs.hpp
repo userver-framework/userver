@@ -154,7 +154,7 @@ using PetCount = std::int64_t;
 static constexpr auto kPetCountSizeMinimum = 0;
 using PetCountSize = std::int64_t;
 
-static constexpr std::string_view kPetNamesAPattern = R"--(\w+)--";
+static constexpr USERVER_NAMESPACE::utils::StringLiteral kPetNamesAPattern = R"--(\w+)--";
 using PetNames = std::vector<std::string>;
 
 struct Rectangle {
@@ -204,7 +204,7 @@ void WriteToStream(
     "kind",
     USERVER_NAMESPACE::utils::TrivialSet(
         [](auto selector) {
-            return selector().template Type<std::string_view>()
+            return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
                 .Case("circle")
                 .Case("rectangle")
             ;

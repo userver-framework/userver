@@ -44,6 +44,8 @@ std::string ToJsonString(const String& value) {
 bool operator==(const String & lhs,const String & rhs) {
     return true
         && lhs.foo == rhs.foo
+        && lhs.with_default == rhs.with_default
+        && lhs.duration_with_default == rhs.duration_with_default
     ;
 }
 
@@ -84,6 +86,8 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     if (value.foo) {
         vb.EmplaceNocheck("foo", *value.foo);
     }
+    vb.EmplaceNocheck("with-default", value.with_default);
+    vb["duration-with-default"] = USERVER_NAMESPACE::chaotic::WithType<USERVER_NAMESPACE::chaotic::Primitive<std::string>, std::chrono::milliseconds>{ value.duration_with_default };
 
     return vb.ExtractValue();
 }
@@ -103,6 +107,18 @@ void WriteToStream(
         sw.Key("foo");
         WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<std::string>{
             *value.foo
+        }, sw);
+    }
+    if (hide_field_name != "with-default") {
+        sw.Key("with-default");
+        WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<std::string>{
+            value.with_default
+        }, sw);
+    }
+    if (hide_field_name != "duration-with-default") {
+        sw.Key("duration-with-default");
+        WriteToStream(USERVER_NAMESPACE::chaotic::WithType<USERVER_NAMESPACE::chaotic::Primitive<std::string>, std::chrono::milliseconds>{
+            value.duration_with_default
         }, sw);
     }
 }

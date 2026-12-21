@@ -6,6 +6,7 @@
 #include <userver/chaotic/with_type.hpp>
 #include <userver/formats/json/inline.hpp>
 #include <userver/formats/json/value_builder.hpp>
+#include <userver/utils/string_literal.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -118,7 +119,7 @@ TEST(Primitive, StringMinMaxLength) {
     );
 }
 
-static constexpr std::string_view kPattern = "fo.*";
+static constexpr utils::StringLiteral kPattern = "fo.*";
 
 TEST(Primitive, StringPattern) {
     auto local_json = formats::json::MakeObject("1", "foo", "2", "bar");

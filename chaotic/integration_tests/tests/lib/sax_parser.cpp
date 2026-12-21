@@ -11,6 +11,7 @@
 #include <userver/formats/json/inline.hpp>
 #include <userver/formats/json/parser/int_parser.hpp>
 #include <userver/formats/json/parser/typed_parser.hpp>
+#include <userver/utils/string_literal.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -88,7 +89,7 @@ TEST(SaxParser, String)
 }
 
 TEST(SaxParser, StringPattern) {
-    static constexpr std::string_view kPatternFooStar = "foo.*";
+    static constexpr utils::StringLiteral kPatternFooStar = "foo.*";
 
     using Parser = sax::Parser<chaotic::Primitive<std::string, chaotic::Pattern<kPatternFooStar>>>;
     auto input = "\"not matching\"";
@@ -222,7 +223,7 @@ constexpr utils::StringLiteral kField = "field";
 constexpr utils::StringLiteral kData = "data";
 constexpr utils::StringLiteral kOk = "ok";
 
-constexpr std::string_view kDataDefault = "foo";
+constexpr utils::StringLiteral kDataDefault = "foo";
 
 TEST(SaxParser, DirectlyInitializesHandWrittenObjectAfterValidatingFields) {
     static int default_initializations = 0;
@@ -254,7 +255,7 @@ TEST(SaxParser, DirectlyInitializesHandWrittenObjectAfterValidatingFields) {
 
 TEST(SaxParser, ObjectUnknownIgnore)
 {
-    using DataMode = chaotic::Defaulted<std::string, std::string_view, kDataDefault>;
+    using DataMode = chaotic::Defaulted<std::string, utils::StringLiteral, kDataDefault>;
     static_assert(chaotic::IsDefaulted<DataMode>::value);
     using Parser = sax::Parser<chaotic::Object<
         X,
@@ -284,7 +285,7 @@ using DefaultedDataObject = chaotic::Object<
     chaotic::UnknownFields::Ignore,
     chaotic::Field<X, chaotic::Required<int>, &X::field, kField>,
     chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>,
-    chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>>;
+    chaotic::Field<X, chaotic::Defaulted<std::string, utils::StringLiteral, kDataDefault>, &X::data, kData>>;
 
 TEST(SaxParser, ObjectDefaultedPresent)
 {
@@ -317,7 +318,7 @@ namespace {
 
 std::string GetDefaultData() { return "default"; }
 
-const std::string_view& GetDefaultDataView() { return kDataDefault; }
+const utils::StringLiteral& GetDefaultDataView() { return kDataDefault; }
 
 }  // namespace
 
@@ -336,7 +337,7 @@ TEST(SaxParser, DefaultGetterReturningValue)
 TEST(SaxParser, DefaultGetterReturningReference) {
     using Mode = chaotic::DefaultedLazy<std::string, GetDefaultDataView>;
     static_assert(chaotic::IsDefaulted<Mode>::value);
-    static_assert(std::is_same_v<decltype(Mode::GetDefaultValue()), const std::string_view&>);
+    static_assert(std::is_same_v<decltype(Mode::GetDefaultValue()), const utils::StringLiteral&>);
     EXPECT_EQ(&Mode::GetDefaultValue(), &kDataDefault);
 }
 
@@ -347,7 +348,7 @@ TEST(SaxParser, ObjectUnknownStore)
         chaotic::UnknownFields::StoreJson,
         chaotic::Field<X, chaotic::Required<int>, &X::field, kField>,
         chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>,
-        chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>>>;
+        chaotic::Field<X, chaotic::Defaulted<std::string, utils::StringLiteral, kDataDefault>, &X::data, kData>>>;
 
     auto input = R"({"field": 12, "foo": 42, "bar": false})";
     auto result = formats::json::parser::ParseToType<X, Parser>(input);
@@ -361,7 +362,7 @@ TEST(SaxParser, ObjectUnknownError)
         chaotic::UnknownFields::Forbid,
         chaotic::Field<X, chaotic::Required<int>, &X::field, kField>,
         chaotic::Field<X, chaotic::Optional<bool>, &X::ok, kOk>,
-        chaotic::Field<X, chaotic::Defaulted<std::string, std::string_view, kDataDefault>, &X::data, kData>>>;
+        chaotic::Field<X, chaotic::Defaulted<std::string, utils::StringLiteral, kDataDefault>, &X::data, kData>>>;
 
     auto input = R"({"field": 12, "unknown": 42})";
     UEXPECT_THROW((formats::json::parser::ParseToType<X, Parser>(input)), formats::json::parser::ParseError);
@@ -379,7 +380,7 @@ TEST(SaxParser, ObjectDefaultsPreserveSuppliedStringsAcrossArrayElements) {
         chaotic::Field<DefaultedObject, chaotic::Required<int>, &DefaultedObject::field, kField>,
         chaotic::Field<
             DefaultedObject,
-            chaotic::Defaulted<std::string, std::string_view, kDataDefault>,
+            chaotic::Defaulted<std::string, utils::StringLiteral, kDataDefault>,
             &DefaultedObject::data,
             kData>>;
     using Parser = sax::Parser<chaotic::Array<Object, std::vector<DefaultedObject>>>;

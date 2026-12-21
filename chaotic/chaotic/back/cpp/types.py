@@ -737,7 +737,7 @@ class CppStructField:
             cpp_type = default.rsplit('::', 1)[0]
             return cpp_type
         elif isinstance(default, str):
-            return 'std::string_view'
+            return 'USERVER_NAMESPACE::utils::StringLiteral'
         elif isinstance(default, bool):
             return 'bool'
         elif isinstance(default, float):
@@ -766,8 +766,7 @@ class CppStructField:
         if isinstance(default, int):
             return f'std::int64_t{{{default}}}'
         elif isinstance(default, str) and default.startswith('"'):
-            # TODO: return f'USERVER_NAMESPACE::utils::StringLiteral{{{default}}}'
-            return f'std::string_view{{{default}}}'
+            return f'USERVER_NAMESPACE::utils::StringLiteral{{{default}}}'
         else:
             return f'{default}'
 
@@ -777,7 +776,9 @@ class CppStructField:
             return default
 
         if self.schema.user_cpp_type:
-            if isinstance(default, str):
+            if isinstance(default, str) and default.startswith('"'):
+                default = f'USERVER_NAMESPACE::utils::StringLiteral{{{default}}}'
+            elif isinstance(default, str):
                 default = f'std::string_view({default})'
             elif isinstance(default, int):
                 default = f'{default}LL'

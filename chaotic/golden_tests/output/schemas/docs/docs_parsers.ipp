@@ -19,7 +19,7 @@
 namespace ns {
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__Circle_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("kind")
         .Case("radius")
     ;
@@ -51,7 +51,7 @@ Circle Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__Object_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("foo")
         .Case("bar")
     ;
@@ -82,7 +82,7 @@ Object Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__ObjectCpp_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("some-hyphenated-key")
     ;
 };
@@ -109,7 +109,7 @@ ObjectCpp Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__Rectangle_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("kind")
         .Case("width")
         .Case("height")
@@ -145,7 +145,7 @@ Rectangle Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Status_Mapping = [](auto selector) {
-    return selector().template Type<Status, std::string_view>()
+    return selector().template Type<Status, USERVER_NAMESPACE::utils::StringLiteral>()
         .Case(Status::kPending, "pending")
         .Case(Status::kRunning, "running")
         .Case(Status::kDone, "done")
@@ -166,7 +166,7 @@ Status Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__TreeNode_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("data")
         .Case("left")
         .Case("right")

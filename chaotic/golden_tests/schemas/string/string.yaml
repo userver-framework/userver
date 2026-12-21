@@ -6,3 +6,10 @@ components:
             properties:
                 foo:
                     type: string
+                with-default:
+                    type: string
+                    default: example
+                duration-with-default:
+                    type: string
+                    x-usrv-cpp-type: std::chrono::milliseconds
+                    default: 12ms

@@ -16,7 +16,7 @@
       {% if type.extra_type or cpp_struct_is_strict_parsing(type) %}
         {#- additionalProperties -#}
         constexpr {{ userver }}::utils::TrivialSet k{{type.cpp_global_struct_field_name()}}_PropertiesNames = [](auto selector) {
-            return selector().template Type<std::string_view>()
+            return selector().template Type<{{ userver }}::utils::StringLiteral>()
               {% for fname in type.fields %}
                 .Case("{{ fname }}")
               {% endfor %}
@@ -33,7 +33,7 @@
         };
     {% elif type.get_py_type() == 'CppStringEnum' %}
         constexpr {{ userver }}::utils::TrivialBiMap k{{ type.cpp_global_struct_field_name() }}_Mapping = [](auto selector) {
-            return selector().template Type<{{ shortest_cpp_name(type) }}, std::string_view>()
+            return selector().template Type<{{ shortest_cpp_name(type) }}, {{ userver }}::utils::StringLiteral>()
               {% for item in type.enums %}
                 .Case({{ shortest_cpp_name(type) }}::{{ item.cpp_name }}, "{{ item.raw_name }}")
               {% endfor %}
@@ -146,7 +146,7 @@
         {
           {% if type.has_nested_additional_properties() %}
             constexpr {{ userver }}::utils::TrivialSet kPropertiesNames = [](auto selector) {
-                return selector().template Type<std::string_view>()
+                return selector().template Type<{{ userver }}::utils::StringLiteral>()
                   {% for parent in type.parents_dereferenced() if parent.get_py_type() == 'CppStruct' %}
                     {% for property_name in parent.fields.keys() %}
                     .Case("{{ property_name }}")

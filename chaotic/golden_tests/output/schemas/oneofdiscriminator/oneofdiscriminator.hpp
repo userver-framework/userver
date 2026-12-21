@@ -236,7 +236,7 @@ struct OneOfDiscriminator {
         "type",
         USERVER_NAMESPACE::utils::TrivialSet(
             [](auto selector) {
-                return selector().template Type<std::string_view>()
+                return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
                     .Case("aaa")
                     .Case("bbb")
                 ;

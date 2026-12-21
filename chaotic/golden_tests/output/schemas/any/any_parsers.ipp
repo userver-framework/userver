@@ -12,7 +12,7 @@
 namespace ns {
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__ObjectWithRawJsonField_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("inner_object")
     ;
 };
@@ -39,7 +39,7 @@ ObjectWithRawJsonField Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__WithAnyField_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("payload")
     ;
 };

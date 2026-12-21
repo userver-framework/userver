@@ -14,19 +14,19 @@
 namespace ns {
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__AllOf__Foo__P0_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("foo")
     ;
 };
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__AllOf__Foo__P1_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("bar")
     ;
 };
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__AllOf_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("foo")
     ;
 };
@@ -81,7 +81,7 @@ AllOf::Foo Parse(
     USERVER_NAMESPACE::formats::parse::To<AllOf::Foo>)
 {
     constexpr USERVER_NAMESPACE::utils::TrivialSet kPropertiesNames = [](auto selector) {
-        return selector().template Type<std::string_view>()
+        return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
             .Case("foo")
             .Case("bar")
         ;

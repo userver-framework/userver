@@ -14,7 +14,7 @@
 namespace ns {
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__A_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("type")
         .Case("a_prop")
     ;
@@ -46,7 +46,7 @@ A Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__B_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("type")
         .Case("b_prop")
     ;
@@ -78,7 +78,7 @@ B Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__C_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("version")
     ;
 };
@@ -105,7 +105,7 @@ C Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__D_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("version")
     ;
 };
@@ -132,7 +132,7 @@ D Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__IntegerOneOfDiscriminator_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("foo")
     ;
 };
@@ -159,7 +159,7 @@ IntegerOneOfDiscriminator Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__OneOfDiscriminator_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("foo")
     ;
 };

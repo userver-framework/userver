@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <userver/chaotic/io/std/chrono/milliseconds.hpp>
 #include <userver/chaotic/object.hpp>
 
 #include <userver/chaotic/type_bundle_hpp.hpp>
@@ -11,7 +12,12 @@
 namespace ns {
 
 struct String {
+    static constexpr auto kFieldDefaultwith_default = USERVER_NAMESPACE::utils::StringLiteral{"example"};
+    static constexpr auto kFieldDefaultduration_with_default = USERVER_NAMESPACE::utils::StringLiteral{"12ms"};
+
     std::optional<std::string> foo{};
+    std::string with_default{"example"};
+    std::chrono::milliseconds duration_with_default{USERVER_NAMESPACE::chaotic::ConvertTo<std::chrono::milliseconds>(USERVER_NAMESPACE::utils::StringLiteral{"12ms"})};
 };
 
 bool operator==(const String & lhs,const String & rhs);

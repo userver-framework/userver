@@ -20,6 +20,7 @@
 #include <userver/utils/constexpr_indices.hpp>
 #include <userver/utils/meta.hpp>
 #include <userver/utils/overloaded.hpp>
+#include <userver/utils/string_literal.hpp>
 #include <userver/utils/trivial_map.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -315,7 +316,7 @@ private:
         return {&FieldSubparser::HandleKey<Idx, Field>...};
     }
 
-    static constexpr std::string_view kKeys[] = {Field::Name...};
+    static constexpr utils::StringLiteral kKeys[] = {Field::Name...};
     static constexpr auto kKeyHandlers = MakeHandlers(std::make_index_sequence<Count>{});
     static constexpr utils::TrivialBiMap kKeyHandlersMap = utils::MakeTrivialBiMap<kKeys, kKeyHandlers>();
 };

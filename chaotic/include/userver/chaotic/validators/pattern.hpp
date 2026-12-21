@@ -4,12 +4,13 @@
 #include <string_view>
 
 #include <userver/utils/regex.hpp>
+#include <userver/utils/string_literal.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
 namespace chaotic {
 
-template <const std::string_view& Regex>
+template <const utils::StringLiteral& Regex>
 struct Pattern final {
     static const utils::regex kRegex;
 
@@ -21,7 +22,7 @@ struct Pattern final {
     }
 };
 
-template <const std::string_view& Regex>
+template <const utils::StringLiteral& Regex>
 inline const utils::regex Pattern<Regex>::kRegex{Regex};
 
 }  // namespace chaotic

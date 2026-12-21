@@ -34,7 +34,7 @@ PoolSettings Parse(
 }
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__dynamic_config__connection_pool_settings__VariableTypeRaw_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("__default__")
     ;
 };

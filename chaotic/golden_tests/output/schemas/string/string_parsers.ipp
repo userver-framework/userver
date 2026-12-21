@@ -13,8 +13,10 @@
 namespace ns {
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__String_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("foo")
+        .Case("with-default")
+        .Case("duration-with-default")
     ;
 };
 
@@ -30,6 +32,12 @@ String Parse(
         .foo = value["foo"].template As<
             std::optional<USERVER_NAMESPACE::chaotic::Primitive<std::string>>
         >(),
+        .with_default = value["with-default"].template As<
+            USERVER_NAMESPACE::chaotic::Primitive<std::string>
+        >("example"),
+        .duration_with_default = value["duration-with-default"].template As<
+            USERVER_NAMESPACE::chaotic::WithType<USERVER_NAMESPACE::chaotic::Primitive<std::string>, std::chrono::milliseconds>
+        >(USERVER_NAMESPACE::chaotic::ConvertTo<std::chrono::milliseconds>(USERVER_NAMESPACE::utils::StringLiteral{"12ms"})),
     };
 
     USERVER_NAMESPACE::chaotic::ValidateNoAdditionalProperties(

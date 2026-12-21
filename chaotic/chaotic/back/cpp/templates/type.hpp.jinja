@@ -136,7 +136,7 @@
             "{{ type.property_name }}",
             {{ userver }}::utils::TrivialSet(
                 [](auto selector) {
-                    return selector().template Type<std::string_view>()
+                    return selector().template Type<{{ userver }}::utils::StringLiteral>()
                       {% for var_name in type.variants %}
                         .Case("{{ var_name }}")
                       {% endfor %}
@@ -186,7 +186,7 @@
         static constexpr auto k{{ type.validators.prefix }}ExclusiveMaximum = {{ type.validators.exclusiveMax }};
     {% endif %}
     {% if type.validators.pattern %}
-        static constexpr std::string_view k{{ type.validators.prefix }}Pattern = R"--({{ type.validators.pattern }})--";
+        static constexpr {{ userver }}::utils::StringLiteral k{{ type.validators.prefix }}Pattern = R"--({{ type.validators.pattern }})--";
     {% endif %}
 {% endmacro %}
 

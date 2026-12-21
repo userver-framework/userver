@@ -14,7 +14,7 @@
 namespace ns {
 
 constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__Foo_Mapping = [](auto selector) {
-    return selector().template Type<Enum::Foo, std::string_view>()
+    return selector().template Type<Enum::Foo, USERVER_NAMESPACE::utils::StringLiteral>()
         .Case(Enum::Foo::kOne, "one")
         .Case(Enum::Foo::kTwo, "two")
         .Case(Enum::Foo::kThree, "three")
@@ -22,7 +22,7 @@ constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__Foo_Mapping = [](a
 };
 
 constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__With_Fallback_Mapping = [](auto selector) {
-    return selector().template Type<Enum::With_Fallback, std::string_view>()
+    return selector().template Type<Enum::With_Fallback, USERVER_NAMESPACE::utils::StringLiteral>()
         .Case(Enum::With_Fallback::kUnknown, "unknown")
         .Case(Enum::With_Fallback::kOne, "one")
         .Case(Enum::With_Fallback::kTwo, "two")
@@ -30,7 +30,7 @@ constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__With_Fallback_Mapp
 };
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__Enum_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("foo")
         .Case("with_fallback")
     ;
