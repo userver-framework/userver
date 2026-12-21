@@ -32,7 +32,9 @@
 #include <userver/engine/io/socket.hpp>
 #include <userver/engine/mutex.hpp>
 #include <userver/engine/single_consumer_event.hpp>
+#include <userver/engine/single_use_event.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/engine/task/current_task.hpp>
 #include <userver/engine/wait_any.hpp>
 #include <userver/utils/fast_scope_guard.hpp>
 
@@ -315,6 +317,8 @@ UTEST(Socket, ReleaseReuse) {
 UTEST(Socket, Closed) {
     io::Socket closed_socket;
     EXPECT_FALSE(closed_socket.IsValid());
+    std::array<std::byte, 1> buffer{};
+    UEXPECT_THROW(static_cast<void>(closed_socket.StartRecv(buffer)), io::IoException);
     EXPECT_EQ(io::kInvalidFd, closed_socket.Fd());
     EXPECT_EQ(io::kInvalidFd, std::move(closed_socket).Release());
 }
@@ -340,6 +344,44 @@ UTEST(Socket, SendAllVector) {
 
     listen_task.Get();
     EXPECT_EQ(bytes_sent, bytes_read);
+}
+
+UTEST(Socket, StartRecvSurvivesAwaiterRemoval) {
+    ASSERT_EQ(engine::current_task::GetWorkerCount(), 1u) << "WaitAny must subscribe to both before response is ready";
+
+    const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+    auto [sender, receiver] = MakeUnixSocketPair();
+    std::array<std::byte, 1> buffer{};
+    auto read = receiver.StartRecv(buffer);
+    engine::SingleUseEvent response;
+    auto handler = engine::AsyncNoTracing([&response] { response.Send(); });
+
+    // Destroy the first WaitAnyContext here to check that RemoveAwaiter leaves the read pending for the next context.
+    ASSERT_EQ(engine::MakeWaitAny(read, response).WaitUntil(deadline), 1u);
+    handler.Get();
+
+    ASSERT_EQ(sender.SendAll("x", 1, deadline), 1u);
+    ASSERT_EQ(engine::MakeWaitAny(read).WaitUntil(deadline), 0u);
+    EXPECT_EQ(read.Get(deadline), 1u);
+    EXPECT_EQ(buffer.front(), std::byte{'x'});
+}
+
+UTEST(Socket, StartRecvTimeoutReleasesBuffer) {
+    const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+    auto [sender, receiver] = MakeUnixSocketPair();
+    std::array<std::byte, 1> buffer{};
+    auto read = receiver.StartRecv(buffer);
+    UEXPECT_THROW(static_cast<void>(read.Get(Deadline::Passed())), io::IoTimeout);
+    ASSERT_EQ(sender.SendAll("x", 1, deadline), 1u);
+    ASSERT_EQ(receiver.RecvSome(buffer.data(), buffer.size(), deadline), 1u);
+    EXPECT_EQ(buffer.front(), std::byte{'x'});
+}
+
+UTEST(Socket, StartRecvEmptyBufferIsReady) {
+    auto [sender, receiver] = MakeUnixSocketPair();
+    auto read = receiver.StartRecv({});
+    ASSERT_EQ(engine::MakeWaitAny(read).WaitUntil(Deadline::Passed()), 0u);
+    EXPECT_EQ(read.Get(), 0u);
 }
 
 UTEST(Socket, WaitAnyRead) {
@@ -492,6 +534,11 @@ UTEST(Socket, Cancel) {
     };
 
     std::vector<char> buf(socket_pair.first.GetOption(SOL_SOCKET, SO_SNDBUF) * kWriteBufferSizeMultiplier);
+    const auto start_recv = [&socket_pair, &buf, test_deadline] {
+        const auto buffer = std::as_writable_bytes(std::span{buf}.first(1));
+        [[maybe_unused]] const auto received = socket_pair.first.StartRecv(buffer).Get(test_deadline);
+    };
+    EXPECT_PRED_FORMAT1(check_is_cancelling, start_recv);
     EXPECT_PRED_FORMAT1(check_is_cancelling, [&] {
         [[maybe_unused]] auto received = socket_pair.first.RecvSome(buf.data(), 1, test_deadline);
     });

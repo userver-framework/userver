@@ -1,65 +1,96 @@
 #include <server/net/http_socket_reader.hpp>
 
-#include <userver/engine/io/tls_wrapper.hpp>
+#include <span>
+#include <utility>
+
 #include <userver/logging/log.hpp>
+#include <userver/utils/assert.hpp>
+#include <userver/utils/fast_scope_guard.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
 namespace server::net {
 
-SocketBufferedReader::SocketBufferedReader(const ConnectionConfig& config, std::string peer_name)
+SocketBufferedReader::SocketBufferedReader(
+    const ConnectionConfig& config,
+    std::string peer_name,
+    engine::io::RwBase& socket
+)
     : keepalive_timeout_(config.keepalive_timeout),
-      peer_name_(std::move(peer_name))
+      peer_name_(std::move(peer_name)),
+      socket_(socket)
 {
     pending_data_.resize(config.in_buffer_size);
 }
 
-bool SocketBufferedReader::TryRead(engine::io::RwBase& peer_socket, int fd) {
+engine::io::RecvOperation& SocketBufferedReader::StartRead() {
+    UASSERT(!IsFull());
+    if (!read_) {
+        const auto buffer = std::as_writable_bytes(std::span{pending_data_});
+        read_.emplace(socket_.StartRecv(buffer.subspan(end_)));
+    }
+    return *read_;
+}
+
+engine::AwaitableToken SocketBufferedReader::GetAwaitableToken() {
+    if (IsFull()) {
+        return engine::MakeReadyAwaitableToken();
+    }
+    return StartRead().GetAwaitableToken();
+}
+
+bool SocketBufferedReader::TryRead(int fd) {
     if (IsFull()) {
         // Buffer is full => force that we read it.
         return true;
     }
-    const auto deadline = engine::Deadline::FromDuration(keepalive_timeout_);
-    // We almost certainly will hit EWOULDBLOCK on the subsequent recv syscall from
-    // peer_socket_.RecvSome, which will fall back to event-loop waiting
-    // for socket to become readable, and then issue another recv syscall,
-    // effectively doing
-    // 1. recv (returns -1)
-    // 2. notify event-loop about read interest
-    // 3. recv (return some data)
-    //
-    // So instead we just do 2. and 3., shaving off a whole recv syscall
-    if (peer_socket.WaitReadable(deadline)) {
-        return DoRead(peer_socket, deadline, fd) > 0;
-    }
-    return false;
+    return DoRead(engine::Deadline::FromDuration(keepalive_timeout_), fd) > 0;
 }
 
-std::size_t SocketBufferedReader::DoRead(engine::io::RwBase& peer_socket, engine::Deadline deadline, int fd) {
+std::size_t SocketBufferedReader::DoRead(engine::Deadline deadline, int fd) {
     UASSERT(!IsFull());
-    const auto count =
-        peer_socket
-            .ReadSome(pending_data_.data() + pending_data_size_, pending_data_.size() - pending_data_size_, deadline);
-    pending_data_size_ += count;
+    const utils::FastScopeGuard clear_read{[this]() noexcept { read_.reset(); }};
+    const auto count = StartRead().Get(deadline);
+    end_ += count;
     if (count > 0) {
-        LOG_TRACE() << "Received " << pending_data_size_ << " byte(s) from " << GetPeerName() << " on fd " << fd;
+        LOG_TRACE() << "Received " << BufferSize() << " byte(s) from " << GetPeerName() << " on fd " << fd;
     } else {
         LOG_TRACE() << "Peer " << GetPeerName() << " on fd " << fd << " closed connection or the connection timed out";
     }
     return count;
 }
 
-std::string_view SocketBufferedReader::PeekAsStringView() const noexcept {
-    return {pending_data_.data(), pending_data_size_};
+void SocketBufferedReader::CancelRead() noexcept {
+    if (read_) {
+        end_ += read_->CancelAndWait();
+        read_.reset();
+    }
 }
 
-void SocketBufferedReader::ResetView() noexcept { pending_data_size_ = 0; }
+std::string SocketBufferedReader::ExtractPendingData() {
+    UASSERT(!read_);
+    pending_data_.resize(end_);
+    pending_data_.erase(0, begin_);
+    ResetView();
+    return std::move(pending_data_);
+}
 
-bool SocketBufferedReader::IsEmpty() const noexcept { return BufferSize() == 0; }
+std::string_view SocketBufferedReader::PeekAsStringView() const noexcept {
+    return {pending_data_.data() + begin_, BufferSize()};
+}
 
-bool SocketBufferedReader::IsFull() const noexcept { return pending_data_size_ == pending_data_.size(); }
+void SocketBufferedReader::ResetView() noexcept {
+    if (!read_) {
+        end_ = 0;
+    }
+    begin_ = end_;
+}
 
-std::size_t SocketBufferedReader::BufferSize() const noexcept { return pending_data_size_; }
+bool SocketBufferedReader::IsEmpty() const noexcept { return begin_ == end_; }
+
+bool SocketBufferedReader::IsFull() const noexcept { return end_ == pending_data_.size(); }
+
+std::size_t SocketBufferedReader::BufferSize() const noexcept { return end_ - begin_; }
 
 const std::string& SocketBufferedReader::GetPeerName() const noexcept { return peer_name_; }
 

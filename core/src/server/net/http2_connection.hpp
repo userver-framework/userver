@@ -48,7 +48,6 @@ public:
     void Process();
 
     std::shared_ptr<http::HttpRequest>& GetFirstHttp1Request();
-    std::unique_ptr<engine::io::RwBase> ExtractSocket() noexcept;
 
 private:
     using RequestTask = engine::TaskWithResult<void>;

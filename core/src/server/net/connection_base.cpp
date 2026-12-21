@@ -1,6 +1,11 @@
 #include <server/net/connection_base.hpp>
 
+#include <memory>
+#include <utility>
+
 #include <userver/engine/impl/handoff_scope.hpp>
+#include <userver/engine/io/prefixed_rw.hpp>
+#include <userver/engine/io/socket.hpp>
 #include <userver/engine/io/tls_wrapper.hpp>
 
 #include <server/http/http_response_impl.hpp>
@@ -35,19 +40,17 @@ ConnectionBase::ConnectionBase(
     Stats& stats
 )
     : stats_(stats),
-      reader_(config, std::move(peer_name)),
       socket_(std::move(socket)),
-      fd_(socket_ ? ResolveFd(*socket_) : -2),
+      reader_(config, std::move(peer_name), GetSocket()),
+      fd_(ResolveFd(GetSocket())),
       config_(config),
       request_handler_(request_handler)
-{
-    UASSERT(socket_);
-}
+{}
 
 bool ConnectionBase::TryParseRequests(request::RequestParser& parser) noexcept {
     try {
         if (is_accepting_requests_) {
-            if (reader_.IsEmpty() && !reader_.TryRead(GetSocket(), GetFd())) {
+            if (reader_.IsEmpty() && !reader_.TryRead(GetFd())) {
                 // RFC7230 does not specify rules for connections half-closed from
                 // client side. However, section 6 tells us that in most cases
                 // connections are closed after sending/receiving the last response.
@@ -100,7 +103,13 @@ engine::io::RwBase& ConnectionBase::GetSocket() noexcept {
     return *socket_;
 }
 
-std::unique_ptr<engine::io::RwBase> ConnectionBase::ExtractSocket() noexcept { return std::move(socket_); }
+std::unique_ptr<engine::io::RwBase> ConnectionBase::ExtractSocket() {
+    reader_.CancelRead();
+    if (!reader_.IsEmpty()) {
+        return std::make_unique<engine::io::PrefixedRw>(reader_.ExtractPendingData(), std::move(socket_));
+    }
+    return std::move(socket_);
+}
 
 SocketBufferedReader& ConnectionBase::Reader() noexcept { return reader_; }
 
@@ -110,6 +119,7 @@ void ConnectionBase::Shutdown() noexcept {
            "requests) for fd "
         << GetFd();
 
+    reader_.CancelRead();
     socket_.reset();
 
     --stats_.active_connections;
@@ -124,7 +134,7 @@ bool ConnectionBase::ReadSome() noexcept {
     }
     try {
         engine::TaskCancellationBlocker blocker;
-        return reader_.DoRead(GetSocket(), engine::Deadline::Passed(), GetFd()) > 0;
+        return reader_.DoRead(engine::Deadline::Passed(), GetFd()) > 0;
     } catch (const engine::io::IoTimeout&) {
         // Read only a part of SSL Record, not a EOF
     } catch (const std::exception& e) {
@@ -176,8 +186,7 @@ engine::TaskWithResult<void> ConnectionBase::HandleQueueItem(const std::shared_p
         request_task.WaitFor(config_.abort_check_delay);
         auto headers_end_event = response.FinishedSendingHeadersEvent();
         if (!request_task.IsFinished()) {
-            engine::io::ReadableBase& peer_read = GetSocket();
-            const auto task_num = engine::WaitAny(peer_read, request_task, headers_end_event);
+            const auto task_num = engine::WaitAny(reader_, request_task, headers_end_event);
 
             if (task_num == 0) {
                 if (!ReadSome()) {

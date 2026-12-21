@@ -3,7 +3,7 @@
 #include <memory>
 #include <string>
 
-#include <userver/engine/io/socket.hpp>
+#include <userver/engine/io/common.hpp>
 #include <userver/engine/task/task_with_result.hpp>
 
 #include <server/http/http_request_parser.hpp>
@@ -29,7 +29,8 @@ public:
     );
 
     int GetFd() const;
-    std::unique_ptr<engine::io::RwBase> ExtractSocket() noexcept;
+
+    std::unique_ptr<engine::io::RwBase> ExtractSocket();
 
 protected:
     bool TryParseRequests(request::RequestParser& parser) noexcept;
@@ -51,8 +52,8 @@ protected:
 
 private:
     Stats& stats_;
-    SocketBufferedReader reader_;
     std::unique_ptr<engine::io::RwBase> socket_;
+    SocketBufferedReader reader_;
     const int fd_;
     const ConnectionConfig& config_;
     const http::RequestHandlerBase& request_handler_;

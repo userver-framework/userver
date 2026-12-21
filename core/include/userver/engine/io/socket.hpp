@@ -13,6 +13,7 @@
 #include <userver/engine/io/common.hpp>
 #include <userver/engine/io/exception.hpp>
 #include <userver/engine/io/fd_control_holder.hpp>
+#include <userver/engine/io/operations.hpp>
 #include <userver/engine/io/sockaddr.hpp>
 
 struct iovec;
@@ -86,6 +87,11 @@ public:
     /// @returns 0 if connection is closed on one side and no data could be
     /// received any more, received bytes count otherwise.
     [[nodiscard]] size_t RecvSome(void* buf, size_t len, Deadline deadline);
+
+    /// @brief Starts receiving data into @a buffer without blocking the caller.
+    /// @returns An @ref engine::io::RecvOperation that can be used with @ref engine::MakeWaitAny.
+    /// @throws engine::io::IoException if the socket is closed.
+    RecvOperation StartRecv(std::span<std::byte> buffer) & override;
 
     /// @brief Receives exactly len bytes from the socket.
     /// @note Can return less than len if socket is closed by peer.

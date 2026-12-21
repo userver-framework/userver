@@ -5,6 +5,7 @@
 #include <openssl/x509.h>
 #include <sys/socket.h>
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -12,18 +13,23 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <engine/io/tests/net_listener.hpp>
+#include <userver/crypto/certificate.hpp>
+#include <userver/crypto/private_key.hpp>
 #include <userver/crypto/ssl_ctx.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/get_all.hpp>
+#include <userver/engine/io/common.hpp>
 #include <userver/engine/io/exception.hpp>
 #include <userver/engine/io/socket.hpp>
 #include <userver/engine/io/tls_wrapper.hpp>
 #include <userver/engine/run_standalone.hpp>
 #include <userver/engine/single_consumer_event.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/engine/wait_any.hpp>
 #include <userver/fs/blocking/temp_file.hpp>
 #include <userver/fs/blocking/write.hpp>
 #include <userver/logging/log.hpp>
@@ -1238,6 +1244,33 @@ UTEST(TlsWrapper, PeerDisconnect) {
     }
 
     server_task.Get();
+}
+
+UTEST(TlsWrapper, StartRecvPreservesBufferedDataOnCancel) {
+    const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+    auto [server, client] = TcpListener{}.MakeSocketPair(deadline);
+    auto handshake = engine::AsyncNoTracing([socket = std::move(server), deadline]() mutable {
+        const auto ctx = crypto::SslCtx::CreateServerTlsContext(
+            crypto::LoadCertificatesChainFromString(cert),
+            crypto::PrivateKey::LoadFromString(key)
+        );
+        return io::TlsWrapper::StartTlsServer(std::move(socket), ctx, deadline);
+    });
+    auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), {}, deadline);
+    auto tls_server = handshake.Get();
+    io::RwBase& stream = tls_server;
+
+    ASSERT_EQ(tls_client.SendAll("xy", 2, deadline), 2u);
+    std::array<std::byte, 1> buffer{};
+    ASSERT_EQ(stream.StartRecv(buffer).Get(deadline), 1u);
+    ASSERT_EQ(buffer.front(), std::byte{'x'});
+
+    // The second byte is already in OpenSSL's buffer. The peer sends nothing else.
+    auto read = stream.StartRecv(buffer);
+    ASSERT_EQ(engine::MakeWaitAny(read).WaitUntil(deadline), 0u);
+    EXPECT_EQ(read.CancelAndWait(), 0u);
+    ASSERT_EQ(stream.StartRecv(buffer).Get(Deadline::Passed()), 1u);
+    EXPECT_EQ(buffer.front(), std::byte{'y'});
 }
 
 UTEST(TlsWrapper, RecvNoblock) {

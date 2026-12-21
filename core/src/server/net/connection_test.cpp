@@ -6,22 +6,31 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 #include <fmt/format.h>
 #include <gmock/gmock.h>
 
+#include <engine/io/tests/net_listener.hpp>
 #include <server/handlers/http_handler_base_statistics.hpp>
+#include <server/http/create_parser_test.hpp>
 #include <server/http/http_response_impl.hpp>
 #include <server/http/request_handler_base.hpp>
+#include <server/net/connection_base.hpp>
 #include <server/net/create_socket.hpp>
 #include <server/request/response_data_accounter.hpp>
 #include <userver/clients/http/client_core.hpp>
 #include <userver/engine/io/common.hpp>
 #include <userver/engine/io/exception.hpp>
 #include <userver/engine/io/sockaddr.hpp>
+#include <userver/engine/io/socket.hpp>
+#include <userver/engine/single_use_event.hpp>
 #include <userver/engine/sleep.hpp>
+#include <userver/engine/wait_any.hpp>
 #include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/server/http/http_request.hpp>
@@ -193,7 +202,85 @@ private:
 
 using ServerResponseSendError = utest::LogCaptureFixture<testing::TestWithParam<std::tuple<bool, int>>>;
 
+class TestConnection final : public net::ConnectionBase {
+public:
+    struct Dependencies {
+        const net::ConnectionConfig config{};
+        const TestHttprequestHandler handler{};
+        net::Stats stats{};
+    };
+
+    TestConnection(engine::io::Socket&& socket, Dependencies& deps)
+        : ConnectionBase(
+              std::make_unique<engine::io::Socket>(std::move(socket)),
+              "peer",
+              deps.config,
+              deps.handler,
+              deps.stats
+          )
+    {}
+
+    using ConnectionBase::Reader;
+    using ConnectionBase::TryParseRequests;
+};
+
 }  // namespace
+
+UTEST(HTTP1Connection, PipelinedRequestsSurvivePendingRead) {
+    constexpr std::string_view kRequests = "GET /first HTTP/1.1\r\n\r\nGET /second HTTP/1.1\r\n\r\n";
+    const auto deadline = Deadline::FromDuration(kAcceptTimeout);
+    auto [server, client] = engine::io::tests::TcpListener{}.MakeSocketPair(deadline);
+    // Leave just one byte for the pending read, then reuse the buffer.
+    TestConnection::Dependencies deps{.config = {.in_buffer_size = 2, .http2_session_config = {}}};
+    TestConnection connection{std::move(server), deps};
+    std::vector<std::string> urls;
+    const auto parser = server::CreateTestParser([&urls](const auto& req) { urls.emplace_back(req->GetUrl()); });
+
+    // The connection buffered a prefix while processing an earlier request.
+    ASSERT_EQ(client.SendAll(kRequests.data(), 1, deadline), 1u);
+    ASSERT_EQ(connection.Reader().DoRead(deadline, connection.GetFd()), 1u);
+
+    // The next handler finishes before the receive into the tail of the buffer.
+    {
+        engine::SingleUseEvent response;
+        auto wait = engine::MakeWaitAny(connection.Reader(), response);
+        response.Send();
+        ASSERT_EQ(wait.WaitUntil(deadline), 1u);
+    }
+    ASSERT_TRUE(connection.TryParseRequests(*parser));
+
+    constexpr auto kRemainder = kRequests.substr(1);
+    ASSERT_EQ(client.SendAll(kRemainder.data(), kRemainder.size(), deadline), kRemainder.size());
+    client.Close();
+    while (connection.TryParseRequests(*parser)) {
+        // Drain the stream regardless of how TCP split the requests.
+    }
+    EXPECT_THAT(urls, testing::ElementsAre("/first", "/second"));
+}
+
+UTEST(ServerNetConnectionUpgrade, ExtractSocketPreservesCompletedReceive) {
+    const auto deadline = Deadline::FromDuration(kAcceptTimeout);
+    auto [server, client] = engine::io::tests::TcpListener{}.MakeSocketPair(deadline);
+    TestConnection::Dependencies deps;
+    TestConnection connection{std::move(server), deps};
+
+    // Consume the prefix while a receive for the upgraded protocol is outstanding.
+    ASSERT_EQ(client.SendAll("w", 1, deadline), 1u);
+    ASSERT_EQ(connection.Reader().DoRead(deadline, connection.GetFd()), 1u);
+    ASSERT_EQ(client.SendAll("x", 1, deadline), 1u);
+    ASSERT_EQ(engine::WaitAnyUntil(deadline, connection.Reader()), 0u);
+    connection.Reader().ResetView();
+
+    ASSERT_EQ(connection.Reader().DoRead(deadline, connection.GetFd()), 1u);
+    auto wait = engine::MakeWaitAny(connection.Reader());
+    ASSERT_EQ(client.SendAll("y", 1, deadline), 1u);
+    ASSERT_EQ(wait.WaitUntil(deadline), 0u);
+    auto upgraded = connection.ExtractSocket();
+
+    std::string bytes(2, '\0');
+    ASSERT_EQ(upgraded->ReadAll(bytes.data(), bytes.size(), deadline), bytes.size());
+    EXPECT_EQ(bytes, "xy");
+}
 
 UTEST_P(ServerResponseSendError, TracingContext) {
     const auto [enable_tracing, error_code] = GetParam();

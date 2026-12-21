@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <userver/engine/io/exception.hpp>
+#include <userver/engine/io/operations.hpp>
 #include <userver/engine/task/cancel.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/utils/assert.hpp>
@@ -240,6 +241,13 @@ bool Socket::WaitReadable(Deadline deadline) {
 bool Socket::WaitWriteable(Deadline deadline) {
     UASSERT(IsValid());
     return fd_control_->Write().Wait(deadline);
+}
+
+RecvOperation Socket::StartRecv(std::span<std::byte> buffer) & {
+    if (!IsValid()) {
+        throw IoException("Attempt to StartRecv from closed socket");
+    }
+    return RecvOperation{*this, buffer, RecvOperation::Mode::kWaitReadableFirst};
 }
 
 size_t Socket::RecvSome(void* buf, size_t len, Deadline deadline) {

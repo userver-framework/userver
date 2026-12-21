@@ -2,6 +2,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -79,6 +80,16 @@ private:
 };
 
 }  // namespace
+
+UTEST(ReadableBase, StartRecvWithoutAwaitableToken) {
+    MemoryRwBase stream("x");
+    std::array<std::byte, 1> buffer{};
+    auto read = stream.StartRecv(buffer);
+    EXPECT_TRUE(read.GetAwaitableToken().IsEmpty());
+    ASSERT_EQ(read.Get(), 1u);
+    EXPECT_EQ(buffer.front(), std::byte{'x'});
+    EXPECT_EQ(stream.StartRecv(buffer).Get(), 0u);
+}
 
 UTEST(PrefixedRw, ReadsPrefixThenUnderlying) {
     /// [Sample PrefixedRw]
