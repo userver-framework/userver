@@ -31,6 +31,7 @@
 #include <engine/task/coro_unwinder.hpp>
 #include <engine/task/cxxabi_eh_globals.hpp>
 #include <engine/task/task_processor.hpp>
+#include <engine/task/worker_handoff_scope.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -291,8 +292,10 @@ void TaskContext::FinishTask(boost::intrusive_ptr<TaskContext>&& self) noexcept 
     }
     SetState(pending_final_state_);
     deadline_timer_.Finalize();
-    task_processor_.AllowHandoffForCurrentStep();
-    finish_awaiters_->SetSignalAndNotifyAll();
+    {
+        const WorkerHandoffScope handoff_scope;
+        finish_awaiters_->SetSignalAndNotifyAll();
+    }
 
     const auto unused = std::exchange(local_references_, 0);
     ReleaseReferences(self.detach(), unused + 1);
@@ -330,7 +333,7 @@ void TaskContext::FinishSuspending(boost::intrusive_ptr<TaskContext>&& self) noe
 
     if (prev_sleep_state.flags || (new_flags & SleepFlags::kWakeupByCancelRequest)) {
         // A wakeup is already pending (e.g. the task woke itself), so this worker owns the rerun.
-        task_processor_.AllowHandoffForCurrentStep();
+        const WorkerHandoffScope handoff_scope;
         if constexpr (kUseLocalReferences) {
             task_processor_.Schedule(AcquireLocalReference());
         } else {

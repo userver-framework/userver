@@ -53,9 +53,6 @@ public:
 
     void Schedule(boost::intrusive_ptr<impl::TaskContext>&&) noexcept;
 
-    // Called only on the worker stack.
-    void AllowHandoffForCurrentStep() noexcept;
-
     bool IsHandoffScopeEnabled() const noexcept { return config_.enable_handoff_scope; }
 
     void Adopt(impl::TaskContext& context);
@@ -134,9 +131,6 @@ private:
 
     [[gnu::always_inline]]
     inline bool TryPutHandoffTask(boost::intrusive_ptr<impl::TaskContext>& context) noexcept;
-
-    [[gnu::always_inline]]
-    static inline boost::intrusive_ptr<impl::TaskContext> TryTakeHandoffTask() noexcept;
 
     void PushToQueue(boost::intrusive_ptr<impl::TaskContext>&& context) noexcept;
 

@@ -2057,6 +2057,7 @@
   "core/src/engine/task/work_stealing_queue/queue.hpp":"taxi/uservices/userver/core/src/engine/task/work_stealing_queue/queue.hpp",
   "core/src/engine/task/work_stealing_queue/worker.cpp":"taxi/uservices/userver/core/src/engine/task/work_stealing_queue/worker.cpp",
   "core/src/engine/task/work_stealing_queue/worker.hpp":"taxi/uservices/userver/core/src/engine/task/work_stealing_queue/worker.hpp",
+  "core/src/engine/task/worker_handoff_scope.hpp":"taxi/uservices/userver/core/src/engine/task/worker_handoff_scope.hpp",
   "core/src/engine/task/yield_test.cpp":"taxi/uservices/userver/core/src/engine/task/yield_test.cpp",
   "core/src/engine/task_processors_load_monitor.cpp":"taxi/uservices/userver/core/src/engine/task_processors_load_monitor.cpp",
   "core/src/engine/task_processors_load_monitor.yaml":"taxi/uservices/userver/core/src/engine/task_processors_load_monitor.yaml",
