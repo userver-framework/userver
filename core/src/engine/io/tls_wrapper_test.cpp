@@ -1,6 +1,7 @@
 #include <userver/utest/utest.hpp>
 
 #include <openssl/opensslv.h>
+#include <openssl/ssl.h>
 #include <sys/socket.h>
 
 #include <chrono>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include <engine/io/tests/net_listener.hpp>
+#include <userver/crypto/ssl_ctx.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/get_all.hpp>
 #include <userver/engine/io/exception.hpp>
@@ -838,6 +840,34 @@ UTEST_MT(TlsWrapper, SmokeSameCtxTorture, 4) {
     }
 
     engine::GetAll(tasks);
+}
+
+UTEST(TlsWrapper, ClientSendsSniWithoutServerVerification) {
+    constexpr auto kServerName = "service.example";
+    const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+    TcpListener listener;
+    auto [server, client] = listener.MakeSocketPair(deadline);
+
+    auto server_task = engine::AsyncNoTracing([&] {
+        bool received_sni = false;
+        const auto context = crypto::SslCtx::CreateServerTlsContext(
+            crypto::LoadCertificatesChainFromString(cert),
+            crypto::PrivateKey::LoadFromString(key)
+        );
+        auto* ctx = static_cast<SSL_CTX*>(context.GetRawSslCtx());
+        SSL_CTX_set_tlsext_servername_arg(ctx, &received_sni);
+        SSL_CTX_set_tlsext_servername_callback(ctx, +[](SSL* ssl, int*, void* arg) {
+            const auto* name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+            *static_cast<bool*>(arg) = name && std::string_view{name} == kServerName;
+            return SSL_TLSEXT_ERR_OK;
+        });
+        auto tls_server = io::TlsWrapper::StartTlsServer(std::move(server), context, deadline);
+        return received_sni;
+    });
+
+    const auto context = crypto::SslCtx::CreateClientTlsContext({});
+    auto tls_client = io::TlsWrapper::StartTlsClient(std::move(client), kServerName, context, deadline);
+    EXPECT_TRUE(server_task.Get());
 }
 
 UTEST(TlsWrapper, IpAddressAsServerName) {
