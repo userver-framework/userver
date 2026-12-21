@@ -9,7 +9,6 @@
 #include <userver/formats/bson/bson_builder.hpp>
 #include <userver/formats/bson/exception.hpp>
 #include <userver/utils/assert.hpp>
-#include <userver/utils/lazy_prvalue.hpp>
 #include <userver/utils/text.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -320,7 +319,7 @@ ValueImpl::ValueImpl(
     const Path& path,
     const bson_value_t& bson_value,
     Value::DuplicateFieldsPolicy duplicate_fields_policy,
-    const std::string& key
+    std::string_view key
 )
     : storage_(std::move(storage)),
       path_(path.MakeChildPath(key)),
@@ -405,7 +404,7 @@ void ValueImpl::SetDuplicateFieldsPolicy(Value::DuplicateFieldsPolicy policy) {
     }
 }
 
-ValueImplPtr ValueImpl::operator[](const std::string& name) {
+ValueImplPtr ValueImpl::operator[](std::string_view name) {
     if (!IsMissing() && !IsNull()) {
         CheckIsDocument();
         EnsureParsed();
@@ -430,7 +429,7 @@ ValueImplPtr ValueImpl::operator[](uint32_t index) {
     return std::get<ParsedArray>(*parsed_value_.load())[index];
 }
 
-bool ValueImpl::HasMember(const std::string& name) {
+bool ValueImpl::HasMember(std::string_view name) {
     if (IsMissing() || IsNull()) {
         return false;
     }
@@ -440,7 +439,7 @@ bool ValueImpl::HasMember(const std::string& name) {
     return std::get<ParsedDocument>(*parsed_value_.load()).count(name);
 }
 
-ValueImplPtr ValueImpl::GetOrInsert(const std::string& key) {
+ValueImplPtr ValueImpl::GetOrInsert(std::string_view key) {
     if (IsMissing() || IsNull()) {
         RelaxedSetParsedValue(parsed_value_, ParsedDocument());
         bson_value_.value_type = BSON_TYPE_DOCUMENT;
@@ -448,13 +447,14 @@ ValueImplPtr ValueImpl::GetOrInsert(const std::string& key) {
     CheckIsDocument();
     EnsureParsed();
     auto& parsed_document = std::get<ParsedDocument>(*parsed_value_.load());
+    if (const auto it = parsed_document.find(key); it != parsed_document.end()) {
+        return it->second;
+    }
     return parsed_document
-        .try_emplace(
-            key,
-            utils::LazyPrvalue([this, &key] {
-                return std::make_shared<
-                    ValueImpl>(EmplaceEnabler{}, nullptr, path_, kDefaultBsonValue, duplicate_fields_policy_, key);
-            })
+        .emplace(
+            std::string{key},
+            std::make_shared<
+                ValueImpl>(EmplaceEnabler{}, nullptr, path_, kDefaultBsonValue, duplicate_fields_policy_, key)
         )
         .first->second;
 }
@@ -483,10 +483,13 @@ void ValueImpl::PushBack(ValueImplPtr impl) {
     std::get<ParsedArray>(*parsed_value_.load()).push_back(std::move(impl));
 }
 
-void ValueImpl::Remove(const std::string& key) {
+void ValueImpl::Remove(std::string_view key) {
     CheckIsDocument();
     EnsureParsed();
-    std::get<ParsedDocument>(*parsed_value_.load()).erase(key);
+    auto& parsed_document = std::get<ParsedDocument>(*parsed_value_.load());
+    if (const auto it = parsed_document.find(key); it != parsed_document.end()) {
+        parsed_document.erase(it);
+    }
 }
 
 bool ValueImpl::IsEmpty() const {
@@ -713,14 +716,8 @@ void ValueImpl::EnsureParsed() {
                     }
                     auto [parsed_it, is_new] = parsed_doc.emplace(
                         std::string(key),
-                        std::make_shared<ValueImpl>(
-                            EmplaceEnabler{},
-                            storage_,
-                            path_,
-                            *iter_value,
-                            duplicate_fields_policy_,
-                            std::string(key)
-                        )
+                        std::make_shared<
+                            ValueImpl>(EmplaceEnabler{}, storage_, path_, *iter_value, duplicate_fields_policy_, key)
                     );
                     if (!is_new) {
                         switch (duplicate_fields_policy_) {
@@ -738,7 +735,7 @@ void ValueImpl::EnsureParsed() {
                                     path_,
                                     *iter_value,
                                     duplicate_fields_policy_,
-                                    std::string(key)
+                                    key
                                 );
                         }
                     }

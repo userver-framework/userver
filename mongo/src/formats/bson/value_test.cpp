@@ -1,8 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <string_view>
+
 #include <userver/formats/bson.hpp>
 #include <userver/utest/assert_macros.hpp>
 #include <userver/utest/literals.hpp>
+#include <userver/utils/string_literal.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -40,6 +43,21 @@ TEST(BsonValue, SubvalAccess) {
     UEXPECT_NO_THROW(kDoc["doc"]["d"]);
     UEXPECT_NO_THROW(kDoc["doc"]["?"]);
     EXPECT_TRUE(kDoc["doc"]["?"].IsMissing());
+}
+
+TEST(BsonValue, StringViewFieldAccess) {
+    constexpr auto kDocKey = std::string_view{"doc_suffix"}.substr(0, 3);
+    EXPECT_TRUE(kDoc.HasMember(kDocKey));
+    EXPECT_TRUE(kDoc[kDocKey].IsDocument());
+    EXPECT_EQ(kDoc[kDocKey], kDoc[utils::StringLiteral{"doc"}]);
+}
+
+TEST(BsonValue, StringViewMissingField) {
+    constexpr auto kMissingKey = std::string_view{"missing_suffix"}.substr(0, 7);
+    const auto missing = kDoc[kMissingKey];
+    EXPECT_FALSE(kDoc.HasMember(kMissingKey));
+    EXPECT_TRUE(missing.IsMissing());
+    EXPECT_EQ("missing", missing.GetPath());
 }
 
 TEST(BsonValue, Array) {

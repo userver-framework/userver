@@ -3,6 +3,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
@@ -286,6 +287,34 @@ TEST(BsonValueBuilder, Document) {
     }
 
     UASSERT_THROW(builder.Resize(0), fb::TypeMismatchException);
+}
+
+TEST(BsonValueBuilder, StringViewFieldAccess) {
+    constexpr std::string_view kKey = "a_long_document_field_name";
+    fb::ValueBuilder builder;
+    {
+        const std::string key_with_suffix = std::string{kKey} + "_suffix";
+        const auto key = std::string_view{key_with_suffix}.substr(0, kKey.size());
+        builder[key] = 1;
+        builder[key] = 2;
+        EXPECT_TRUE(builder.HasMember(key));
+    }
+
+    EXPECT_EQ(kKey, builder[kKey].GetPath());
+    const auto value = builder.ExtractValue();
+    EXPECT_EQ(1, value.GetSize());
+    EXPECT_EQ(2, value[kKey].As<int>());
+}
+
+TEST(BsonValueBuilder, StringViewRemove) {
+    fb::ValueBuilder builder(fb::MakeDoc("remove", 1, "keep", 2));
+    constexpr auto kKey = std::string_view{"remove_suffix"}.substr(0, 6);
+    builder.Remove(kKey);
+    builder.Remove(kKey);
+
+    EXPECT_FALSE(builder.HasMember(kKey));
+    EXPECT_TRUE(builder.HasMember("keep"));
+    EXPECT_EQ(1, builder.GetSize());
 }
 
 TEST(BsonValueBuilder, MutateDocument) {

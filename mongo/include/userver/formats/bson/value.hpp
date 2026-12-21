@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include <userver/formats/bson/exception.hpp>
 #include <userver/formats/bson/iterator.hpp>
@@ -78,10 +79,10 @@ public:
     /// @endcond
 
     /// @brief Retrieves document field by name
-    /// @param name field name
+    /// @param name field name, which does not need to be null-terminated
     /// @throws TypeMismatchException if value is not a missing value, a document,
     /// or `null`
-    Value operator[](const std::string& name) const;
+    Value operator[](std::string_view name) const;
 
     /// @brief Retrieves array element by index
     /// @param index element index
@@ -90,9 +91,9 @@ public:
     Value operator[](uint32_t index) const;
 
     /// @brief Checks whether the document has a field
-    /// @param name field name
+    /// @param name field name, which does not need to be null-terminated
     /// @throws TypeMismatchExcepiton if value is not a document or `null`
-    bool HasMember(const std::string& name) const;
+    bool HasMember(std::string_view name) const;
 
     /// @brief Returns an iterator to the first array element/document field
     /// @throws TypeMismatchException if value is not a document, array or `null`

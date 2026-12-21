@@ -104,8 +104,9 @@ public:
     ValueBuilder(common::TransferTag, ValueBuilder&&) noexcept;
 
     /// @brief Retrieves or creates document field by name
+    /// @param name field name, which is copied if a new field is created
     /// @throws TypeMismatchException if value is not a document or `null`
-    ValueBuilder operator[](const std::string& name);
+    ValueBuilder operator[](std::string_view name);
 
     /// @brief Emplaces new member w/o a check whether the key already exists.
     /// @warning May create invalid BSON with duplicate key.
@@ -127,7 +128,7 @@ public:
 
     /// @brief Remove key from object. If key is missing nothing happens.
     /// @throw `TypeMismatchException` if value is not an object.
-    void Remove(const std::string& key);
+    void Remove(std::string_view key);
 
     /// @brief Returns an iterator to the first array element/document field
     /// @throws TypeMismatchException if value is not a document, array or `null`
@@ -175,9 +176,9 @@ public:
     uint32_t GetSize() const;
 
     /// @brief Checks whether the document has a field
-    /// @param name field name
+    /// @param name field name, which does not need to be null-terminated
     /// @throws TypeMismatchExcepiton if value is not a document or `null`
-    bool HasMember(const std::string& name) const;
+    bool HasMember(std::string_view name) const;
 
     /// @brief Returns full path to this value.
     std::string GetPath() const;

@@ -8,7 +8,7 @@
 #include <functional>
 #include <memory>
 #include <string>
-#include <unordered_map>
+#include <string_view>
 #include <vector>
 
 #include <bson/bson.h>
@@ -17,6 +17,7 @@
 #include <userver/formats/common/path.hpp>
 #include <userver/logging/log_helper_fwd.hpp>
 #include <userver/utils/fmt_compat.hpp>
+#include <userver/utils/impl/transparent_hash.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -32,7 +33,7 @@ class ValueImpl;
 using ValueImplPtr = std::shared_ptr<ValueImpl>;
 
 using ParsedArray = std::vector<ValueImplPtr>;
-using ParsedDocument = std::unordered_map<std::string, ValueImplPtr>;
+using ParsedDocument = utils::impl::TransparentMap<std::string, ValueImplPtr>;
 }  // namespace impl
 
 using formats::common::Path;

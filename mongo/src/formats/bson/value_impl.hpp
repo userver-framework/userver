@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <memory>
+#include <string_view>
 #include <variant>
 
 #include <bson/bson.h>
@@ -54,15 +55,15 @@ public:
 
     void SetDuplicateFieldsPolicy(Value::DuplicateFieldsPolicy);
 
-    ValueImplPtr operator[](const std::string& name);
+    ValueImplPtr operator[](std::string_view name);
     ValueImplPtr operator[](uint32_t index);
 
-    bool HasMember(const std::string& name);
+    bool HasMember(std::string_view name);
 
-    ValueImplPtr GetOrInsert(const std::string& key);
+    ValueImplPtr GetOrInsert(std::string_view key);
     void Resize(uint32_t size);
     void PushBack(ValueImplPtr);
-    void Remove(const std::string& key);
+    void Remove(std::string_view key);
 
     bool IsEmpty() const;
     uint32_t GetSize() const;
@@ -105,7 +106,14 @@ public:
     using ParsedValue = std::variant<ParsedDocument, ParsedArray>;
 
     ValueImpl(EmplaceEnabler, Storage, const Path&, const bson_value_t&, Value::DuplicateFieldsPolicy, uint32_t);
-    ValueImpl(EmplaceEnabler, Storage, const Path&, const bson_value_t&, Value::DuplicateFieldsPolicy, const std::string&);
+    ValueImpl(
+        EmplaceEnabler,
+        Storage,
+        const Path&,
+        const bson_value_t&,
+        Value::DuplicateFieldsPolicy,
+        std::string_view
+    );
 
 private:
     friend class BsonBuilder;
