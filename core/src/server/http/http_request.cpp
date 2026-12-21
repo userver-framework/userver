@@ -449,6 +449,7 @@ void HttpRequest::WriteAccessLog(
             GetResponseTime().count()
         ),
     };
+    item.log_line += '\n';
     logger_access->Log(logging::Level::kInfo, item);
 }
 
@@ -481,7 +482,7 @@ void HttpRequest::WriteAccessTskvLog(
         "\tremote_addr={}"
         "\trequest_time={:0.3f}"
         "\tupstream_response_time={:0.3f}",
-        utils::datetime::LocalTimezoneTimestring(tp, "timestamp=%Y-%m-%dT%H:%M:%S\ttimezone=%Ez"),
+        utils::datetime::LocalTimezoneTimestring(tp, "timestamp=%Y-%m-%dT%H:%M:%S\ttimezone=%z"),
         static_cast<int>(pimpl_->response.GetStatus()),
         GetHttpMajor(),
         GetHttpMinor(),
@@ -503,6 +504,7 @@ void HttpRequest::WriteAccessTskvLog(
     const auto& log_extra = GetContext(utils::impl::InternalTag{}).GetAccessTskvLogExtra();
     item.log_line.append(log_extra.GetString(utils::impl::InternalTag{}));
     access_tskv_registry.AppendFields(item, log_extra);
+    item.log_line += '\n';
     logger_access_tskv->Log(logging::Level::kInfo, item);
 }
 

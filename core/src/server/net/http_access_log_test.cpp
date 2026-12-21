@@ -48,14 +48,16 @@ using namespace std::string_view_literals;
 
 constexpr auto kExplicitFieldName = "explicit_field"sv;
 constexpr auto kExplicitValue = "explicitvalue"sv;
+constexpr std::string_view kQueryValues[] = {"first", "second"};
 constexpr auto kUserAgent = "agent\t\"\\value"sv;
 constexpr std::chrono::milliseconds kAfterStreamingDelay{100};
 
-std::string MakeAccessLogPattern(int status, std::string_view protocol = R"(HTTP/1\.1)") {
+std::string MakeAccessLogPattern(int status, std::string_view protocol, std::string_view query) {
     return fmt::format(
-        "{}{}{}{}{}",
+        "{}{} {}{}{}{}",
         R"(\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6} [-+]\d{2}:\d{2}\] )"
-        R"(example\.com 127\.0\.0\.1 "POST /access\?q=value )",
+        R"(example\.com 127\.0\.0\.1 "POST /access\?q=)",
+        query,
         protocol,
         R"(" )",
         status,
@@ -64,19 +66,21 @@ std::string MakeAccessLogPattern(int status, std::string_view protocol = R"(HTTP
     );
 }
 
-std::string MakeAccessTskvLogPattern(int status, std::string_view protocol = R"(HTTP/1\.1)") {
+std::string MakeAccessTskvLogPattern(int status, std::string_view protocol, std::string_view query) {
     return fmt::format(
-        "{}{}{}{}{}",
+        "{}{}{}{}{}{}{}",
         R"(tskv\t)"
         R"(timestamp=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\t)"
-        R"(timezone=[-+]\d{2}:\d{2}\t)"
+        R"(timezone=[-+]\d{4}\t)"
         R"(status=)",
         status,
         R"(\tprotocol=)",
         protocol,
         R"(\t)"
         R"(method=POST\t)"
-        R"(request=/access\?q=value\t)"
+        R"(request=/access\?q=)",
+        query,
+        R"(\t)"
         R"(referer=https://example\.com/from\t)"
         R"(cookies=session=abc\t)"
         R"(user_agent=agent\\t"\\\\value\t)"
@@ -92,7 +96,33 @@ std::string MakeAccessTskvLogPattern(int status, std::string_view protocol = R"(
     );
 }
 
-std::string MakeHttp2Request() {
+void CheckAccessLogs(
+    const StringStreamLogger& access_log,
+    const StringStreamLogger& access_tskv_log,
+    int status,
+    std::string_view protocol,
+    std::string_view extra_fields_pattern
+) {
+    logging::LogFlush(*access_log.logger);
+    logging::LogFlush(*access_tskv_log.logger);
+    const auto access_output = access_log.stream.str();
+    const auto access_tskv_output = access_tskv_log.stream.str();
+
+    std::string access_pattern;
+    std::string tskv_pattern;
+    for (const auto query : kQueryValues) {
+        access_pattern += MakeAccessLogPattern(status, protocol, query);
+        access_pattern += '\n';
+        tskv_pattern += MakeAccessTskvLogPattern(status, protocol, query);
+        tskv_pattern += extra_fields_pattern;
+        tskv_pattern += '\n';
+    }
+
+    EXPECT_TRUE(utils::regex_match(access_output, utils::regex{access_pattern})) << access_output;
+    EXPECT_TRUE(utils::regex_match(access_tskv_output, utils::regex{tskv_pattern})) << access_tskv_output;
+}
+
+std::string MakeHttp2Request(std::string_view query) {
     nghttp2_session_callbacks* callbacks{nullptr};
     UINVARIANT(nghttp2_session_callbacks_new(&callbacks) == 0, "Failed to create HTTP/2 callbacks");
     const utils::FastScopeGuard callbacks_guard{[&]() noexcept { nghttp2_session_callbacks_del(callbacks); }};
@@ -105,7 +135,7 @@ std::string MakeHttp2Request() {
         {":method", "POST"},
         {":scheme", "http"},
         {":authority", "example.com"},
-        {":path", "/access?q=value"},
+        {":path", fmt::format("/access?q={}", query)},
         {"referer", "https://example.com/from"},
         {"user-agent", std::string{kUserAgent}},
         {"cookie", "session=abc"},
@@ -293,30 +323,9 @@ private:
     server::http::HandlerInfoIndex handler_info_index_;
 };
 
-using Http1AccessLog = testing::TestWithParam<std::tuple<AccessLogTestCase, ResponseMode, HandlerMode>>;
-using Http2AccessLog = testing::TestWithParam<std::tuple<AccessLogTestCase, HandlerMode>>;
-
-}  // namespace
-
-UTEST_P(Http1AccessLog, FieldsAndEscaping) {
-    const auto& [test_case, response_mode, handler_mode] = GetParam();
-    const auto expected_status =
-        handler_mode == HandlerMode::kThrowBeforeLateField && response_mode == ResponseMode::kBuffered ? 500 : 200;
-    const auto extra_fields_pattern =
-        handler_mode == HandlerMode::kThrowBeforeLateField
-            ? test_case.extra_fields_on_exception_pattern
-            : test_case.extra_fields_pattern;
-    const utils::regex access_pattern{MakeAccessLogPattern(expected_status)};
-    const utils::regex tskv_pattern{fmt::format("{}{}", MakeAccessTskvLogPattern(expected_status), extra_fields_pattern)
-    };
-
-    const auto access_log = MakeNamedStreamLogger("access", logging::Format::kRaw);
-    const auto access_tskv_log = MakeNamedStreamLogger("access-tskv", logging::Format::kRaw);
-    const AccessLogRequestHandler
-        handler{test_case.access_tskv_registry, response_mode, handler_mode, access_log.logger, access_tskv_log.logger};
-
+void ProcessHttp1Request(const AccessLogRequestHandler& handler, std::string_view query) {
     const auto request = fmt::format(
-        "POST /access?q=value HTTP/1.1\r\n"
+        "POST /access?q={} HTTP/1.1\r\n"
         "Host: example.com\r\n"
         "Connection: close\r\n"
         "Referer: https://example.com/from\r\n"
@@ -327,6 +336,7 @@ UTEST_P(Http1AccessLog, FieldsAndEscaping) {
         "X-YaRequestId: request-id\r\n"
         "Content-Length: 3\r\n\r\n"
         "abc",
+        query,
         kUserAgent
     );
     auto socket = std::make_unique<testing::NiceMock<AccessLogSocketMock>>();
@@ -355,38 +365,10 @@ UTEST_P(Http1AccessLog, FieldsAndEscaping) {
     };
 
     connection.Process();
-    logging::LogFlush(*access_log.logger);
-    logging::LogFlush(*access_tskv_log.logger);
-    const auto access_output = access_log.stream.str();
-    const auto access_tskv_output = access_tskv_log.stream.str();
-
-    // Match the entire output to reject missing, duplicate or unexpected fields and records.
-    EXPECT_TRUE(utils::regex_match(access_output, access_pattern)) << access_output;
-    EXPECT_TRUE(utils::regex_match(access_tskv_output, tskv_pattern)) << access_tskv_output;
 }
 
-UTEST_P(Http2AccessLog, FieldsAndEscaping) {
-    const auto& [test_case, handler_mode] = GetParam();
-    const auto extra_fields_pattern =
-        handler_mode == HandlerMode::kThrowBeforeLateField
-            ? test_case.extra_fields_on_exception_pattern
-            : test_case.extra_fields_pattern;
-    const utils::regex access_pattern{MakeAccessLogPattern(200, R"(HTTP/2\.0)")};
-    const utils::regex tskv_pattern{
-        fmt::format("{}{}", MakeAccessTskvLogPattern(200, R"(HTTP/2\.0)"), extra_fields_pattern)
-    };
-
-    const auto access_log = MakeNamedStreamLogger("access", logging::Format::kRaw);
-    const auto access_tskv_log = MakeNamedStreamLogger("access-tskv", logging::Format::kRaw);
-    const AccessLogRequestHandler handler{
-        test_case.access_tskv_registry,
-        ResponseMode::kBuffered,
-        handler_mode,
-        access_log.logger,
-        access_tskv_log.logger
-    };
-
-    const auto request = MakeHttp2Request();
+void ProcessHttp2Request(const AccessLogRequestHandler& handler, std::string_view query) {
+    const auto request = MakeHttp2Request(query);
     engine::SingleConsumerEvent readable{engine::SingleConsumerEvent::NoAutoReset{}};
     readable.Send();
     auto socket = std::make_unique<testing::NiceMock<AccessLogSocketMock>>(readable);
@@ -423,13 +405,56 @@ UTEST_P(Http2AccessLog, FieldsAndEscaping) {
     };
 
     connection.Process();
-    logging::LogFlush(*access_log.logger);
-    logging::LogFlush(*access_tskv_log.logger);
-    const auto access_output = access_log.stream.str();
-    const auto access_tskv_output = access_tskv_log.stream.str();
+}
 
-    EXPECT_TRUE(utils::regex_match(access_output, access_pattern)) << access_output;
-    EXPECT_TRUE(utils::regex_match(access_tskv_output, tskv_pattern)) << access_tskv_output;
+using Http1AccessLog = testing::TestWithParam<std::tuple<AccessLogTestCase, ResponseMode, HandlerMode>>;
+using Http2AccessLog = testing::TestWithParam<std::tuple<AccessLogTestCase, HandlerMode>>;
+
+}  // namespace
+
+UTEST_P(Http1AccessLog, FieldsAndEscaping) {
+    const auto& [test_case, response_mode, handler_mode] = GetParam();
+    const auto expected_status =
+        handler_mode == HandlerMode::kThrowBeforeLateField && response_mode == ResponseMode::kBuffered ? 500 : 200;
+    const auto extra_fields_pattern =
+        handler_mode == HandlerMode::kThrowBeforeLateField
+            ? test_case.extra_fields_on_exception_pattern
+            : test_case.extra_fields_pattern;
+
+    const auto access_log = MakeNamedStreamLogger("access", logging::Format::kRaw);
+    const auto access_tskv_log = MakeNamedStreamLogger("access-tskv", logging::Format::kRaw);
+    const AccessLogRequestHandler
+        handler{test_case.access_tskv_registry, response_mode, handler_mode, access_log.logger, access_tskv_log.logger};
+
+    for (const auto query : kQueryValues) {
+        ProcessHttp1Request(handler, query);
+    }
+
+    CheckAccessLogs(access_log, access_tskv_log, expected_status, R"(HTTP/1\.1)", extra_fields_pattern);
+}
+
+UTEST_P(Http2AccessLog, FieldsAndEscaping) {
+    const auto& [test_case, handler_mode] = GetParam();
+    const auto extra_fields_pattern =
+        handler_mode == HandlerMode::kThrowBeforeLateField
+            ? test_case.extra_fields_on_exception_pattern
+            : test_case.extra_fields_pattern;
+
+    const auto access_log = MakeNamedStreamLogger("access", logging::Format::kRaw);
+    const auto access_tskv_log = MakeNamedStreamLogger("access-tskv", logging::Format::kRaw);
+    const AccessLogRequestHandler handler{
+        test_case.access_tskv_registry,
+        ResponseMode::kBuffered,
+        handler_mode,
+        access_log.logger,
+        access_tskv_log.logger
+    };
+
+    for (const auto query : kQueryValues) {
+        ProcessHttp2Request(handler, query);
+    }
+
+    CheckAccessLogs(access_log, access_tskv_log, 200, R"(HTTP/2\.0)", extra_fields_pattern);
 }
 
 INSTANTIATE_UTEST_SUITE_P(
