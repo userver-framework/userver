@@ -118,3 +118,14 @@ async def test_gzip_multipart_without_decompression_middleware(service_client):
     form_data.add_field('address', '{}', content_type='application/json')
     response = await service_client.post('/v1/multipart', data=form_data, compress='gzip')
     assert response.status == 415
+
+
+async def test_empty_body_is_rejected_by_the_handler(service_client):
+    response = await service_client.post(
+        '/v1/multipart',
+        data=b'',
+        headers={'Content-Type': 'multipart/form-data; boundary=zzz'},
+    )
+
+    assert response.status == 400
+    assert response.content == b'Expecting PNG image format'
