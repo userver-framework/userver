@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstring>
 #include <iterator>
+#include <string_view>
 
 #include <fmt/compile.h>
 #include <fmt/format.h>
@@ -18,7 +18,13 @@ namespace utils::statistics {
 
 namespace {
 
-bool IsGraphitePrintable(char c) noexcept { return std::isalnum(c) || std::strchr(".-_", c); }
+constexpr std::string_view kPrintablePunctuation = ".-_";
+
+// std::strchr treats the terminating null byte as part of the string, so a NUL
+// byte would be reported as printable and copied into the metric name or label.
+bool IsGraphitePrintable(char c) noexcept {
+    return std::isalnum(c) || kPrintablePunctuation.find(c) != std::string_view::npos;
+}
 
 void AppendGraphiteSafe(fmt::memory_buffer& out, std::string_view value) {
     std::ranges::replace_copy_if(value, std::back_inserter(out), [](char c) { return !IsGraphitePrintable(c); }, '_');
