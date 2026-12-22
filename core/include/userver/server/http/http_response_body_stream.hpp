@@ -26,6 +26,7 @@ public:
 
     /// Send a chunk of response data; should not be called after SetBody().
     /// It may NOT generate exactly one HTTP chunk per call to @ref PushBodyChunk().
+    /// Chunks are discarded for HEAD requests.
     void PushBodyChunk(std::string&& chunk, engine::Deadline deadline);
 
     /// Set full response body instead of sending chunks; should not be called after @ref PushBodyChunk()

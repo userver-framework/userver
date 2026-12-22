@@ -47,7 +47,7 @@ void ResponseBodyStream::PushBodyChunk(std::string&& chunk, engine::Deadline dea
         utils::Overloaded{
             [&chunk, &deadline](concurrent::StringStreamQueue::Producer& queue_producer) mutable {
                 const bool success = queue_producer.Push(std::move(chunk), deadline);
-                UASSERT(success);
+                UASSERT(success || queue_producer.Queue()->NoMoreConsumers());
             },
             [this, &chunk, &deadline](impl::Http2StreamEventProducer& queue_producer) mutable {
                 const auto& http_response = GetHttpResponseImpl(http_response_);

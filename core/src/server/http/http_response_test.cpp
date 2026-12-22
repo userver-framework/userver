@@ -2,6 +2,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 #include <fmt/format.h>
@@ -9,8 +10,10 @@
 
 #include <engine/io/tests/net_listener.hpp>
 #include <userver/engine/async.hpp>
+#include <userver/engine/deadline.hpp>
 #include <userver/engine/io/socket.hpp>
 #include <userver/http/common_headers.hpp>
+#include <userver/server/http/http_method.hpp>
 #include <userver/server/http/http_request_builder.hpp>
 #include <userver/server/http/http_response.hpp>
 #include <userver/server/http/http_response_body_stream.hpp>
@@ -417,8 +420,40 @@ UTEST_P(HttpResponseBody, ForbiddenBody) {
 
 INSTANTIATE_UTEST_SUITE_P(HttpResponseForbiddenBody, HttpResponseBody, testing::Values(100, 101, 150, 199, 304, 204));
 
+UTEST(HttpResponse, NoStreamedBodyForHeadRequest) {
+    constexpr std::string_view kHeadersEnd = "\r\n\r\n";
+
+    server::request::ResponseDataAccounter accounter;
+    const auto request = server::http::HttpRequestBuilder{accounter}.SetMethod(server::http::HttpMethod::kHead).Build();
+    auto& response = server::http::GetHttpResponseImpl(*request);
+    response.SetStatus(server::http::HttpStatus::kOk);
+
+    {
+        server::http::ResponseBodyStream body_stream{response};
+        body_stream.SetEndOfHeaders();
+        body_stream.PushBodyChunk("streamed data", engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
+    }
+
+    const auto reply = SendAndReadResponse(response);
+    const auto headers_end = reply.find(kHeadersEnd);
+    ASSERT_NE(headers_end, std::string::npos);
+    EXPECT_EQ(reply.size(), headers_end + kHeadersEnd.size());
+}
+
+TEST(HttpResponse, HeadStreamDoesNotQueueBodyChunks) {
+    server::request::ResponseDataAccounter accounter;
+    const auto request = server::http::HttpRequestBuilder{accounter}.SetMethod(server::http::HttpMethod::kHead).Build();
+    auto& response = server::http::GetHttpResponseImpl(*request);
+
+    response.SetStreamBody();
+    const auto producer = response.GetBodyProducer();
+
+    EXPECT_FALSE(std::get<server::http::HttpResponseImpl::Queue::Producer>(producer).PushNoblock("streamed data"));
+}
+
 TEST(HttpResponse, Headers) {
     constexpr http::headers::PredefinedHeader kMissingHeader{"nonexistent-header"};
+
     server::request::ResponseDataAccounter accounter{};
     auto request = server::http::HttpRequestBuilder{accounter}.Build();
     auto& response = server::http::GetHttpResponseImpl(*request);
