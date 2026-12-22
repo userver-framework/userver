@@ -35,6 +35,7 @@ class GeneratorConfig:
     )
     autodiscover_default_dict: bool = False
     strict_parsing_default: bool = True
+    split_validator_includes: bool = False
 
 
 @dataclasses.dataclass
@@ -259,6 +260,7 @@ class Generator:
         self._validate_enum_fallback(schema)
         method = SCHEMA_GENERATORS[type(schema)]
         cpp_type = method(self, fq_cpp_name, schema)  # type: ignore
+        cpp_type.split_validator_includes = self._config.split_validator_includes
         self._validate_type(cpp_type)
         self._validate_x_properties(cpp_type)
         return cpp_type

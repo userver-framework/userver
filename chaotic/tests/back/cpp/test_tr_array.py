@@ -299,3 +299,28 @@ def test_array_array_with_validators(simple_gen, cpp_primitive_type):
             validators=cpp_types.CppArrayValidator(),
         ),
     }
+
+
+@pytest.mark.parametrize(
+    'validation,headers',
+    [
+        ({}, []),
+        ({'uniqueItems': False}, []),
+        ({'uniqueItems': True}, ['unique_items']),
+        ({'minItems': 0}, ['min_items']),
+        ({'maxItems': 0}, ['max_items']),
+        ({'minItems': 0, 'maxItems': 3}, ['min_items', 'max_items']),
+    ],
+)
+@pytest.mark.parametrize('nested', [False, True])
+def test_array_validator_includes(simple_gen, validation, headers, nested):
+    schema = {'type': 'array', 'items': {'type': 'integer'}, **validation}
+    if nested:
+        schema = {'type': 'array', 'items': schema}
+    cpp_type = simple_gen(schema, split_validator_includes=True)['::type']
+    assert set(cpp_type.definition_includes()) == {
+        'userver/chaotic/array.hpp',
+        'userver/chaotic/with_type.hpp',
+        'userver/chaotic/primitive.hpp',
+        *(f'userver/chaotic/validators/{header}.hpp' for header in headers),
+    }

@@ -86,7 +86,7 @@ def hash_schema(schema: Any) -> str:
 
 
 class CompilerBase:
-    def __init__(self, *, strict_parsing_default: bool) -> None:
+    def __init__(self, *, strict_parsing_default: bool, split_validator_includes: bool = False) -> None:
         self._variables_types: dict[str, dict[str, cpp_types.CppType]] = {}
         self._definitions: dict[
             str,
@@ -96,6 +96,7 @@ class CompilerBase:
         self._schema_hashes: dict[str, str] = {}
         self.seen_includes: dict[str, set[str]] = {}
         self._strict_parsing_default = strict_parsing_default
+        self._split_validator_includes = split_validator_includes
 
     def extract_definition_names(self, filepath: str) -> list[str]:
         content = front_parser.load_schema_file(filepath, yaml_loader=getattr(yaml, 'CLoader', yaml.Loader))
@@ -245,6 +246,7 @@ class CompilerBase:
                 infile_to_name_func=cpp_name_func,
                 autodiscover_default_dict=True,
                 strict_parsing_default=self._strict_parsing_default,
+                split_validator_includes=self._split_validator_includes,
             ),
         )
         types = gen.generate_types(

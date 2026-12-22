@@ -37,8 +37,10 @@ class BaseTranslator(abc.ABC):
         *,
         spec,
         include_dirs: list[str] | None,
+        split_validator_includes: bool = False,
         extra_reraise: tuple[type[BaseException], ...] = (),
     ) -> None:
+        self._split_validator_includes = split_validator_includes
         self._spec = spec
         self._include_dirs = include_dirs
         try:
@@ -81,6 +83,7 @@ class BaseTranslator(abc.ABC):
                 namespaces={schema.source_location().filepath: '' for schema in service.schemas.values()},
                 infile_to_name_func=self.map_infile_path_to_cpp_type,
                 include_dirs=self._include_dirs,
+                split_validator_includes=self._split_validator_includes,
             ),
         )
         self._spec.schemas = gen.generate_types(resolved_schemas)
@@ -338,6 +341,7 @@ class BaseTranslator(abc.ABC):
                 namespaces={schema.source_location().filepath: ''},
                 infile_to_name_func=self.map_infile_path_to_cpp_type,
                 include_dirs=self._include_dirs,
+                split_validator_includes=self._split_validator_includes,
             ),
         )
         gen_types = gen.generate_types(

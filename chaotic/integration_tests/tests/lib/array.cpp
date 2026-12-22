@@ -14,7 +14,7 @@
 
 #include <userver/chaotic/array.hpp>
 #include <userver/chaotic/primitive.hpp>
-#include <userver/chaotic/validators.hpp>
+#include <userver/chaotic/validators/min_items.hpp>
 #include <userver/formats/json.hpp>
 #include <userver/formats/serialize/common_containers.hpp>
 #include <userver/formats/serialize/to.hpp>

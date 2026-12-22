@@ -77,3 +77,27 @@ def test_primitive_reference_preserves_indirection(indirect, cpp_primitive_type)
         self_ref=False,
     )
     assert reference.is_native_json_scalar() == (not indirect)
+
+
+@pytest.mark.parametrize(
+    'schema,headers',
+    [
+        ({'type': 'integer'}, []),
+        ({'type': 'number', 'minimum': 0}, ['minimum']),
+        ({'type': 'number', 'maximum': 0}, ['maximum']),
+        ({'type': 'number', 'exclusiveMinimum': 0}, ['exclusive_minimum']),
+        ({'type': 'number', 'exclusiveMaximum': 0}, ['exclusive_maximum']),
+        ({'type': 'string'}, []),
+        ({'type': 'string', 'minLength': 0}, ['min_length']),
+        ({'type': 'string', 'maxLength': 0}, ['max_length']),
+        ({'type': 'string', 'minLength': 0, 'maxLength': 3}, ['min_max_length']),
+        ({'type': 'string', 'pattern': '^a'}, ['pattern']),
+        ({'type': 'string', 'pattern': ''}, ['pattern']),
+    ],
+)
+def test_primitive_validator_includes(simple_gen, schema, headers):
+    cpp_type = simple_gen(schema, split_validator_includes=True)['::type']
+    assert set(cpp_type.definition_includes()) == {
+        'userver/chaotic/primitive.hpp',
+        *(f'userver/chaotic/validators/{header}.hpp' for header in headers),
+    }

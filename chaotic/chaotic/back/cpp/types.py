@@ -18,6 +18,8 @@ class CppType:
     nullable: bool  # TODO: maybe move into  field?
     user_cpp_type: str | None
 
+    split_validator_includes: bool = dataclasses.field(default=False, init=False, compare=False, repr=False)
+
     _only_json_reason = ''
 
     KNOWN_X_PROPERTIES = []  # type: ignore
@@ -339,10 +341,28 @@ class CppPrimitiveType(CppType):
 
     def definition_includes(self) -> list[str]:
         includes = ['userver/chaotic/primitive.hpp']
-        if not self.validators.is_none():
-            includes.append('userver/chaotic/validators.hpp')
-        if self.validators.pattern:
-            includes.append('userver/chaotic/validators_pattern.hpp')
+        if not self.split_validator_includes:
+            if not self.validators.is_none():
+                includes.append('userver/chaotic/validators.hpp')
+            if self.validators.pattern:
+                includes.append('userver/chaotic/validators_pattern.hpp')
+        else:
+            if self.validators.min is not None:
+                includes.append('userver/chaotic/validators/minimum.hpp')
+            if self.validators.max is not None:
+                includes.append('userver/chaotic/validators/maximum.hpp')
+            if self.validators.exclusiveMin is not None:
+                includes.append('userver/chaotic/validators/exclusive_minimum.hpp')
+            if self.validators.exclusiveMax is not None:
+                includes.append('userver/chaotic/validators/exclusive_maximum.hpp')
+            if self.validators.pattern is not None:
+                includes.append('userver/chaotic/validators/pattern.hpp')
+            if self.validators.minLength is not None and self.validators.maxLength is not None:
+                includes.append('userver/chaotic/validators/min_max_length.hpp')
+            elif self.validators.minLength is not None:
+                includes.append('userver/chaotic/validators/min_length.hpp')
+            elif self.validators.maxLength is not None:
+                includes.append('userver/chaotic/validators/max_length.hpp')
         if self.user_cpp_type:
             includes.append('userver/chaotic/with_type.hpp')
         return includes
@@ -1109,10 +1129,19 @@ class CppArray(CppType):
         return includes
 
     def definition_includes(self) -> list[str]:
-        return [
+        includes = [
             'userver/chaotic/array.hpp',
             'userver/chaotic/with_type.hpp',
         ] + self.items.definition_includes()
+        if not self.split_validator_includes:
+            return includes
+        if self.validators.minItems is not None:
+            includes.append('userver/chaotic/validators/min_items.hpp')
+        if self.validators.maxItems is not None:
+            includes.append('userver/chaotic/validators/max_items.hpp')
+        if self.validators.uniqueItems:
+            includes.append('userver/chaotic/validators/unique_items.hpp')
+        return includes
 
     def sax_parser_includes(self) -> list[str]:
         return super().sax_parser_includes() + self.items.sax_parser_includes()

@@ -7,6 +7,8 @@
 #include <userver/utest/assert_macros.hpp>
 
 #include <userver/chaotic/sax_parser.hpp>
+#include <userver/chaotic/validators/min_items.hpp>
+#include <userver/chaotic/validators/minimum.hpp>
 #include <userver/chaotic/validators/pattern.hpp>
 #include <userver/formats/json/inline.hpp>
 #include <userver/formats/json/parser/int_parser.hpp>

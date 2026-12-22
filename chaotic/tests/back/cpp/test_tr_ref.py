@@ -1,3 +1,5 @@
+import pytest
+
 from chaotic.back.cpp import translator
 from chaotic.back.cpp import type_name
 from chaotic.back.cpp import types as cpp_types
@@ -50,4 +52,32 @@ def test_simple_ref(clean, cpp_name_func, schema_parser):
                 fields={},
             ),
         ),
+    }
+
+
+@pytest.mark.parametrize(
+    'split, headers',
+    [
+        (False, {'validators.hpp', 'validators_pattern.hpp'}),
+        (True, {'validators/pattern.hpp', 'validators/unique_items.hpp'}),
+    ],
+)
+def test_ref_validator_includes(schema_parser, cpp_name_func, split, headers):
+    schema_parser.parse_schema(
+        '/definitions/Values',
+        {'type': 'array', 'uniqueItems': True, 'items': {'type': 'string', 'pattern': '^a'}},
+    )
+    schema_parser.parse_schema('/definitions/Ref', {'$ref': '#/definitions/Values'})
+    schemas = ref_resolver.RefResolver().sort_schemas(schema_parser.parsed_schemas())
+    generator = translator.Generator(
+        config=translator.GeneratorConfig(
+            namespaces={'vfull': ''}, infile_to_name_func=cpp_name_func, split_validator_includes=split
+        ),
+    )
+    result = generator.generate_types(schemas)
+    assert set(result['::Ref'].definition_includes()) == {
+        'userver/chaotic/array.hpp',
+        'userver/chaotic/with_type.hpp',
+        'userver/chaotic/primitive.hpp',
+        *(f'userver/chaotic/{header}' for header in headers),
     }
