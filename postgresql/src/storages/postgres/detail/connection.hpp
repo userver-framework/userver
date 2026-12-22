@@ -42,6 +42,8 @@ enum class ConnectionState {
 
 namespace detail {
 
+class DsnAddressHints;
+
 class ConnectionImpl;
 
 /// @brief PostreSQL connection class
@@ -144,7 +146,8 @@ public:
         const testsuite::PostgresControl& testsuite_pg_ctl,
         const error_injection::Settings& ei_settings,
         engine::SemaphoreLock&& size_lock,
-        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+        const DsnAddressHints* address_hints = nullptr
     );
 
     /// Close the connection

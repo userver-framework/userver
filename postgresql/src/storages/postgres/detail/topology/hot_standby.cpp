@@ -178,7 +178,8 @@ HotStandby::HotStandby(
     const DefaultCommandControls& default_cmd_ctls,
     const testsuite::PostgresControl& testsuite_pg_ctl,
     error_injection::Settings ei_settings,
-    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+    std::shared_ptr<DsnAddressHints> address_hints
 )
     : TopologyBase(
           bg_task_processor,
@@ -189,7 +190,8 @@ HotStandby::HotStandby(
           default_cmd_ctls,
           testsuite_pg_ctl,
           std::move(ei_settings),
-          std::move(metrics)
+          std::move(metrics),
+          std::move(address_hints)
       ),
       host_states_{GetDsnList().begin(), GetDsnList().end()},
       dsn_stats_(GetDsnList().size())

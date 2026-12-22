@@ -7,10 +7,13 @@
 #include <memory>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <libpq-fe.h>
+
+#include <storages/postgres/detail/dsn.hpp>
 
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/logging/log.hpp>
@@ -123,6 +126,71 @@ Dsn MakeDsn(const T& values) {
 }
 
 }  // namespace
+
+Dsn detail::WithEndpoint(
+    const Dsn& dsn,
+    const std::string& host,
+    const std::string& port,
+    const clients::dns::AddrVector& addresses
+) {
+    std::map<std::string, std::string> options;
+    ParseDSNOptions(dsn, [&options](PQconninfoOption* opt) {
+        if (std::strcmp(opt->keyword, "hostaddr") != 0 && std::strcmp(opt->keyword, "target_session_attrs") != 0) {
+            options.emplace(opt->keyword, opt->val);
+        }
+    });
+    options["host"] = host;
+    options["port"] = port;
+    if (!addresses.empty()) {
+        std::vector<std::string> addrs;
+        for (const auto& addr : addresses) {
+            addrs.push_back(addr.PrimaryAddressString());
+        }
+        options["host"] = JoinDsnValues(std::vector<std::string>(addrs.size(), host));
+        options["hostaddr"] = JoinDsnValues(addrs);
+    }
+    std::string result;
+    for (const auto& [key, value] : options) {
+        if (!result.empty()) {
+            result += ' ';
+        }
+        // Always quote: explicit empty values and whitespace in credentials must
+        // survive rebuilding the DSN. Leave the existing DSN builders unchanged.
+        result += key + "='";
+        for (const char c : value) {
+            if (c == '\\' || c == '\'') {
+                result += '\\';
+            }
+            result += c;
+        }
+        result += '\'';
+    }
+    return Dsn{std::move(result)};
+}
+
+void detail::DsnAddressHints::Update(Entries entries) { entries_.Assign(std::move(entries)); }
+
+Dsn detail::DsnAddressHints::Resolve(
+    const Dsn& dsn,
+    clients::dns::Resolver& resolver,
+    engine::Deadline deadline
+) const {
+    const auto options = OptionsFromDsn(dsn);
+    const auto entries = entries_.Read();
+    const auto it = entries->find({options.host, options.port});
+    if (it == entries->end() || it->second.expires.IsReached()) {
+        return ResolveDsnHostaddrs(dsn, resolver, deadline);
+    }
+    clients::dns::AddrVector addresses;
+    try {
+        // A cache miss starts an ordinary background lookup. Suggestions are
+        // private to this discovery and only bridge the wait for that answer.
+        addresses = resolver.Resolve(options.host, engine::Deadline::Passed());
+    } catch (const clients::dns::NotResolvedException&) {
+        addresses = it->second.addresses;
+    }
+    return detail::WithEndpoint(dsn, options.host, options.port, addresses);
+}
 
 DsnList SplitByHost(const Dsn& dsn) {
     std::ostringstream options;
