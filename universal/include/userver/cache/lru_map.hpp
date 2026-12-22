@@ -34,6 +34,12 @@ public:
     /// @returns true if key is a new one
     bool Put(const T& key, U value) { return impl_.Put(key, std::move(value)); }
 
+    /// Same as Put, using a precomputed hash of the key
+    /// @param hash must be equal to Hash{}(key)
+    bool PutHashed(const T& key, U value, std::size_t hash) {
+        return impl_.PutHashed(key, std::move(value), hash);
+    }
+
     /// Returns pointer to value if the key is in LRU and updates its usage;
     /// constructs and adds a new key/value otherwise.
     /// @warning Returned pointer may be freed on the next map access!
@@ -45,10 +51,18 @@ public:
     /// Removes key from LRU
     void Erase(const T& key) { impl_.Erase(key); }
 
+    /// Same as Erase, using a precomputed hash of the key
+    /// @param hash must be equal to Hash{}(key)
+    void EraseHashed(const T& key, std::size_t hash) { impl_.EraseHashed(key, hash); }
+
     /// Returns pointer to value if the key is in LRU and updates its usage;
     /// returns nullptr otherwise.
     /// @warning Returned pointer may be freed on the next map access!
     U* Get(const T& key) { return impl_.Get(key); }
+
+    /// Same as Get, using a precomputed hash of the key
+    /// @param hash must be equal to Hash{}(key)
+    U* GetHashed(const T& key, std::size_t hash) { return impl_.GetHashed(key, hash); }
 
     /// Returns pointer to value if the key is in LRU and updates its usage;
     /// returns nullptr otherwise.
@@ -62,6 +76,16 @@ public:
     /// otherwise without modifying the cache.
     U GetOr(const T& key, const U& default_value) {
         auto* ptr = impl_.Get(key);
+        if (ptr) {
+            return *ptr;
+        }
+        return default_value;
+    }
+
+    /// Same as GetOr, using a precomputed hash of the key
+    /// @param hash must be equal to Hash{}(key)
+    U GetOrHashed(const T& key, const U& default_value, std::size_t hash) {
+        auto* ptr = impl_.GetHashed(key, hash);
         if (ptr) {
             return *ptr;
         }
