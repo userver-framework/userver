@@ -93,7 +93,8 @@ def utask_lookup_userver_namespace():
     )
 
 
-USERVER_NAMESPACE = utask_lookup_userver_namespace()
+if 'USERVER_NAMESPACE' not in globals():
+    USERVER_NAMESPACE = utask_lookup_userver_namespace()
 
 VOID_PP_T = gdb.lookup_type('void').pointer().pointer()
 
@@ -368,6 +369,9 @@ class Span:
         local_storage = utask_unwrap_optional(task['local_storage_'])
         if not local_storage:
             return None
+        # Partial debug information can omit the definition of task-local Storage.
+        if not local_storage.type.strip_typedefs().fields():
+            return None
         storage_impl = local_storage['impl_']['storage_'].address.cast(Span._storage_impl_type().pointer())
         data_ptr = utask_get_unique_ptr(storage_impl['data'])
         if not data_ptr:
@@ -384,7 +388,7 @@ class Span:
         if not span_list_root or int(span_list_root.address) == int(span_list_root['next_']):
             return None
         raw_span = span_list_root['prev_']
-        return Span(gdb.parse_and_eval(f'({Span._span_impl_type().name}*){raw_span}'))
+        return Span(raw_span.cast(Span._span_impl_type().pointer()))
 
     @functools.cached_property
     def name(self) -> str:
@@ -447,6 +451,9 @@ class UtaskTasks:
                     f'{USERVER_NAMESPACE}engine::impl::TaskContext::CoroFunc'
                 ):
                     frame.select()
+                    if gdb.lookup_symbol('context', frame.block())[0] is None:
+                        frame = frame.older()
+                        continue
                     try:
                         if (
                             task := frame.read_var('context', frame.block())
@@ -470,11 +477,11 @@ class UtaskTasks:
 
     @functools.cached_property
     def _page_size(self):
-        return gdb.parse_and_eval(f'{USERVER_NAMESPACE}engine::coro::debug::page_size')
+        return gdb.parse_and_eval(f"(size_t)'{USERVER_NAMESPACE}engine::coro::debug::page_size'")
 
     @functools.cached_property
     def _allocator_stack_size(self):
-        return gdb.parse_and_eval(f'{USERVER_NAMESPACE}engine::coro::debug::allocator_stack_size')
+        return gdb.parse_and_eval(f"(size_t)'{USERVER_NAMESPACE}engine::coro::debug::allocator_stack_size'")
 
     def _lookup_mappings(self):
         is_coredump = (connection := gdb.selected_inferior().connection) and connection.type == 'core'
@@ -615,8 +622,10 @@ class UtaskListCmd(gdb.Command):
                 return False
             if args.id and task.task_id != args.id:
                 return False
-            if args.name and not args.name.search(task.attached_span.name):
-                return False
+            if args.name:
+                span = task.attached_span
+                if span is None or not args.name.search(span.name):
+                    return False
             if args.backtrace:
                 with task.switch_to():
                     backtrace = gdb.execute('bt', to_string=True)

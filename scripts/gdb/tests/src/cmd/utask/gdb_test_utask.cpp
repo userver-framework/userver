@@ -1,3 +1,5 @@
+#include <string_view>
+
 #include <boost/stacktrace.hpp>
 
 #include <userver/engine/async.hpp>
@@ -84,7 +86,11 @@ __attribute__((noinline)) static void TestSleepingCoroutine(bool no_span = false
                 "   f'{gdb.parse_and_eval(\"root_coro_addr\")}[RE_DQSP]+suspended[RE_DQSP]+span\\n'\n"
                 "   f'{gdb.parse_and_eval(\"new_coro\")}[RE_DQSP]+running[RE_DQSP]+{new_coro_span}',\n"
                 "   gdb.execute('utask list', to_string=True)\n"
-                ")"
+                ")\n"
+                "matching_tasks = gdb.execute('utask list -n ^span$', to_string=True).splitlines()[1:]\n"
+                "assert [task.split() for task in matching_tasks] == [\n"
+                "    [str(gdb.parse_and_eval('root_coro_addr')), 'suspended', 'span'],\n"
+                "]"
             );
             std::vector<const void*> root_frames_addrs;
             root_frames_addrs.reserve(root_stacktrace.size());
@@ -263,7 +269,10 @@ void RunBenchmarks() {
 
 USERVER_NAMESPACE_END
 
-int main() {
+int main(int argc, char* argv[]) {
+    if (argc == 2 && std::string_view{argv[1]} == "--skip-test-commands") {
+        return 0;
+    }
     USERVER_NAMESPACE::RunTests();
     USERVER_NAMESPACE::RunBenchmarks();
 }

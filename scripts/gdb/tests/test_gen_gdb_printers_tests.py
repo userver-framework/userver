@@ -1,6 +1,9 @@
 import ast
+import importlib.util
+import json
 from pathlib import Path
 import sys
+import traceback
 import types
 
 import pytest
@@ -63,3 +66,99 @@ def test_utask_embedded_script_function_prefixes():
 @pytest.mark.parametrize(('script_path', 'function_prefix'), UNIVERSAL_GDB_SCRIPT_FUNCTION_PREFIXES)
 def test_universal_embedded_script_function_prefixes(script_path, function_prefix):
     _assert_embedded_script_function_prefixes(script_path, function_prefix)
+
+
+def test_utask_skips_missing_context_frame(capsys):
+    task_type = object()
+    task = types.SimpleNamespace(type=task_type)
+    selected = []
+
+    class Frame:
+        def __init__(self, context, older=None, name='userver::engine::impl::TaskContext::CoroFunc'):
+            self.context = context
+            self._older = older
+            self._name = name
+
+        def name(self):
+            return self._name
+
+        def select(self):
+            selected[:] = [self]
+
+        def older(self):
+            return self._older
+
+        def block(self):
+            return self
+
+        def read_var(self, name, block):
+            assert name == 'context' and block is self
+            if self.context is None:
+                raise ValueError("Variable 'context' not found.")
+            return self.context
+
+        def level(self):
+            return 0
+
+        def is_valid(self):
+            return True
+
+    outer = Frame(task)
+    inline = Frame(None, outer)
+    original = Frame(None, inline, 'worker')
+    original.select()
+    gdb = types.SimpleNamespace(
+        Frame=object,
+        Value=object,
+        selected_frame=lambda: selected[0],
+        lookup_symbol=lambda name, block: (block.context, False),
+    )
+    source = get_source_path('scripts/gdb/pretty_printers/cmd/utask/cmd.py')
+    classes = {node.name: node for node in ast.parse(source.read_text()).body if isinstance(node, ast.ClassDef)}
+    method = next(
+        node
+        for node in classes['UtaskTasks'].body
+        if isinstance(node, ast.FunctionDef) and node.name == '_get_task_from_stacktrace'
+    )
+    method.decorator_list = []
+    context = {
+        'gdb': gdb,
+        'traceback': traceback,
+        'USERVER_NAMESPACE': 'userver::',
+        'TaskContext': types.SimpleNamespace(_native_type=lambda: types.SimpleNamespace(pointer=lambda: task_type)),
+    }
+    definitions = [classes['SafeFrame'], classes['UtaskFrameGuard'], method]
+    exec(compile(ast.Module(body=definitions, type_ignores=[]), str(source), 'exec'), context)
+
+    assert context['_get_task_from_stacktrace']() is task
+    assert selected == [original]
+    output = capsys.readouterr()
+    assert output.out == output.err == ''
+
+
+@pytest.mark.parametrize('namespace', ['', 'userver::', 'custom::v1::'])
+def test_embedded_namespace_without_debug_symbols(tmp_path, monkeypatch, namespace):
+    generator_path = get_source_path('scripts/gdb/gen_gdb_printers.py')
+    spec = importlib.util.spec_from_file_location('gen_gdb_printers', generator_path)
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+
+    script = tmp_path / 'printer.py'
+    script.write_text(f'assert USERVER_NAMESPACE == {namespace!r}\n', encoding='utf-8')
+    header = tmp_path / 'printer.hpp'
+    generator.generate(str(header), str(script), namespace)
+
+    payload_lines = []
+    for line in header.read_text(encoding='utf-8').splitlines():
+        if line.startswith('    ".ascii '):
+            assembly = json.loads(line.strip())
+            if assembly.startswith('.ascii "\\4gdb.'):
+                continue
+            payload_lines.append(json.loads(assembly[len('.ascii ') :].strip()))
+    payload = ''.join(payload_lines)
+    gdb = types.ModuleType('gdb')
+    printing = types.ModuleType('gdb.printing')
+    gdb.printing = printing
+    monkeypatch.setitem(sys.modules, 'gdb', gdb)
+    monkeypatch.setitem(sys.modules, 'gdb.printing', printing)
+    exec(payload, {})

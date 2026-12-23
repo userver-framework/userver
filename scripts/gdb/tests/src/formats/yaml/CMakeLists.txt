@@ -1,1 +1,5 @@
 add_gdb_test_program(universal yaml "gdb_test_yaml.cpp" userver-universal)
+target_link_libraries(userver-gdb-test-yaml PRIVATE yaml-cpp)
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    target_compile_options(userver-gdb-test-yaml PRIVATE -fstandalone-debug)
+endif()

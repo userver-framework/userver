@@ -1,3 +1,5 @@
+#include <yaml-cpp/node/detail/node.h>
+
 #include <userver/formats/yaml/inline.hpp>
 #include <userver/formats/yaml/serialize.hpp>
 #include <userver/formats/yaml/value.hpp>
@@ -9,6 +11,10 @@ USERVER_NAMESPACE_BEGIN
 
 __attribute__((noinline)) static void TestGdbPrinters() {
     using formats::yaml::MakeArray, formats::yaml::MakeObject;
+
+    // Keep complete yaml-cpp types when dependencies contain only line-table debug information.
+    YAML::detail::node debug_node;
+    DoNotOptimize(debug_node);
 
     auto new_value = [](auto&& val) {
         return formats::yaml::ValueBuilder(std::forward<decltype(val)>(val)).ExtractValue();

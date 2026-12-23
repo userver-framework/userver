@@ -1,4 +1,5 @@
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -89,19 +90,31 @@ def MAKE_COREDUMP_AND_SWITCH_TO():
     if not is_coredump:
         return lambda: None
     def command():
+        global _core_loaded
         corefile = tempfile.NamedTemporaryFile(delete=False, suffix='.core').name
         gdb.execute(f'gcore {corefile}', to_string=True)
         gdb.execute('kill', to_string=True)
         gdb.execute(f'core-file {corefile}', to_string=True)
+        _core_loaded = True
 
         for test_command in _coredump_tests:
             test_command()
+            _completed_tests.add(test_command)
 
     return command
 
 _return_code = 0
 _tests_to_run = []
 _coredump_tests = []
+_expected_tests = set()
+_completed_tests = set()
+_core_loaded = False
+
+def _run_test(index):
+    test_command = _tests_to_run[index]
+    test_command()
+    _completed_tests.add(test_command)
+
 try:
 """
 
@@ -115,26 +128,44 @@ _userver_namespace = """
 
 _test_coredump = """
     is_coredump = {is_coredump}
+    gdb.execute('start', to_string=True)
 """
 
 _breakpoint = """\
     test_command = {text}
-    bp = gdb.Breakpoint('{input}:{line}', internal=True)
-    test_command.bp = bp
-    if is_coredump and hasattr(test_command, 'test_in_coredump') and test_command.test_in_coredump:
+    _, locations = gdb.decode_line('{input}:{line}')
+    # Line breakpoints can skip non-statement entries for multiline macros.
+    addresses = set(
+        entry.pc for location in locations or ()
+        for entry in location.symtab.linetable() if entry.line == {line}
+    )
+    assert addresses, 'No exact line entry for {input}:{line}'
+    if {is_test}:
+        _expected_tests.add(test_command)
+    core_test = is_coredump and getattr(test_command, 'test_in_coredump', False)
+    if core_test:
         _coredump_tests.append(test_command)
     else:
         last = len(_tests_to_run)
         _tests_to_run.append(test_command)
-        bp.commands = 'py _tests_to_run[' + str(last) + ']()\\ncontinue'
+    for address in addresses:
+        bp = gdb.Breakpoint(f'*{{address:#x}}', internal=True)
+        test_command.bp = bp
+        if not core_test:
+            bp.commands = 'py _run_test(' + str(last) + ')\\ncontinue'
 """
 
 _bottom = """\
-    gdb.execute('start', to_string=True)
     try:
         gdb.execute('continue', to_string=True)
     except gdb.error:
         pass
+
+    expected = set(_coredump_tests) if is_coredump else _expected_tests
+    assert expected, 'No test commands found'
+    assert not is_coredump or _core_loaded, 'No core dump loaded'
+    missing = [test.bp.location for test in expected - _completed_tests]
+    assert not missing, f'Unreached test commands: {missing}'
 
 except BaseException:
     traceback.print_exc()
@@ -189,8 +220,14 @@ def generate_test_script(
             # Expressions are compiled in the generated test script and then again by TEST_COMMAND.
             expr = expr.replace('[RE_DQSP]', '[\\\\t ]')
             expr = expr.replace('[RE_DQNSP]', '[\\\\t\\\\n ]')
+            # Source roots can be remapped in DWARF.
             output.write(
-                _breakpoint.format(input=input_path, line=line, text=expr),
+                _breakpoint.format(
+                    input=os.path.basename(input_path),
+                    line=line,
+                    text=expr,
+                    is_test=match.group(1) != 'MAKE_COREDUMP_AND_SWITCH_TO',
+                ),
             )
         output.write(_bottom)
     res = subprocess.run(['python3', '-m', 'py_compile', output_path], capture_output=True, text=True)

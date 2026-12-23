@@ -29,9 +29,13 @@ def generate(printers_header: str, printers_script: str, userver_namespace: str 
     marshalized_split = '\n' + '\n'.join(
         str(marshalized[i : i + string_len]) for i in range(0, len(marshalized), string_len)
     )
+    script_globals = {'__name__': '__main__'}
+    if userver_namespace is not None:
+        script_globals['USERVER_NAMESPACE'] = userver_namespace
+
     gdb_script_body = (
         'import gdb, gdb.printing, marshal, zlib, base64\n'
-        f"exec(marshal.loads(zlib.decompress(base64.decodebytes({marshalized_split}))), {{'__name__': '__main__'}})"
+        f'exec(marshal.loads(zlib.decompress(base64.decodebytes({marshalized_split}))), {script_globals!r})'
     ).split('\n')
 
     namespace_metadata = ''

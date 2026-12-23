@@ -208,3 +208,28 @@ def test_gdb_printers(
         os.unlink(benchmark_report)
         if split_directory:
             split_directory.cleanup()
+
+
+@pytest.mark.skipif('gdb_test_utask' not in test_params, reason='requires the utask fixture')
+def test_unreached_test_breakpoints_fail(tmp_path):
+    test_program, test_source = test_params['gdb_test_utask']
+    tester = tmp_path / 'unreached.py'
+    generate_test_script(test_source, str(tester), benchmark_report=str(tmp_path / 'benchmark.log'))
+    cmd = [
+        gdb_executable,
+        '-iex',
+        f'add-auto-load-safe-path {test_program}',
+        '-ex',
+        'set confirm off',
+        '-ex',
+        'set args --skip-test-commands',
+        '--batch',
+        '-x',
+        str(tester),
+        test_program,
+    ]
+    if gdb_init_script:
+        cmd[1:1] = ['-ix', gdb_init_script]
+    result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert result.returncode == 1, result.stdout
+    assert 'Unreached test commands:' in result.stdout
