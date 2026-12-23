@@ -76,6 +76,8 @@ cpmaddpackage(
 
 set(KAFKA_CPM TRUE)
 
+# librdkafka 2.5.0 uses legacy ZSTD variables that may omit the include directory.
+target_link_libraries(rdkafka PRIVATE zstd::zstd)
 target_compile_options(rdkafka PRIVATE "-Wno-ignored-qualifiers")
 mark_targets_as_system("${RdKafka_SOURCE_DIR}")
 add_library(RdKafka::rdkafka ALIAS rdkafka)

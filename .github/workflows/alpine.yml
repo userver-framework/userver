@@ -90,7 +90,7 @@ jobs:
           - name: Install test dependencies
             shell: alpine.sh --root {0}
             run: |
-                apk add postgresql16 \
+                apk add postgresql18 \
                         redis \
                         rabbitmq-server \
 

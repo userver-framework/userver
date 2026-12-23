@@ -1,4 +1,3 @@
-aws-sdk-cpp-dev
 benchmark-dev
 boost1.84-dev
 boost1.84-static
@@ -34,7 +33,7 @@ openldap-dev
 openssl-dev
 openssl-libs-static
 patch
-postgresql16-dev
+postgresql18-dev
 protobuf-c-compiler
 protobuf-c-dev
 protobuf-dev
