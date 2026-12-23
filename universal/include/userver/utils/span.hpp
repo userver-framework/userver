@@ -8,6 +8,7 @@
 #include <iterator>
 #include <span>
 #include <type_traits>
+#include <version>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -17,8 +18,10 @@ namespace utils {
 template <typename T>
 class span : public std::span<T> {  // NOLINT(readability-identifier-naming)
 public:
+#ifndef __cpp_lib_ranges_as_const
     // std::span gains this alias only in C++23.
     using const_iterator = typename std::span<T>::iterator;
+#endif
 
     using std::span<T>::span;
 

@@ -12,6 +12,7 @@ USERVER_NAMESPACE_BEGIN
 TEST(UtilsSpan, NonConst) {
     std::vector<int> array{1, 2, 3};
     const utils::span span = array;
+    static_assert(std::same_as<utils::span<int>::const_iterator, decltype(std::ranges::cbegin(span))>);
     EXPECT_EQ(std::accumulate(span.begin(), span.end(), 0), 6);
     EXPECT_EQ(span.data(), &*span.begin());
     EXPECT_EQ(span.size(), 3);
