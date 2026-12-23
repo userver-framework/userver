@@ -1,6 +1,7 @@
 #include <userver/utils/graphite.hpp>
 
-#include <cstring>
+#include <cctype>
+#include <string_view>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -8,9 +9,13 @@ namespace utils::graphite {
 
 namespace {
 
+constexpr std::string_view kPrintablePunctuation = "-_:=/[]()\"?";
+
 /* ^[-_0-9a-zA-Z.:=/\[\]()"?]+$ */
 bool IsPrintable(char c) {
-    if (strchr("-_:=/[]()\"?", c)) {
+    // std::strchr treats the terminating null byte as part of the string, so a NUL
+    // byte would be reported as printable and copied into the metric name as is.
+    if (kPrintablePunctuation.find(c) != std::string_view::npos) {
         return true;
     }
     if ('a' <= c && c <= 'z') {
