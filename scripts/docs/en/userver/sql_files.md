@@ -70,6 +70,7 @@ generate a typed C++ client from your PostgreSQL migrations and `.sql` files. Yo
 - a `PgClient` interface with one method per query, with two implementations:
     - a `ClusterPgClient` that runs the queries on a @ref storages::postgres::Cluster;
     - a `MockPgClient` (based on gmock) for unit tests.
+- a `TransactionPgClient` returned by `PgClient::Begin` that runs the same queries in one transaction.
 
 The typed client is added on top of the usual `sql_queries.hpp` / `sql_queries.cpp` by the same
 `userver_add_sql_library` call — just pass the `DTO_DIALECT` argument.
@@ -105,8 +106,9 @@ The `<group>` subdirectory is ignored.
 
 For `NAMESPACE = <ns>`:
 
-- `include/<ns>/pg_models.hpp` — `struct`s and `enum class`es for user-defined PostgreSQL types.
-- `include/<ns>/pg_client.hpp` — abstract `PgClient` interface; one `const` virtual per query.
+- `include/<ns>/pg_models.hpp` — `struct`s and `enum class`es for user-defined PostgreSQL types and query result rows.
+- `include/<ns>/pg_client.hpp` — the abstract `PgClient` interface.
+- `include/<ns>/pg_transaction.hpp` + `src/<ns>/pg_transaction.cpp` — `TransactionPgClient`, which owns the transaction returned by `Begin()`.
 - `include/<ns>/pg_cluster.hpp` + `src/<ns>/pg_cluster.cpp` — `ClusterPgClient` over @ref storages::postgres::ClusterPtr.
 - `include/<ns>/pg_mock.hpp` — `MockPgClient` based on gmock.
 - `include/<ns>/sql_queries.hpp` + `src/<ns>/sql_queries.cpp` — the raw `storages::Query` constants described above.
@@ -190,7 +192,7 @@ FROM queries.users
 WHERE id = $1;
 @endcode
 
-Generated result struct (in `pg_client.hpp`) and the method on `PgClient`:
+The generator puts the result struct in `pg_models.hpp` and the `PgClient` method in `pg_client.hpp`.
 
 @code{.cpp}
 struct GetUserByIdRow {
@@ -255,6 +257,29 @@ methods directly. From `samples/postgres_dto_service`:
 @snippet samples/postgres_dto_service/main.cpp Postgres service sample - GetValue
 
 In unit tests, depend on the `PgClient` interface instead and pass `MockPgClient` from `pg_mock.hpp`.
+
+#### Transactions
+
+`Begin({})` starts a read-write transaction. Use `Begin(host, options)` to select a host.
+Pass only SQL arguments to queries.
+
+@snippet scripts/sqldto/tests/integration_tests/client_pgtest.cpp SQLDTO transaction
+
+- `Rollback()` or destruction rolls back an open transaction.
+- `GetTransaction()` is temporary access for integrations such as STQ Outbox. Use the reference
+  before moving the client or finishing the transaction. Mocks throw `std::logic_error`.
+- For `begin.sql`, call `Begin_` in code and mock expectations. The constant stays `sql::kBegin`.
+- Transaction methods also get a trailing `_` for `TransactionPgClient`, `WithExecutor` and
+  zero-argument `Commit`, `Rollback` or `GetTransaction` queries.
+
+#### Mocking transactions
+
+@snippet scripts/sqldto/tests/integration_tests/client_pgtest.cpp SQLDTO mock transaction
+
+- Use `tests::QueryOnHost(host)` for direct calls, `tests::InTransaction()` for transactions, or `testing::_` for both.
+- Typed actions now take `tests::CallLocation` first. Its `host` is `std::nullopt` inside a transaction.
+- `mock.Transactions()` records host flags, options and state in start order.
+- Use the mock sequentially. Keep it alive until all transactions finish.
 
 ### PostgreSQL → C++ type mapping
 

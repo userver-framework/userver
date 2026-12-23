@@ -1,4 +1,4 @@
-{%- from "helpers.inc" import codegen_alert, simple_cpp_type, query_return_type -%}
+{%- from "helpers.inc" import codegen_alert, simple_cpp_type, query_args, query_return_type, query_signature -%}
 {{ codegen_alert() }}
 
 #pragma once
@@ -9,27 +9,118 @@
 
 namespace {{ namespace }} {
 
+namespace tests {
+
+struct CallLocation {
+    explicit CallLocation(std::optional<PgClient::HostType> host_type) : host(host_type) {}
+
+    bool operator==(PgClient::HostType host_type) const { return host == host_type; }
+
+    std::optional<PgClient::HostType> host;
+};
+
+inline auto QueryOnHost(PgClient::HostType host) {
+    return ::testing::Eq(host);
+}
+
+inline auto InTransaction() {
+    return ::testing::Field(&CallLocation::host, ::testing::Eq(std::nullopt));
+}
+
+enum class TransactionState { kActive, kCommitted, kRolledBack };
+
+struct TransactionInfo {
+    PgClient::HostType host_type;
+    USERVER_NAMESPACE::storages::postgres::TransactionOptions options;
+    TransactionState state{TransactionState::kActive};
+};
+
+}  // namespace tests
+
+/// Use the mock sequentially and keep it alive until all its transactions have finished.
 class MockPgClient : public PgClient {
 public:
+    using PgClient::Begin;
+
+    ::{{ namespace }}::TransactionPgClient Begin(
+        HostType host_type,
+        const USERVER_NAMESPACE::storages::postgres::TransactionOptions& options
+    ) const override {
+        return ::{{ namespace }}::TransactionPgClient{std::make_unique<class Executor>(*this, host_type, options)};
+    }
+
+    /// Returns transaction details in the order of Begin calls.
+    const std::deque<tests::TransactionInfo>& Transactions() const { return transactions_; }
     {% for query in queries %}
+
+    {{ query_signature(query, true) | indent(4) }} const override {
+        return {{ query.cpp_name }}(tests::CallLocation{host_type}{{ ', ' if query.args }}{{ query_args(query) }});
+    }
+
     {% if query.args %}
     MOCK_METHOD(
         ({{ query_return_type(query) }}),
         {{ query.cpp_name }},
         (
-            HostType host_type,
+            tests::CallLocation location,
             {% for arg in query.args %}
             const {{ simple_cpp_type(arg.cpp_type) }}& arg{{ loop.index }}{{ ',' if not loop.last }}
             {% endfor %}
         ),
-        (const, override)
+        (const)
     );
     {% else %}
-    MOCK_METHOD(({{ query_return_type(query) }}), {{ query.cpp_name }}, (HostType host_type), (const, override));
+    MOCK_METHOD(({{ query_return_type(query) }}), {{ query.cpp_name }}, (tests::CallLocation location), (const));
     {% endif %}
-
     {% endfor %}
-    ~MockPgClient() override = default;
+
+private:
+    class Executor final : public impl::TransactionExecutor {
+    public:
+        Executor(
+            const MockPgClient& client,
+            HostType host_type,
+            const USERVER_NAMESPACE::storages::postgres::TransactionOptions& options
+        ) : client_(client), state_(&client.transactions_.emplace_back(host_type, options).state) {}
+
+        ~Executor() override { Rollback(); }
+        {% for query in queries %}
+
+        {{ query_signature(query, false, 'Do') | indent(8) }} override {
+            CheckActive();
+            return client_.{{ query.cpp_name }}(tests::CallLocation{std::nullopt}{{ ', ' if query.args }}{{ query_args(query) }});
+        }
+        {% endfor %}
+
+        USERVER_NAMESPACE::storages::postgres::Transaction& GetTransaction() & USERVER_IMPL_LIFETIME_BOUND override {
+            throw std::logic_error("MockPgClient does not have a PostgreSQL transaction");
+        }
+
+        void Commit() override {
+            CheckActive();
+            *state_ = tests::TransactionState::kCommitted;
+            state_ = nullptr;
+        }
+
+        void Rollback() noexcept override {
+            if (state_) {
+                *state_ = tests::TransactionState::kRolledBack;
+                state_ = nullptr;
+            }
+        }
+
+    private:
+        void CheckActive() const {
+            if (!state_) {
+                throw USERVER_NAMESPACE::storages::postgres::NotInTransaction{};
+            }
+        }
+
+        const MockPgClient& client_;
+        tests::TransactionState* state_;
+    };
+
+    mutable std::deque<tests::TransactionInfo> transactions_;
 };
 
 }  // namespace {{ namespace }}

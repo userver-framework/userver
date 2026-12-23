@@ -112,10 +112,12 @@ function(userver_add_sql_library TARGET)
 
         set(output_files
             ${ARG_OUTPUT_DIR}/include/${ARG_NAMESPACE}/pg_models.hpp
+            ${ARG_OUTPUT_DIR}/include/${ARG_NAMESPACE}/pg_transaction.hpp
             ${ARG_OUTPUT_DIR}/include/${ARG_NAMESPACE}/pg_client.hpp
             ${ARG_OUTPUT_DIR}/include/${ARG_NAMESPACE}/pg_cluster.hpp
             ${ARG_OUTPUT_DIR}/include/${ARG_NAMESPACE}/pg_mock.hpp
             ${ARG_OUTPUT_DIR}/src/${ARG_NAMESPACE}/pg_cluster.cpp
+            ${ARG_OUTPUT_DIR}/src/${ARG_NAMESPACE}/pg_transaction.cpp
         )
         list(APPEND library_files ${output_files})
         _userver_initialize_codegen_flag()

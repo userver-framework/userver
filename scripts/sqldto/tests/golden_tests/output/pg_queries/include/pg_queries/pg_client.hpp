@@ -3,7 +3,8 @@
 #pragma once
 
 #include <pg_queries/pg_models.hpp>
-#include <userver/storages/postgres/cluster.hpp>
+#include <pg_queries/pg_transaction.hpp>
+#include <userver/storages/postgres/cluster_types.hpp>
 #include <userver/storages/postgres/io/array_types.hpp>
 #include <userver/storages/postgres/io/chrono.hpp>
 #include <userver/storages/postgres/io/enum_types.hpp>
@@ -12,76 +13,37 @@
 #include <userver/storages/postgres/io/optional.hpp>
 #include <userver/storages/postgres/io/row_types.hpp>
 #include <userver/storages/postgres/io/string_types.hpp>
-#include <userver/storages/postgres/postgres_fwd.hpp>
+#include <userver/storages/postgres/options.hpp>
 
 namespace pg_queries {
-
-struct CountUsersByStatusRow {
-    std::optional<QueriesUserStatus> status;
-    std::optional<std::int64_t> user_count;
-};
-
-struct CreateUserRow {
-    std::optional<std::int64_t> id;
-    std::optional<std::string> username;
-    std::optional<std::string> email;
-    std::optional<QueriesUserStatus> status;
-    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> created_at;
-};
-
-struct DeleteUserRow {
-    std::optional<std::int64_t> id;
-    std::optional<std::string> username;
-};
-
-struct GetActiveUsersRow {
-    std::optional<std::int64_t> id;
-    std::optional<std::string> username;
-    std::optional<std::string> email;
-    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> created_at;
-};
-
-struct GetAllUsersRow {
-    std::optional<std::int64_t> id;
-    std::optional<std::string> username;
-    std::optional<std::string> email;
-    std::optional<QueriesUserStatus> status;
-    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> created_at;
-};
-
-struct GetUserByIdRow {
-    std::optional<std::int64_t> id;
-    std::optional<std::string> username;
-    std::optional<std::string> email;
-    std::optional<QueriesUserStatus> status;
-    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> created_at;
-};
-
-struct GetUserProfileCompositeRow {
-    std::optional<std::string> display_name;
-    std::optional<std::int32_t> age;
-    std::optional<std::string> country;
-    std::optional<bool> is_verified;
-};
-
-struct GetUsersWithProfileRow {
-    std::optional<std::int64_t> id;
-    std::optional<std::string> username;
-    std::optional<std::string> email;
-    std::optional<QueriesUserProfile> profile;
-    std::optional<std::vector<std::string>> tags;
-};
-
-struct UpdateUserStatusRow {
-    std::optional<std::int64_t> id;
-    std::optional<std::string> username;
-    std::optional<QueriesUserStatus> status;
-    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> updated_at;
-};
 
 class PgClient {
 public:
     using HostType = USERVER_NAMESPACE::storages::postgres::ClusterHostTypeFlags;
+
+    /// Start a transaction in any available connection depending on transaction
+    /// options.
+    ///
+    /// If the transaction is RW, will start transaction in a connection
+    /// to master. If the transaction is RO, will start trying connections
+    /// starting with slaves.
+    /// @throws ClusterUnavailable if no hosts are available
+    ::pg_queries::TransactionPgClient Begin(
+        const USERVER_NAMESPACE::storages::postgres::TransactionOptions& options
+    ) const {
+        return Begin({}, options);
+    }
+
+    /// Start a transaction in a connection with specified host selection rules.
+    ///
+    /// If the requested host role is not available, may fall back to another
+    /// host role, see ClusterHostType.
+    /// If the transaction is RW, only master connection can be used.
+    /// @throws ClusterUnavailable if no hosts are available
+    virtual ::pg_queries::TransactionPgClient Begin(
+        HostType host_type,
+        const USERVER_NAMESPACE::storages::postgres::TransactionOptions& options
+    ) const = 0;
 
     virtual std::vector<CountUsersByStatusRow> CountUsersByStatus(HostType host_type) const = 0;
 

@@ -2,30 +2,43 @@
 
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <gmock/gmock.h>
+
+#include <userver/storages/postgres/exceptions.hpp>
+#include <userver/storages/postgres/transaction.hpp>
 #include <userver/utest/utest.hpp>
+
+#include <input/pg_mock.hpp>
+#include <input/sql_queries.hpp>
 
 namespace sqldto_tests {
 
+using namespace input;
+using namespace input::tests;
+using namespace testing;
+
 namespace {
 
-using Color = input::SmokeColor;
+using Color = SmokeColor;
 
-input::SmokeProfile MakeProfile() {
-    return input::SmokeProfile{
+SmokeProfile MakeProfile() {
+    return SmokeProfile{
         .display_name = "Alice",
         .age = 30,
         .favourite = Color::kGreen,
         .contacts =
-            std::vector<input::SmokeContact>{
-                input::SmokeContact{
+            std::vector<SmokeContact>{
+                SmokeContact{
                     .kind = "email",
                     .value = "alice@example.com",
                     .is_primary = true,
                 },
-                input::SmokeContact{
+                SmokeContact{
                     .kind = "phone",
                     .value = "+1-111-111-1111",
                     .is_primary = false,
@@ -38,6 +51,91 @@ class PgSmokeTest : public PgSmokeTestBase {};
 
 }  // namespace
 
+UTEST(MockPgClient, SharedExpectation) {
+    // [SQLDTO mock transaction]
+    StrictMock<MockPgClient> mock;
+    EXPECT_CALL(mock, SelectItemCount(_)).Times(2).WillRepeatedly(Return(3));
+
+    EXPECT_EQ(mock.SelectItemCount(pg::ClusterHostType::kMaster), 3);
+    auto trx = mock.Begin(pg::Transaction::RW);
+    EXPECT_EQ(trx.SelectItemCount(), 3);
+    trx.Commit();
+
+    ASSERT_EQ(mock.Transactions().size(), 1U);
+    EXPECT_EQ(mock.Transactions().front().state, TransactionState::kCommitted);
+    // [SQLDTO mock transaction]
+}
+
+UTEST(MockPgClient, HostMatchersOnlyMatchDirectCalls) {
+    const auto host = pg::ClusterHostType::kMaster;
+    const CallLocation direct{host};
+    const CallLocation transactional{std::nullopt};
+
+    EXPECT_THAT(direct, QueryOnHost(host));
+    EXPECT_THAT(direct, Not(QueryOnHost(pg::ClusterHostType::kSlave)));
+    EXPECT_THAT(direct, Not(InTransaction()));
+    EXPECT_THAT(transactional, InTransaction());
+    EXPECT_THAT(transactional, Not(QueryOnHost(host)));
+}
+
+UTEST(MockPgClient, RecordsTransactionsInBeginOrder) {
+    StrictMock<MockPgClient> mock;
+    const auto host = pg::ClusterHostType::kMaster;
+    EXPECT_CALL(mock, SelectItemCount(QueryOnHost(host))).WillOnce(Return(1));
+    EXPECT_CALL(mock, SelectItemCount(InTransaction())).WillOnce(Return(2));
+    EXPECT_CALL(mock, UpdateItemColor(InTransaction(), Optional(42), Optional(Color::kBlue)));
+
+    auto first = mock.Begin(host, pg::Transaction::RW);
+    auto second = mock.Begin(pg::Transaction::RO);
+    EXPECT_EQ(mock.SelectItemCount(host), 1);
+    EXPECT_EQ(second.SelectItemCount(), 2);
+    second.Rollback();
+    first.UpdateItemColor(42, Color::kBlue);
+    first.Commit();
+    first.Rollback();
+
+    const auto& transactions = mock.Transactions();
+    ASSERT_EQ(transactions.size(), 2U);
+    EXPECT_EQ(transactions.front().host_type, host);
+    EXPECT_EQ(transactions.front().state, TransactionState::kCommitted);
+    EXPECT_EQ(transactions.back().options, pg::Transaction::RO);
+    EXPECT_EQ(transactions.back().state, TransactionState::kRolledBack);
+    EXPECT_THROW(first.SelectItemCount(), pg::NotInTransaction);
+    EXPECT_THROW(second.Commit(), pg::NotInTransaction);
+}
+
+UTEST(MockPgClient, RollbackOnScopeExitAfterMove) {
+    StrictMock<MockPgClient> mock;
+    {
+        auto trx = mock.Begin({});
+        auto moved = std::move(trx);
+        trx.Rollback();
+        EXPECT_THROW(moved.GetTransaction(), std::logic_error);
+        EXPECT_THROW(trx.Commit(), pg::NotInTransaction);
+        ASSERT_EQ(mock.Transactions().size(), 1U);
+        EXPECT_EQ(mock.Transactions().front().state, TransactionState::kActive);
+    }
+    EXPECT_EQ(mock.Transactions().front().state, TransactionState::kRolledBack);
+}
+
+UTEST(MockPgClient, MoveAssignmentRollsBackReplacedTransaction) {
+    StrictMock<MockPgClient> mock;
+    EXPECT_CALL(mock, SelectItemCount(InTransaction())).WillOnce(Return(42));
+
+    {
+        auto first = mock.Begin({});
+        auto second = mock.Begin({});
+        first = std::move(second);
+
+        ASSERT_EQ(mock.Transactions().size(), 2U);
+        EXPECT_EQ(mock.Transactions().front().state, TransactionState::kRolledBack);
+        EXPECT_THROW(second.SelectItemCount(), pg::NotInTransaction);
+        EXPECT_EQ(first.SelectItemCount(), 42);
+        first.Commit();
+    }
+    EXPECT_EQ(mock.Transactions().back().state, TransactionState::kCommitted);
+}
+
 UTEST_F(PgSmokeTest, InsertAndCount) {
     const auto host = pg::ClusterHostType::kMaster;
 
@@ -48,6 +146,71 @@ UTEST_F(PgSmokeTest, InsertAndCount) {
     const auto count = client_->SelectItemCount(host);
     ASSERT_TRUE(count.has_value());
     EXPECT_EQ(*count, 3);
+}
+
+UTEST_F(PgSmokeTest, BeginQueryAndTransaction) {
+    EXPECT_EQ(client_->Begin_(pg::ClusterHostType::kMaster), 42);
+
+    auto trx = client_->Begin({});
+    EXPECT_EQ(trx.Begin_(), 42);
+    trx.Commit();
+}
+
+UTEST_F(PgSmokeTest, TransactionCommit) {
+    // [SQLDTO transaction]
+    auto trx = client_->Begin(pg::Transaction::RW);
+
+    const auto id = trx.InsertItem("item", Color::kRed, std::nullopt, std::nullopt);
+    trx.UpdateItemColor(id, Color::kBlue);
+    trx.Commit();
+    // [SQLDTO transaction]
+
+    const auto row = client_->SelectItemById(pg::ClusterHostType::kMaster, id);
+    ASSERT_TRUE(row.has_value());
+    EXPECT_EQ(row->color, Color::kBlue);
+}
+
+UTEST_F(PgSmokeTest, TransactionRollback) {
+    const auto host = pg::ClusterHostType::kMaster;
+    auto trx = client_->Begin(host, pg::Transaction::RW);
+
+    const auto id = trx.InsertItem("item", Color::kRed, std::nullopt, std::nullopt);
+    trx.GetTransaction().Execute(sql::kUpdateItemColor, id, Color::kGreen);
+    const auto row = trx.SelectItemById(id);
+    ASSERT_TRUE(row.has_value());
+    EXPECT_EQ(row->color, Color::kGreen);
+
+    trx.Rollback();
+    EXPECT_FALSE(client_->SelectItemById(host, id).has_value());
+}
+
+UTEST_F(PgSmokeTest, TransactionScopeExitRollsBackAfterMove) {
+    {
+        auto trx = client_->Begin({});
+        trx.InsertItem("item", Color::kRed, std::nullopt, std::nullopt);
+        auto moved = std::move(trx);
+        trx.Rollback();
+        EXPECT_THROW(trx.GetTransaction(), pg::NotInTransaction);
+        EXPECT_EQ(moved.SelectAllItems().size(), 1U);
+    }
+    EXPECT_TRUE(client_->SelectAllItems(pg::ClusterHostType::kMaster).empty());
+}
+
+UTEST_F(PgSmokeTest, MoveAssignmentSwitchesExecutors) {
+    StrictMock<MockPgClient> mock;
+    EXPECT_CALL(mock, SelectItemCount(InTransaction())).WillOnce(Return(42));
+
+    auto trx = mock.Begin({});
+    trx = client_->Begin({});
+    ASSERT_EQ(mock.Transactions().size(), 1U);
+    EXPECT_EQ(mock.Transactions().front().state, TransactionState::kRolledBack);
+
+    trx.InsertItem("item", Color::kRed, std::nullopt, std::nullopt);
+    trx = mock.Begin({});
+    EXPECT_TRUE(client_->SelectAllItems(pg::ClusterHostType::kMaster).empty());
+    EXPECT_EQ(trx.SelectItemCount(), 42);
+    trx.Commit();
+    EXPECT_EQ(mock.Transactions().back().state, TransactionState::kCommitted);
 }
 
 UTEST_F(PgSmokeTest, SelectAllAndArrays) {

@@ -95,8 +95,20 @@
       }
     }
   },
-  "hashsum": "e0ddfc86ea363af8de60429e3b74c1bfd44e2856610c74e6b981089381e9f9f6",
+  "hashsum": "210031bf9cdc46ed4a7223f4986697fcf1a55f7e01941f81f1c2d901e980449c",
   "queries": [
+    {
+      "args": [],
+      "cardinality": "one",
+      "name": "begin",
+      "returns": [
+        {
+          "name": "value",
+          "nullable": true,
+          "type": "bigint"
+        }
+      ]
+    },
     {
       "args": [],
       "cardinality": "many",

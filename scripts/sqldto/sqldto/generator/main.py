@@ -23,9 +23,10 @@ def plan(context: rendering.Context) -> list[rendering.ToGenerate]:
     if not context.schemas:
         context.schemas = context.fetcher.load_or_raise()
 
+    queries = generator.PgQueriesGenerator(context)
     return [
-        *generator.PgModelsGenerator(context).generate(),
-        *generator.PgQueriesGenerator(context).generate(),
+        *generator.PgModelsGenerator(context).generate(queries.rows),
+        *queries.generate(),
     ]
 
 

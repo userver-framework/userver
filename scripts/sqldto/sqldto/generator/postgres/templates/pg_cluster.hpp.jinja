@@ -1,4 +1,4 @@
-{%- from "helpers.inc" import codegen_alert, simple_cpp_type, query_return_type -%}
+{%- from "helpers.inc" import codegen_alert, query_signature -%}
 {{ codegen_alert() }}
 
 #pragma once
@@ -12,18 +12,16 @@ namespace {{ namespace }} {
 class ClusterPgClient : public PgClient {
 public:
     ClusterPgClient(USERVER_NAMESPACE::storages::postgres::ClusterPtr);
+
+    using PgClient::Begin;
+
+    ::{{ namespace }}::TransactionPgClient Begin(
+        HostType host_type,
+        const USERVER_NAMESPACE::storages::postgres::TransactionOptions& options
+    ) const override;
     {% for query in queries %}
 
-    {% if query.args %}
-    {{ query_return_type(query) }} {{ query.cpp_name }}(
-        HostType host_type,
-        {% for arg in query.args %}
-        const {{ simple_cpp_type(arg.cpp_type) }}& arg{{ loop.index }}{{ ',' if not loop.last }}
-        {% endfor %}
-    ) const override;
-    {% else %}
-    {{ query_return_type(query) }} {{ query.cpp_name }}(HostType host_type) const override;
-    {% endif %}
+    {{ query_signature(query, with_host=true) | indent(4) }} const override;
     {% endfor %}
 
     ~ClusterPgClient() override = default;

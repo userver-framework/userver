@@ -1,0 +1,93 @@
+{%- from "helpers.inc" import codegen_alert, execute, query_args, query_signature -%}
+{{ codegen_alert() }}
+
+{% for include in includes %}
+#include <{{ include }}>
+{% endfor %}
+
+namespace {{ namespace }} {
+
+namespace impl {
+
+TransactionPgExecutor::TransactionPgExecutor(USERVER_NAMESPACE::storages::postgres::Transaction&& transaction)
+    : transaction_(std::move(transaction))
+{}
+{% for query in queries %}
+
+{{ query_signature(query, false, 'TransactionPgExecutor::Do') }} {
+    {{ execute(query, 'transaction_.Execute(') | trim | indent(4) }}
+}
+{% endfor %}
+
+USERVER_NAMESPACE::storages::postgres::Transaction& TransactionPgExecutor::GetTransaction() & USERVER_IMPL_LIFETIME_BOUND {
+    return transaction_;
+}
+
+void TransactionPgExecutor::Commit() {
+    transaction_.Commit();
+}
+
+void TransactionPgExecutor::Rollback() {
+    transaction_.Rollback();
+}
+
+}  // namespace impl
+
+TransactionPgClient::TransactionPgClient(USERVER_NAMESPACE::storages::postgres::Transaction transaction)
+    : executor_(std::in_place_type<impl::TransactionPgExecutor>, std::move(transaction))
+{}
+
+TransactionPgClient::TransactionPgClient(std::unique_ptr<impl::TransactionExecutor> executor)
+    : executor_(std::move(executor))
+{}
+
+TransactionPgClient::TransactionPgClient(TransactionPgClient&& other) noexcept
+    : executor_(std::exchange(other.executor_, nullptr))
+{}
+
+TransactionPgClient& TransactionPgClient::operator=(TransactionPgClient&& other) noexcept {
+    if (this != &other) {
+        executor_ = nullptr;
+        executor_ = std::exchange(other.executor_, nullptr);
+    }
+    return *this;
+}
+
+template <typename Action>
+decltype(auto) TransactionPgClient::WithExecutor(Action action) {
+    // Passing the concrete type lets the compiler devirtualize calls to TransactionPgExecutor.
+    if (auto* pg = std::get_if<impl::TransactionPgExecutor>(&executor_)) {
+        return action(*pg);
+    }
+    const auto& external = std::get<std::unique_ptr<impl::TransactionExecutor>>(executor_);
+    if (!external) {
+        throw USERVER_NAMESPACE::storages::postgres::NotInTransaction{};
+    }
+    return action(*external);
+}
+{% for query in queries %}
+
+{{ query_signature(query, false, 'TransactionPgClient::') }} {
+    return WithExecutor([{{ '&' if query.args }}](auto& executor) {
+        return executor.Do{{ query.transaction_cpp_name }}({{ query_args(query) }});
+    });
+}
+{% endfor %}
+
+USERVER_NAMESPACE::storages::postgres::Transaction& TransactionPgClient::GetTransaction() & USERVER_IMPL_LIFETIME_BOUND {
+    return WithExecutor([](auto& executor) -> auto& { return executor.GetTransaction(); });
+}
+
+void TransactionPgClient::Commit() {
+    WithExecutor([](auto& executor) { executor.Commit(); });
+}
+
+void TransactionPgClient::Rollback() {
+    if (std::holds_alternative<std::unique_ptr<impl::TransactionExecutor>>(executor_) &&
+        !std::get<std::unique_ptr<impl::TransactionExecutor>>(executor_)) {
+        return;
+    }
+    WithExecutor([](auto& executor) { executor.Rollback(); });
+}
+
+}  // namespace {{ namespace }}

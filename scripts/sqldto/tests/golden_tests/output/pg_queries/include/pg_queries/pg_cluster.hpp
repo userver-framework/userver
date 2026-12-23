@@ -3,12 +3,20 @@
 #pragma once
 
 #include <pg_queries/pg_client.hpp>
+#include <userver/storages/postgres/postgres_fwd.hpp>
 
 namespace pg_queries {
 
 class ClusterPgClient : public PgClient {
 public:
     ClusterPgClient(USERVER_NAMESPACE::storages::postgres::ClusterPtr);
+
+    using PgClient::Begin;
+
+    ::pg_queries::TransactionPgClient Begin(
+        HostType host_type,
+        const USERVER_NAMESPACE::storages::postgres::TransactionOptions& options
+    ) const override;
 
     std::vector<CountUsersByStatusRow> CountUsersByStatus(HostType host_type) const override;
 

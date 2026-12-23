@@ -1,0 +1,81 @@
+{%- from "helpers.inc" import codegen_alert, query_signature -%}
+{{ codegen_alert() }}
+
+#pragma once
+
+{% for include in includes %}
+#include <{{ include }}>
+{% endfor %}
+
+namespace {{ namespace }} {
+
+namespace impl {
+
+class TransactionExecutor {
+public:
+    virtual ~TransactionExecutor() = default;
+    {% for query in queries %}
+
+    virtual {{ query_signature(query, false, 'Do') | indent(4) }} = 0;
+    {% endfor %}
+
+    virtual USERVER_NAMESPACE::storages::postgres::Transaction& GetTransaction() & USERVER_IMPL_LIFETIME_BOUND = 0;
+
+    virtual void Commit() = 0;
+
+    virtual void Rollback() = 0;
+};
+
+class TransactionPgExecutor final : public TransactionExecutor {
+public:
+    explicit TransactionPgExecutor(USERVER_NAMESPACE::storages::postgres::Transaction&& transaction);
+    {% for query in queries %}
+
+    {{ query_signature(query, false, 'Do') | indent(4) }} override;
+    {% endfor %}
+
+    USERVER_NAMESPACE::storages::postgres::Transaction& GetTransaction() & USERVER_IMPL_LIFETIME_BOUND override;
+
+    void Commit() override;
+
+    void Rollback() override;
+
+private:
+    USERVER_NAMESPACE::storages::postgres::Transaction transaction_;
+};
+
+}  // namespace impl
+
+/// Owns the transaction and rolls it back on destruction unless already finished.
+class TransactionPgClient {
+public:
+    explicit TransactionPgClient(USERVER_NAMESPACE::storages::postgres::Transaction transaction);
+
+    /// Take ownership of a custom transaction executor.
+    explicit TransactionPgClient(std::unique_ptr<impl::TransactionExecutor> executor);
+
+    TransactionPgClient(TransactionPgClient&& other) noexcept;
+    TransactionPgClient& operator=(TransactionPgClient&& other) noexcept;
+    {% for query in queries %}
+
+    {{ query_signature(query, with_host=false) | indent(4) }};
+    {% endfor %}
+
+    /// Temporary access only for features not yet supported by SQLDTO, such as STQ Outbox.
+    /// The reference is valid only while the transaction is open. Unavailable on mocks.
+    USERVER_NAMESPACE::storages::postgres::Transaction& GetTransaction() & USERVER_IMPL_LIFETIME_BOUND;
+
+    /// Commit the transaction and finish using this client.
+    void Commit();
+
+    /// Roll back the transaction and finish using this client.
+    void Rollback();
+
+private:
+    template <typename Action>
+    decltype(auto) WithExecutor(Action action);
+
+    std::variant<impl::TransactionPgExecutor, std::unique_ptr<impl::TransactionExecutor>> executor_;
+};
+
+}  // namespace {{ namespace }}

@@ -60,3 +60,45 @@
         std::vector<{{- row_type(query) -}}>
     {%- endif -%}
 {%- endmacro -%}
+
+
+{%- macro query_signature(query, with_host, scope='') -%}
+    {{- query_return_type(query) }} {{ scope }}{{ query.cpp_name if with_host else query.transaction_cpp_name }}
+    {%- if query.args %}(
+        {% if with_host %}
+    HostType host_type,
+        {% endif %}
+        {% for arg in query.args %}
+    const {{ simple_cpp_type(arg.cpp_type) }}& arg{{ loop.index }}{{ ',' if not loop.last }}
+        {% endfor %}
+)
+    {%- else %}({{ 'HostType host_type' if with_host }})
+    {%- endif %}
+{%- endmacro -%}
+
+
+{%- macro query_args(query) -%}
+    {%- for arg in query.args -%}
+        {{- ', ' if not loop.first }}arg{{ loop.index }}
+    {%- endfor -%}
+{%- endmacro -%}
+
+
+{%- macro execute(query, target) -%}
+    {% set tag = 'USERVER_NAMESPACE::storages::postgres::kRowTag' if is_struct(query) else '' %}
+    {% set call -%}
+        {{ target }}sql::{{ query.sql_name }}{% for arg in query.args %}, arg{{ loop.index }}{% endfor %})
+    {%- endset %}
+    {% if is_void(query) %}
+{{ call }};
+    {% elif query.cardinality == 'one' %}
+return {{ call }}
+    .AsSingleRow<{{ row_type(query) }}>({{ tag }});
+    {% elif query.cardinality == 'optional' %}
+return {{ call }}
+    .AsOptionalSingleRow<{{ row_type(query) }}>({{ tag }});
+    {% else %}
+return {{ call }}
+    .AsContainer<std::vector<{{ row_type(query) }}>>({{ tag }});
+    {% endif %}
+{%- endmacro -%}

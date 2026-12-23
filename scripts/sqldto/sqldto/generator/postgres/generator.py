@@ -61,6 +61,14 @@ class QueryToGenerate:
     cardinality: models.QueryCardinality
     returns: ReturnStructToGenerate
 
+    @property
+    def transaction_cpp_name(self) -> str:
+        if self.cpp_name in {'TransactionPgClient', 'WithExecutor'} or (
+            not self.args and self.cpp_name in {'Commit', 'Rollback', 'GetTransaction'}
+        ):
+            return self.cpp_name + '_'
+        return self.cpp_name
+
 
 def _return_field_name(param: models.ReturnParam, index: int, used: set[str]) -> str:
     base = cpp_names.cpp_identifier_lower(param.name) if param.name else f'field{index}'
@@ -137,8 +145,8 @@ class PgModelsGenerator:
 
         return False
 
-    def generate(self) -> list[rendering.ToGenerate]:
-        includes_to_generate: set[str] = set()
+    def generate(self, rows: list[ReturnStructToGenerate]) -> list[rendering.ToGenerate]:
+        includes_to_generate = {include for row in rows for field in row.fields for include in field.cpp_type.includes}
         user_types = [pg_type for pg_type in self.catalog.sorted_types() if not self.trust_typename(pg_type.db_name)]
         table_types = [
             models.table_to_type(table)
@@ -194,6 +202,7 @@ class PgModelsGenerator:
                 'structs': structs_to_generate,
                 'enums': enums_to_generate,
                 'aliases': aliases_to_generate,
+                'rows': rows,
             },
             includes=list(sorted(includes_to_generate)),
             clang_format=self.context.clang_format,
@@ -206,15 +215,11 @@ class PgQueriesGenerator:
         self.context = context
         self.loader = jinja2.PackageLoader(__package__, 'templates')
         self.catalog = context.schemas.catalog
+        self.type_includes: set[str] = set()
+        self.queries = self._prepare_queries()
+        self.rows = [query.returns for query in self.queries if len(query.returns.fields) > 1]
 
-    def pg_to_cpp_type(
-        self,
-        param: models.QueryParam,
-        includes_accumulator: set[str] | None = None,
-    ) -> list[translator.CppType]:
-        if includes_accumulator is None:
-            includes_accumulator = set()
-
+    def pg_to_cpp_type(self, param: models.QueryParam) -> translator.CppType:
         cpp_type = translator.pg_to_cpp_type(param.type, param.nullable, self.catalog)
 
         if not cpp_type:
@@ -230,48 +235,36 @@ class PgQueriesGenerator:
                 """
             )
 
-        includes_accumulator.update(cpp_type.includes)
+        self.type_includes.update(cpp_type.includes)
         return cpp_type
 
-    def generate(self) -> list[rendering.ToGenerate]:
-        if not self.context.schemas.queries:
-            return []
-
-        includes_to_generate: set[str] = {
-            'userver/storages/postgres/cluster.hpp',
-            'userver/storages/postgres/postgres_fwd.hpp',
-        }
-
+    def _prepare_queries(self) -> list[QueryToGenerate]:
         queries_to_generate: list[QueryToGenerate] = []
         for query in self.context.schemas.queries:
             args = [
                 QueryParamToGenerate(
-                    cpp_type=self.pg_to_cpp_type(param, includes_to_generate),
+                    cpp_type=self.pg_to_cpp_type(param),
                 )
                 for param in query.args
             ]
 
+            cpp_name = cpp_names.cpp_identifier_camel_case(query.name)
             used_field_names: set[str] = set()
             returns = ReturnStructToGenerate(
-                cpp_name=cpp_names.cpp_identifier_camel_case(query.name) + 'Row',
+                cpp_name=cpp_name + 'Row',
                 fields=[
                     StructField(
                         cpp_name=_return_field_name(param, index, used_field_names),
-                        cpp_type=self.pg_to_cpp_type(param, includes_to_generate),
+                        cpp_type=self.pg_to_cpp_type(param),
                     )
                     for index, param in enumerate(query.returns)
                 ],
             )
 
-            if len(returns.fields) > 1:
-                includes_to_generate.add(
-                    'userver/storages/postgres/io/row_types.hpp',
-                )
-
             queries_to_generate.append(
                 QueryToGenerate(
                     name=query.name,
-                    cpp_name=cpp_names.cpp_identifier_camel_case(query.name),
+                    cpp_name='Begin_' if cpp_name == 'Begin' else cpp_name,
                     sql_name=cpp_names.cpp_enum_entry(query.name),
                     args=args,
                     cardinality=query.cardinality,
@@ -279,21 +272,50 @@ class PgQueriesGenerator:
                 )
             )
 
+        return queries_to_generate
+
+    def generate(self) -> list[rendering.ToGenerate]:
+        if not self.queries:
+            return []
+
         namespace = self.context.namespace
-        type_includes = list(sorted(includes_to_generate))
+        type_includes = sorted(self.type_includes) + [f'{namespace}/pg_models.hpp']
+        if self.rows:
+            type_includes.append('userver/storages/postgres/io/row_types.hpp')
 
         context = {
             'namespace': namespace,
-            'queries': queries_to_generate,
+            'queries': self.queries,
         }
 
         return [
             rendering.ToGenerate(
                 loader=self.loader,
+                template_name='pg_transaction.hpp.jinja',
+                output_file=self.context.output_headers_dir / 'pg_transaction.hpp',
+                context=context,
+                includes=type_includes
+                + [
+                    'memory',
+                    'optional',
+                    'variant',
+                    'vector',
+                    'userver/compiler/impl/lifetime.hpp',
+                    'userver/storages/postgres/transaction.hpp',
+                ],
+                clang_format=self.context.clang_format,
+            ),
+            rendering.ToGenerate(
+                loader=self.loader,
                 template_name='pg_client.hpp.jinja',
                 output_file=self.context.output_headers_dir / 'pg_client.hpp',
                 context=context,
-                includes=type_includes + [f'{namespace}/pg_models.hpp'],
+                includes=type_includes
+                + [
+                    f'{namespace}/pg_transaction.hpp',
+                    'userver/storages/postgres/cluster_types.hpp',
+                    'userver/storages/postgres/options.hpp',
+                ],
                 clang_format=self.context.clang_format,
             ),
             rendering.ToGenerate(
@@ -301,7 +323,7 @@ class PgQueriesGenerator:
                 template_name='pg_cluster.hpp.jinja',
                 output_file=self.context.output_headers_dir / 'pg_cluster.hpp',
                 context=context,
-                includes=[f'{namespace}/pg_client.hpp'],
+                includes=[f'{namespace}/pg_client.hpp', 'userver/storages/postgres/postgres_fwd.hpp'],
                 clang_format=self.context.clang_format,
             ),
             rendering.ToGenerate(
@@ -309,7 +331,16 @@ class PgQueriesGenerator:
                 template_name='pg_mock.hpp.jinja',
                 output_file=self.context.output_headers_dir / 'pg_mock.hpp',
                 context=context,
-                includes=['gmock/gmock.h', f'{namespace}/pg_client.hpp'],
+                includes=[
+                    'deque',
+                    'memory',
+                    'optional',
+                    'stdexcept',
+                    'gmock/gmock.h',
+                    'userver/compiler/impl/lifetime.hpp',
+                    'userver/storages/postgres/exceptions.hpp',
+                    f'{namespace}/pg_client.hpp',
+                ],
                 clang_format=self.context.clang_format,
             ),
             rendering.ToGenerate(
@@ -317,7 +348,29 @@ class PgQueriesGenerator:
                 template_name='pg_cluster.cpp.jinja',
                 output_file=self.context.output_sources_dir / 'pg_cluster.cpp',
                 context=context,
-                includes=[f'{namespace}/sql_queries.hpp', f'{namespace}/pg_cluster.hpp'],
+                includes=[
+                    f'{namespace}/sql_queries.hpp',
+                    f'{namespace}/pg_cluster.hpp',
+                    f'{namespace}/pg_transaction.hpp',
+                    'userver/storages/postgres/cluster.hpp',
+                ],
+                clang_format=self.context.clang_format,
+            ),
+            rendering.ToGenerate(
+                loader=self.loader,
+                template_name='pg_transaction.cpp.jinja',
+                output_file=self.context.output_sources_dir / 'pg_transaction.cpp',
+                context=context,
+                includes=[
+                    f'{namespace}/sql_queries.hpp',
+                    f'{namespace}/pg_transaction.hpp',
+                    'userver/compiler/impl/lifetime.hpp',
+                    'userver/storages/postgres/exceptions.hpp',
+                    'userver/storages/postgres/transaction.hpp',
+                    'memory',
+                    'utility',
+                    'variant',
+                ],
                 clang_format=self.context.clang_format,
             ),
         ]

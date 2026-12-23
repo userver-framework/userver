@@ -28,6 +28,14 @@ struct {{ struct.cpp_name }} {
 {% for alias in aliases %}
 using {{ alias.cpp_name_from }} = {{ alias.cpp_name_to }};
 {% endfor %}
+{% for row in rows %}
+
+struct {{ row.cpp_name }} {
+    {% for field in row.fields %}
+    {{ simple_cpp_type(field.cpp_type) }} {{ field.cpp_name }}{{ '{}' if field.cpp_type.explicit_default else '' }};
+    {% endfor %}
+};
+{% endfor %}
 
 }  // namespace {{ namespace }}
 

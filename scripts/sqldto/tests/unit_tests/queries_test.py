@@ -2,6 +2,7 @@ import pathlib
 
 import pytest
 
+from sqldto.generator.postgres import generator
 from sqldto.shared.loaders import queries
 from sqldto.shared.types import errors
 from sqldto.shared.types import models
@@ -172,3 +173,16 @@ class TestParseDirectives:
         query = make_query(f'{bad_annotation}\nSELECT 1;')
         with pytest.raises(errors.ClientError):
             queries.parse_directives(query)
+
+
+@pytest.mark.parametrize('name', ['Commit', 'Rollback', 'GetTransaction', 'TransactionPgClient', 'WithExecutor'])
+def test_transaction_query_name_conflict(name: str):
+    query = generator.QueryToGenerate(
+        name=name,
+        cpp_name=name,
+        sql_name=f'k{name}',
+        args=[],
+        cardinality=models.QueryCardinality.void,
+        returns=generator.ReturnStructToGenerate(cpp_name=f'{name}Row', fields=[]),
+    )
+    assert query.transaction_cpp_name == f'{name}_'

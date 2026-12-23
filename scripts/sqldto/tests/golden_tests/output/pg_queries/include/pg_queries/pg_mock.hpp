@@ -2,119 +2,381 @@
 
 #pragma once
 
+#include <deque>
 #include <gmock/gmock.h>
+#include <memory>
+#include <optional>
 #include <pg_queries/pg_client.hpp>
+#include <stdexcept>
+#include <userver/compiler/impl/lifetime.hpp>
+#include <userver/storages/postgres/exceptions.hpp>
 
 namespace pg_queries {
 
+namespace tests {
+
+struct CallLocation {
+    explicit CallLocation(std::optional<PgClient::HostType> host_type) : host(host_type) {}
+
+    bool operator==(PgClient::HostType host_type) const { return host == host_type; }
+
+    std::optional<PgClient::HostType> host;
+};
+
+inline auto QueryOnHost(PgClient::HostType host) {
+    return ::testing::Eq(host);
+}
+
+inline auto InTransaction() {
+    return ::testing::Field(&CallLocation::host, ::testing::Eq(std::nullopt));
+}
+
+enum class TransactionState { kActive, kCommitted, kRolledBack };
+
+struct TransactionInfo {
+    PgClient::HostType host_type;
+    USERVER_NAMESPACE::storages::postgres::TransactionOptions options;
+    TransactionState state{TransactionState::kActive};
+};
+
+}  // namespace tests
+
+/// Use the mock sequentially and keep it alive until all its transactions have finished.
 class MockPgClient : public PgClient {
 public:
-    MOCK_METHOD((std::vector<CountUsersByStatusRow>), CountUsersByStatus, (HostType host_type), (const, override));
+    using PgClient::Begin;
+
+    ::pg_queries::TransactionPgClient Begin(
+        HostType host_type,
+        const USERVER_NAMESPACE::storages::postgres::TransactionOptions& options
+    ) const override {
+        return ::pg_queries::TransactionPgClient{std::make_unique<class Executor>(*this, host_type, options)};
+    }
+
+    /// Returns transaction details in the order of Begin calls.
+    const std::deque<tests::TransactionInfo>& Transactions() const { return transactions_; }
+
+    std::vector<CountUsersByStatusRow> CountUsersByStatus(HostType host_type) const override {
+        return CountUsersByStatus(tests::CallLocation{host_type});
+    }
+
+    MOCK_METHOD((std::vector<CountUsersByStatusRow>), CountUsersByStatus, (tests::CallLocation location), (const));
+
+    std::vector<std::optional<QueriesUserProfile>> CreateProfileComposite(
+        HostType host_type,
+        const std::optional<std::string>& arg1,
+        const std::optional<std::int32_t>& arg2,
+        const std::optional<std::string>& arg3,
+        const std::optional<bool>& arg4
+    ) const override {
+        return CreateProfileComposite(tests::CallLocation{host_type}, arg1, arg2, arg3, arg4);
+    }
 
     MOCK_METHOD(
         (std::vector<std::optional<QueriesUserProfile>>),
         CreateProfileComposite,
         (
-            HostType host_type,
+            tests::CallLocation location,
             const std::optional<std::string>& arg1,
             const std::optional<std::int32_t>& arg2,
             const std::optional<std::string>& arg3,
             const std::optional<bool>& arg4
         ),
-        (const, override)
+        (const)
     );
+
+    std::vector<CreateUserRow> CreateUser(
+        HostType host_type,
+        const std::string& arg1,
+        const std::string& arg2,
+        const std::optional<QueriesUserStatus>& arg3
+    ) const override {
+        return CreateUser(tests::CallLocation{host_type}, arg1, arg2, arg3);
+    }
 
     MOCK_METHOD(
         (std::vector<CreateUserRow>),
         CreateUser,
         (
-            HostType host_type,
+            tests::CallLocation location,
             const std::string& arg1,
             const std::string& arg2,
             const std::optional<QueriesUserStatus>& arg3
         ),
-        (const, override)
+        (const)
     );
+
+    std::vector<DeleteUserRow> DeleteUser(
+        HostType host_type,
+        const std::optional<std::int64_t>& arg1
+    ) const override {
+        return DeleteUser(tests::CallLocation{host_type}, arg1);
+    }
 
     MOCK_METHOD(
         (std::vector<DeleteUserRow>),
         DeleteUser,
         (
-            HostType host_type,
+            tests::CallLocation location,
             const std::optional<std::int64_t>& arg1
         ),
-        (const, override)
+        (const)
     );
+
+    void DeleteUserSimple(
+        HostType host_type,
+        const std::optional<std::int64_t>& arg1
+    ) const override {
+        return DeleteUserSimple(tests::CallLocation{host_type}, arg1);
+    }
 
     MOCK_METHOD(
         (void),
         DeleteUserSimple,
         (
-            HostType host_type,
+            tests::CallLocation location,
             const std::optional<std::int64_t>& arg1
         ),
-        (const, override)
+        (const)
     );
 
-    MOCK_METHOD((std::vector<GetActiveUsersRow>), GetActiveUsers, (HostType host_type), (const, override));
+    std::vector<GetActiveUsersRow> GetActiveUsers(HostType host_type) const override {
+        return GetActiveUsers(tests::CallLocation{host_type});
+    }
 
-    MOCK_METHOD((std::vector<GetAllUsersRow>), GetAllUsers, (HostType host_type), (const, override));
+    MOCK_METHOD((std::vector<GetActiveUsersRow>), GetActiveUsers, (tests::CallLocation location), (const));
+
+    std::vector<GetAllUsersRow> GetAllUsers(HostType host_type) const override {
+        return GetAllUsers(tests::CallLocation{host_type});
+    }
+
+    MOCK_METHOD((std::vector<GetAllUsersRow>), GetAllUsers, (tests::CallLocation location), (const));
+
+    std::vector<std::optional<QueriesUserProfile>> GetUserAsComposite(
+        HostType host_type,
+        const std::optional<std::int64_t>& arg1
+    ) const override {
+        return GetUserAsComposite(tests::CallLocation{host_type}, arg1);
+    }
 
     MOCK_METHOD(
         (std::vector<std::optional<QueriesUserProfile>>),
         GetUserAsComposite,
         (
-            HostType host_type,
+            tests::CallLocation location,
             const std::optional<std::int64_t>& arg1
         ),
-        (const, override)
+        (const)
     );
+
+    std::vector<GetUserByIdRow> GetUserById(
+        HostType host_type,
+        const std::optional<std::int64_t>& arg1
+    ) const override {
+        return GetUserById(tests::CallLocation{host_type}, arg1);
+    }
 
     MOCK_METHOD(
         (std::vector<GetUserByIdRow>),
         GetUserById,
         (
-            HostType host_type,
+            tests::CallLocation location,
             const std::optional<std::int64_t>& arg1
         ),
-        (const, override)
+        (const)
     );
+
+    std::vector<GetUserProfileCompositeRow> GetUserProfileComposite(
+        HostType host_type,
+        const std::optional<std::int64_t>& arg1
+    ) const override {
+        return GetUserProfileComposite(tests::CallLocation{host_type}, arg1);
+    }
 
     MOCK_METHOD(
         (std::vector<GetUserProfileCompositeRow>),
         GetUserProfileComposite,
         (
-            HostType host_type,
+            tests::CallLocation location,
             const std::optional<std::int64_t>& arg1
         ),
-        (const, override)
+        (const)
     );
 
-    MOCK_METHOD((std::vector<GetUsersWithProfileRow>), GetUsersWithProfile, (HostType host_type), (const, override));
+    std::vector<GetUsersWithProfileRow> GetUsersWithProfile(HostType host_type) const override {
+        return GetUsersWithProfile(tests::CallLocation{host_type});
+    }
+
+    MOCK_METHOD((std::vector<GetUsersWithProfileRow>), GetUsersWithProfile, (tests::CallLocation location), (const));
+
+    void UpdateUserSimple(
+        HostType host_type,
+        const std::optional<std::int64_t>& arg1,
+        const std::optional<QueriesUserStatus>& arg2
+    ) const override {
+        return UpdateUserSimple(tests::CallLocation{host_type}, arg1, arg2);
+    }
 
     MOCK_METHOD(
         (void),
         UpdateUserSimple,
         (
-            HostType host_type,
+            tests::CallLocation location,
             const std::optional<std::int64_t>& arg1,
             const std::optional<QueriesUserStatus>& arg2
         ),
-        (const, override)
+        (const)
     );
+
+    std::vector<UpdateUserStatusRow> UpdateUserStatus(
+        HostType host_type,
+        const std::optional<std::int64_t>& arg1,
+        const std::optional<QueriesUserStatus>& arg2
+    ) const override {
+        return UpdateUserStatus(tests::CallLocation{host_type}, arg1, arg2);
+    }
 
     MOCK_METHOD(
         (std::vector<UpdateUserStatusRow>),
         UpdateUserStatus,
         (
-            HostType host_type,
+            tests::CallLocation location,
             const std::optional<std::int64_t>& arg1,
             const std::optional<QueriesUserStatus>& arg2
         ),
-        (const, override)
+        (const)
     );
 
-    ~MockPgClient() override = default;
+private:
+    class Executor final : public impl::TransactionExecutor {
+    public:
+        Executor(
+            const MockPgClient& client,
+            HostType host_type,
+            const USERVER_NAMESPACE::storages::postgres::TransactionOptions& options
+        ) : client_(client), state_(&client.transactions_.emplace_back(host_type, options).state) {}
+
+        ~Executor() override { Rollback(); }
+
+        std::vector<CountUsersByStatusRow> DoCountUsersByStatus() override {
+            CheckActive();
+            return client_.CountUsersByStatus(tests::CallLocation{std::nullopt});
+        }
+
+        std::vector<std::optional<QueriesUserProfile>> DoCreateProfileComposite(
+            const std::optional<std::string>& arg1,
+            const std::optional<std::int32_t>& arg2,
+            const std::optional<std::string>& arg3,
+            const std::optional<bool>& arg4
+        ) override {
+            CheckActive();
+            return client_.CreateProfileComposite(tests::CallLocation{std::nullopt}, arg1, arg2, arg3, arg4);
+        }
+
+        std::vector<CreateUserRow> DoCreateUser(
+            const std::string& arg1,
+            const std::string& arg2,
+            const std::optional<QueriesUserStatus>& arg3
+        ) override {
+            CheckActive();
+            return client_.CreateUser(tests::CallLocation{std::nullopt}, arg1, arg2, arg3);
+        }
+
+        std::vector<DeleteUserRow> DoDeleteUser(
+            const std::optional<std::int64_t>& arg1
+        ) override {
+            CheckActive();
+            return client_.DeleteUser(tests::CallLocation{std::nullopt}, arg1);
+        }
+
+        void DoDeleteUserSimple(
+            const std::optional<std::int64_t>& arg1
+        ) override {
+            CheckActive();
+            return client_.DeleteUserSimple(tests::CallLocation{std::nullopt}, arg1);
+        }
+
+        std::vector<GetActiveUsersRow> DoGetActiveUsers() override {
+            CheckActive();
+            return client_.GetActiveUsers(tests::CallLocation{std::nullopt});
+        }
+
+        std::vector<GetAllUsersRow> DoGetAllUsers() override {
+            CheckActive();
+            return client_.GetAllUsers(tests::CallLocation{std::nullopt});
+        }
+
+        std::vector<std::optional<QueriesUserProfile>> DoGetUserAsComposite(
+            const std::optional<std::int64_t>& arg1
+        ) override {
+            CheckActive();
+            return client_.GetUserAsComposite(tests::CallLocation{std::nullopt}, arg1);
+        }
+
+        std::vector<GetUserByIdRow> DoGetUserById(
+            const std::optional<std::int64_t>& arg1
+        ) override {
+            CheckActive();
+            return client_.GetUserById(tests::CallLocation{std::nullopt}, arg1);
+        }
+
+        std::vector<GetUserProfileCompositeRow> DoGetUserProfileComposite(
+            const std::optional<std::int64_t>& arg1
+        ) override {
+            CheckActive();
+            return client_.GetUserProfileComposite(tests::CallLocation{std::nullopt}, arg1);
+        }
+
+        std::vector<GetUsersWithProfileRow> DoGetUsersWithProfile() override {
+            CheckActive();
+            return client_.GetUsersWithProfile(tests::CallLocation{std::nullopt});
+        }
+
+        void DoUpdateUserSimple(
+            const std::optional<std::int64_t>& arg1,
+            const std::optional<QueriesUserStatus>& arg2
+        ) override {
+            CheckActive();
+            return client_.UpdateUserSimple(tests::CallLocation{std::nullopt}, arg1, arg2);
+        }
+
+        std::vector<UpdateUserStatusRow> DoUpdateUserStatus(
+            const std::optional<std::int64_t>& arg1,
+            const std::optional<QueriesUserStatus>& arg2
+        ) override {
+            CheckActive();
+            return client_.UpdateUserStatus(tests::CallLocation{std::nullopt}, arg1, arg2);
+        }
+
+        USERVER_NAMESPACE::storages::postgres::Transaction& GetTransaction() & USERVER_IMPL_LIFETIME_BOUND override {
+            throw std::logic_error("MockPgClient does not have a PostgreSQL transaction");
+        }
+
+        void Commit() override {
+            CheckActive();
+            *state_ = tests::TransactionState::kCommitted;
+            state_ = nullptr;
+        }
+
+        void Rollback() noexcept override {
+            if (state_) {
+                *state_ = tests::TransactionState::kRolledBack;
+                state_ = nullptr;
+            }
+        }
+
+    private:
+        void CheckActive() const {
+            if (!state_) {
+                throw USERVER_NAMESPACE::storages::postgres::NotInTransaction{};
+            }
+        }
+
+        const MockPgClient& client_;
+        tests::TransactionState* state_;
+    };
+
+    mutable std::deque<tests::TransactionInfo> transactions_;
 };
 
 }  // namespace pg_queries

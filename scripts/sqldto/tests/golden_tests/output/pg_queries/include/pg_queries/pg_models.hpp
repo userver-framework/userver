@@ -37,6 +37,69 @@ struct QueriesUsersV0 {
 };
 using QueriesUsers = QueriesUsersV0;
 
+struct CountUsersByStatusRow {
+    std::optional<QueriesUserStatus> status;
+    std::optional<std::int64_t> user_count;
+};
+
+struct CreateUserRow {
+    std::optional<std::int64_t> id;
+    std::optional<std::string> username;
+    std::optional<std::string> email;
+    std::optional<QueriesUserStatus> status;
+    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> created_at;
+};
+
+struct DeleteUserRow {
+    std::optional<std::int64_t> id;
+    std::optional<std::string> username;
+};
+
+struct GetActiveUsersRow {
+    std::optional<std::int64_t> id;
+    std::optional<std::string> username;
+    std::optional<std::string> email;
+    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> created_at;
+};
+
+struct GetAllUsersRow {
+    std::optional<std::int64_t> id;
+    std::optional<std::string> username;
+    std::optional<std::string> email;
+    std::optional<QueriesUserStatus> status;
+    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> created_at;
+};
+
+struct GetUserByIdRow {
+    std::optional<std::int64_t> id;
+    std::optional<std::string> username;
+    std::optional<std::string> email;
+    std::optional<QueriesUserStatus> status;
+    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> created_at;
+};
+
+struct GetUserProfileCompositeRow {
+    std::optional<std::string> display_name;
+    std::optional<std::int32_t> age;
+    std::optional<std::string> country;
+    std::optional<bool> is_verified;
+};
+
+struct GetUsersWithProfileRow {
+    std::optional<std::int64_t> id;
+    std::optional<std::string> username;
+    std::optional<std::string> email;
+    std::optional<QueriesUserProfile> profile;
+    std::optional<std::vector<std::string>> tags;
+};
+
+struct UpdateUserStatusRow {
+    std::optional<std::int64_t> id;
+    std::optional<std::string> username;
+    std::optional<QueriesUserStatus> status;
+    std::optional<USERVER_NAMESPACE::storages::postgres::TimePointTz> updated_at;
+};
+
 }  // namespace pg_queries
 
 USERVER_NAMESPACE_BEGIN
