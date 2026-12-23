@@ -63,7 +63,10 @@ public:
     void WaitClientDeadline() { tests::WaitUntilRpcDeadlineClient(client_deadline_); }
 
     ~GrpcDeadlinePropagation() override {
-        EXPECT_TRUE(client_deadline_.IsReached());
+        // gRPC uses millisecond-resolution timestamps and propagates relative timeouts.
+        // The RPC can be cancelled slightly before the local steady-clock deadline.
+        constexpr auto kEarlyCancellationTolerance = std::chrono::milliseconds{1};
+        EXPECT_LE(client_deadline_.TimeLeft(), kEarlyCancellationTolerance);
         EXPECT_FALSE(long_deadline_.IsReached());
     }
 
