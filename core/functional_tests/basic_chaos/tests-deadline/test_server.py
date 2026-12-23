@@ -97,6 +97,24 @@ async def test_deadline_expired(
     assert handler_metrics.value_at('cancelled-by-deadline') == 1
 
 
+@pytest.mark.parametrize(
+    'timeout_ms',
+    [
+        str(10 * 365 * 24 * 60 * 60 * 1000),
+        str(2**63),
+        str(2**64 - 1),
+    ],
+)
+async def test_too_large_timeout_ignored(call, service_client, handler_metrics, timeout_ms):
+    await service_client.update_server_state()
+    async with handler_metrics:
+        response = await call(headers={**HEADERS, DP_TIMEOUT_MS: timeout_ms})
+        assert response.status == 200
+        assert DP_DEADLINE_EXPIRED not in response.headers
+
+    assert handler_metrics.value_at('deadline-received') == 0
+
+
 @pytest.mark.config(USERVER_DEADLINE_PROPAGATION_ENABLED=False)
 async def test_deadline_propagation_disabled_dynamically(call):
     response = await call(htype='sleep', headers={DP_TIMEOUT_MS: '10'})
@@ -191,6 +209,32 @@ async def test_absolute_deadline_invalid_format(call):
         },
     )
     assert response.status == 200
+
+
+@pytest.mark.parametrize('deadline_us', [str(2**63), str(2**64 - 1)])
+async def test_absolute_deadline_out_of_range_ignored(call, service_client, handler_metrics, deadline_us):
+    await service_client.update_server_state()
+    async with handler_metrics:
+        response = await call(headers={**HEADERS, DP_ABSOLUTE_DEADLINE: deadline_us})
+        assert response.status == 200
+        assert DP_DEADLINE_EXPIRED not in response.headers
+
+    assert handler_metrics.value_at('deadline-received') == 0
+
+
+async def test_absolute_deadline_out_of_range_falls_back_to_duration(call, service_client, handler_metrics):
+    await service_client.update_server_state()
+    async with handler_metrics:
+        response = await call(
+            headers={
+                **HEADERS,
+                DP_TIMEOUT_MS: '0',
+                DP_ABSOLUTE_DEADLINE: str(2**64 - 1),
+            },
+        )
+        _check_deadline_propagation_response(response)
+
+    assert handler_metrics.value_at('deadline-received') == 1
 
 
 async def test_cancellable(service_client, testpoint):

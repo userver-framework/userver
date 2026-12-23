@@ -461,6 +461,17 @@ async def test_absolute_deadline_propagated_as_is(call, mockserver):
     assert captured_headers.get(DP_ABSOLUTE_DEADLINE) == epoch_us_deadline
 
 
+async def test_absolute_deadline_out_of_range_not_forwarded(call, mockserver):
+    @mockserver.handler('/test')
+    async def mock(request):
+        assert DP_ABSOLUTE_DEADLINE not in request.headers
+        return mockserver.make_response('OK!')
+
+    response = await call(headers={DP_ABSOLUTE_DEADLINE: str(2**64 - 1)})
+    assert response.status == 200
+    assert mock.times_called == 1
+
+
 async def test_absolute_deadline_synthesized_when_only_duration_propagated(call, mockserver):
     captured_headers = None
 
