@@ -28,6 +28,11 @@ struct NoUniqueAddressCheck {
 };
 static_assert(sizeof(NoUniqueAddressCheck) == sizeof(int));
 
+template <typename Builder>
+Builder MakeRuntimeBuilder(Builder builder) {
+    return builder;
+}
+
 }  // namespace
 
 /// [sample string bimap]
@@ -56,6 +61,11 @@ TEST(TrivialBiMap, StringBasic) {
     EXPECT_EQ(kToInt.TryFind("ten").value_or(-1), -1);
 }
 /// [sample string bimap]
+
+TEST(TrivialBiMap, RuntimeConstruction) {
+    const utils::TrivialBiMap map = MakeRuntimeBuilder([](auto selector) { return selector().Case("one", 1); });
+    EXPECT_EQ(map.TryFind("one"), 1);
+}
 
 TEST(TrivialBiMap, StringBasicConstexpr) {
     static_assert(kToInt.TryFind(42) == std::nullopt);
@@ -133,6 +143,11 @@ TEST(TrivialBiMap, Contains) {
 }
 /// [sample contains switch]
 
+TEST(TrivialSet, RuntimeConstruction) {
+    const utils::TrivialSet set = MakeRuntimeBuilder([](auto selector) { return selector().Case("one"); });
+    EXPECT_TRUE(set.Contains("one"));
+}
+
 TEST(TrivialBiMap, StaticConstexprLocalType) {
     struct IntsPair {
         int x;
@@ -152,6 +167,24 @@ TEST(TrivialBiMap, StaticConstexprLocalType) {
 
     EXPECT_EQ(kKnownTwos.TryFind(21)->x, 2);
     EXPECT_EQ(kKnownTwos.TryFind(21)->y, 1);
+}
+
+TEST(TrivialBiMap, PreservesStringViewConvertibleType) {
+    struct NamedValue {
+        std::string_view name;
+        int value;
+
+        constexpr operator std::string_view() const noexcept { return name; }
+    };
+
+    constexpr utils::TrivialBiMap kMap = [](auto selector) {
+        return selector().Case(1, NamedValue{"one", 10}).Case(2, NamedValue{"two", 20});
+    };
+
+    static_assert(kMap.TryFindByFirst(2)->value == 20);
+    const auto result = kMap.TryFindByFirst(1);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->value, 10);
 }
 
 TEST(TrivialBiMap, StaticConstexprContainsLocalType) {
@@ -256,6 +289,15 @@ TEST(TrivialBiMap, MakeTrivialSet) {
 
     EXPECT_EQ(kSet.GetKeyByIndex(0), "zero");
     EXPECT_EQ(kSet.GetKeyByIndex(3), "three");
+}
+
+TEST(TrivialBiMap, MakeTrivialSetFromStringViews) {
+    static constexpr std::string_view kKeys[] = {std::string_view{"onetwo", 3}, "two"};
+    static constexpr auto kSet = utils::MakeTrivialSet<kKeys>();
+
+    static_assert(kSet.GetKeyByIndex(0) == "one");
+    EXPECT_EQ(kSet.GetIndex("one"), 0);
+    EXPECT_EQ(kSet.GetIndex("onetwo"), std::nullopt);
 }
 
 TEST(TrivialBiMap, FindICaseBySecond) {

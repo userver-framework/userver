@@ -408,13 +408,7 @@ public:
 class SwitchTypesDetector final {
 public:
     template <class T>
-    using DetectType = std::conditional_t<
-        std::is_convertible_v<T, StringLiteral>,
-        StringLiteral,
-        std::conditional_t<  // TODO: force StringLiteral
-            std::is_same_v<T, zstring_view>,
-            zstring_view,
-            std::conditional_t<std::is_convertible_v<T, std::string_view>, std::string_view, T>>>;
+    using DetectType = std::conditional_t<std::is_convertible_v<T, StringLiteral>, StringLiteral, T>;
 
     constexpr SwitchTypesDetector& operator()() noexcept { return *this; }
 
@@ -430,7 +424,29 @@ public:
 
     template <typename First, typename Second = void>
     USERVER_IMPL_NODEBUG_INLINE_FUNC constexpr auto Type() noexcept {
-        return SwitchTypesDetected<DetectType<First>, DetectType<Second>>{};
+        using DetectedFirst = DetectType<First>;
+        using DetectedSecond = DetectType<Second>;
+        static_assert(
+            std::is_trivially_copyable_v<DetectedFirst>,
+            "First type in Case must be trivially copyable. "
+            "Use a string literal (e.g. \"value\"), utils::StringLiteral, utils::zstring_view or "
+            "std::string_view for string constants."
+        );
+        static_assert(
+            std::is_void_v<DetectedSecond> || std::is_trivially_copyable_v<DetectedSecond>,
+            "Second type in Case must be trivially copyable. "
+            "Use a string literal (e.g. \"value\"), utils::StringLiteral, utils::zstring_view or "
+            "std::string_view for string constants."
+        );
+        static_assert(
+            std::is_trivially_destructible_v<DetectedFirst>,
+            "First type in Case must be trivially destructible"
+        );
+        static_assert(
+            std::is_void_v<DetectedSecond> || std::is_trivially_destructible_v<DetectedSecond>,
+            "Second type in Case must be trivially destructible"
+        );
+        return SwitchTypesDetected<DetectedFirst, DetectedSecond>{};
     }
 };
 
@@ -726,14 +742,13 @@ public:
     template <class T>
     using MappedTypeFor = std::conditional_t<std::is_convertible_v<T, DecayToStringView<First>>, Second, First>;
 
+    /// Constructs the map from a stateless mapping function.
     USERVER_IMPL_NODEBUG_INLINE_FUNC constexpr TrivialBiMap(BuilderFunc&& func) noexcept : func_(std::move(func)) {
         static_assert(std::is_empty_v<BuilderFunc>, "Mapping function should not capture variables");
-        static_assert(std::is_trivially_copyable_v<First>, "First type in Case must be trivially copyable");
         static_assert(
             !std::is_void_v<Second>,
             "If second type in Case is missing, use utils::TrivialSet instead of utils::TrivialBiMap"
         );
-        static_assert(std::is_trivially_copyable_v<Second>, "Second type in Case must be trivially copyable");
     }
 
     constexpr std::optional<Second> TryFindByFirst(DecayToStringView<First> value) const noexcept {
@@ -904,9 +919,9 @@ public:
     using First = typename TypesPair::first_type;
     using Second = typename TypesPair::second_type;
 
+    /// Constructs the set from a stateless mapping function.
     USERVER_IMPL_NODEBUG_INLINE_FUNC constexpr TrivialSet(BuilderFunc&& func) noexcept : func_(std::move(func)) {
         static_assert(std::is_empty_v<BuilderFunc>, "Mapping function should not capture variables");
-        static_assert(std::is_trivially_copyable_v<First>, "First type in Case must be trivially copyable");
         static_assert(std::is_void_v<Second>, "Second type in Case should be skipped in utils::TrivialSet");
     }
 

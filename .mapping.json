@@ -7117,6 +7117,7 @@
   "universal/src/utils/token_bucket_test.cpp":"taxi/uservices/userver/universal/src/utils/token_bucket_test.cpp",
   "universal/src/utils/traceful_exception.cpp":"taxi/uservices/userver/universal/src/utils/traceful_exception.cpp",
   "universal/src/utils/trivial_map_benchmark.cpp":"taxi/uservices/userver/universal/src/utils/trivial_map_benchmark.cpp",
+  "universal/src/utils/trivial_map_compilefailtest.cpp":"taxi/uservices/userver/universal/src/utils/trivial_map_compilefailtest.cpp",
   "universal/src/utils/trivial_map_test.cpp":"taxi/uservices/userver/universal/src/utils/trivial_map_test.cpp",
   "universal/src/utils/underlying_value_test.cpp":"taxi/uservices/userver/universal/src/utils/underlying_value_test.cpp",
   "universal/src/utils/uuid4.cpp":"taxi/uservices/userver/universal/src/utils/uuid4.cpp",
