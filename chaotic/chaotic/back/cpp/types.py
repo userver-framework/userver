@@ -4,6 +4,7 @@ import dataclasses
 import itertools
 from typing import Any
 
+from chaotic import cpp_format
 from chaotic.back.cpp import type_name
 from chaotic.front import types
 
@@ -64,6 +65,12 @@ class CppType:
                     return False
 
         return True
+
+    def resolved(self) -> 'CppType':
+        schema = self
+        while isinstance(schema, CppRef):
+            schema = schema.orig_cpp_type
+        return schema
 
     def visit_children(self, cb: Callable[['CppType', 'CppType'], None]) -> None:
         for subtype in self.subtypes():
@@ -697,7 +704,7 @@ class CppStringEnumItem:
 class CppStringEnum(CppType):
     name: str
     enums: list[CppStringEnumItem]
-    default: EnumItemName | None
+    default: str | None
     with_fallback: bool = False
 
     __hash__ = CppType.__hash__
@@ -729,12 +736,46 @@ class CppStringEnum(CppType):
         return True
 
 
+@dataclasses.dataclass(kw_only=True)
+class CppOpenEnum(CppPrimitiveType):
+    known: CppStringEnum
+
+    KNOWN_X_PROPERTIES = ['x-usrv-cpp-type', 'x-taxi-cpp-type']
+
+    __hash__ = CppType.__hash__
+
+    def subtypes(self) -> list[CppType]:
+        return [self.known]
+
+    def cpp_user_name(self) -> str:
+        if self.user_cpp_type:
+            return super().cpp_user_name()
+        return f'USERVER_NAMESPACE::utils::OpenEnum<{self.known.cpp_global_name()}>'
+
+    def parser_type(self, ns: str, name: str) -> str:
+        if self.user_cpp_type:
+            return super().parser_type(ns, name)
+        return f'USERVER_NAMESPACE::chaotic::Primitive<{self.cpp_user_name()}>'
+
+    def is_native_json_scalar(self) -> bool:
+        return False
+
+    def declaration_includes(self) -> list[str]:
+        includes = super().declaration_includes() + self.known.declaration_includes()
+        if not self.user_cpp_type:
+            includes.append('userver/chaotic/io/userver/utils/open_enum.hpp')
+        return includes
+
+    def definition_includes(self) -> list[str]:
+        return super().definition_includes() + self.known.definition_includes()
+
+
 @dataclasses.dataclass
 class CppStructField:
     name: str
     required: bool
     schema: CppType
-    array_default_getter: str | None = dataclasses.field(init=False, default=None)
+    default_getter: str | None = dataclasses.field(init=False, default=None)
 
     def _default(self) -> Any | None:
         return getattr(self.schema, 'default', None)
@@ -742,8 +783,13 @@ class CppStructField:
     def has_array_default(self) -> bool:
         return isinstance(self._default(), list)
 
+    def needs_default_getter(self) -> bool:
+        if self.is_open_enum():
+            return not self.required and (self.schema.nullable or self._default() is not None)
+        return self.has_array_default()
+
     def array_default_expr(self) -> str:
-        array = self._resolved_schema()
+        array = self.schema.resolved()
         assert isinstance(array, CppArray) and array.default_cpp_expr is not None
         if isinstance(self.schema, CppRef) and self.schema.indirect:
             return f'{self.schema.cpp_user_name()}{{{array.default_cpp_expr}}}'
@@ -772,6 +818,8 @@ class CppStructField:
         elif isinstance(default, EnumItemName):
             return f'{default}'
         elif isinstance(default, str):
+            if self.is_open_enum():
+                return cpp_format.string_literal(default)
             return f'"{default}"'
         elif isinstance(default, bool):
             if default:
@@ -795,6 +843,8 @@ class CppStructField:
         if not default:
             return default
 
+        if self.is_open_enum():
+            return f'USERVER_NAMESPACE::chaotic::ConvertTo<{self.schema.cpp_user_name()}>(std::string{{{default}}})'
         if self.schema.user_cpp_type:
             if isinstance(default, str) and default.startswith('"'):
                 default = f'USERVER_NAMESPACE::utils::StringLiteral{{{default}}}'
@@ -816,15 +866,17 @@ class CppStructField:
         else:
             return cpp_type
 
+    def is_open_enum(self) -> bool:
+        return isinstance(self.schema.resolved(), CppOpenEnum)
+
+    def must_serialize_null(self) -> bool:
+        return self.is_open_enum() and self.schema.nullable and (self.required or self._default() is not None)
+
     def is_optional(self) -> bool:
+        if self.schema.nullable and self.is_open_enum():
+            return True
         optional = not self.required or self.schema.nullable
         return optional and self._default() is None
-
-    def _resolved_schema(self) -> CppType:
-        schema = self.schema
-        while isinstance(schema, CppRef):
-            schema = schema.orig_cpp_type
-        return schema
 
     def is_required_to_parse(self) -> bool:
         """True if parsing the object throws whenever this property is missing."""
@@ -832,13 +884,13 @@ class CppStructField:
             return False
 
         return isinstance(
-            self._resolved_schema(),
+            self.schema.resolved(),
             (CppPrimitiveType, CppStringWithFormat, CppIntEnum, CppStringEnum, CppStruct, CppArray),
         )
 
     def enum_type(self) -> CppType | None:
         """The enum type of this property, or None if the property is not an enum."""
-        schema = self._resolved_schema()
+        schema = self.schema.resolved()
         if isinstance(schema, (CppIntEnum, CppStringEnum)):
             return schema
         return None
@@ -866,17 +918,21 @@ class CppStructField:
         name = self.cpp_field_name()
         nullable = self.schema.nullable
 
+        if nullable and self.is_open_enum():
+            type_ = f'std::optional<{type_}>'
+            nullable = False
+
         if self.required:
             if nullable:
                 mode = f'{ch}::Optional<{type_}>'
             else:
                 mode = f'{ch}::Required<{type_}>'
+        elif self.default_getter:
+            getter = f'{object_type}::{self.default_getter}'
+            mode = f'{ch}::DefaultedLazy<{type_}, {getter}>'
         elif self._default() is None:
             assert not nullable
             mode = f'{ch}::Optional<{type_}>'
-        elif self.array_default_getter:
-            getter = f'{object_type}::{self.array_default_getter}'
-            mode = f'{ch}::DefaultedLazy<{type_}, {getter}>'
         else:
             default_var = f'{object_type}::kFieldDefault{name}'
             mode = f'{ch}::Defaulted<{type_}, {self.get_default_cpp_type()}, {default_var}>'
@@ -917,8 +973,8 @@ class CppStruct(CppType):
             return True
         return False
 
-    def assign_array_default_getters(self) -> None:
-        fields = [field for field in self.fields.values() if field.has_array_default()]
+    def assign_default_getters(self) -> None:
+        fields = [field for field in self.fields.values() if field.needs_default_getter()]
         if not fields:
             return
 
@@ -939,7 +995,7 @@ class CppStruct(CppType):
             while name in used:
                 name = f'{base}{next(suffixes)}'
             used.add(name)
-            field.array_default_getter = name
+            field.default_getter = name
 
     def _is_default_dict(self) -> bool:
         return self.autodiscover_default_dict and self._is_default_dict_candidate()
@@ -1028,7 +1084,7 @@ class CppStruct(CppType):
             'userver/chaotic/primitive.hpp',
             'userver/chaotic/with_type.hpp',
         ]
-        if any(field.array_default_getter for field in self.fields.values()):
+        if any(field.has_array_default() for field in self.fields.values()):
             includes.append('userver/chaotic/array.hpp')
         if self.extra_type or self.strict_parsing:
             includes.append('userver/chaotic/additional_properties.hpp')

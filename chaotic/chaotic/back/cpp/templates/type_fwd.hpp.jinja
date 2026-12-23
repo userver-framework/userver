@@ -1,7 +1,9 @@
 #pragma once
 
 {% macro _generate_type_fwd(name, type) %}
-    {% if not type.needs_new_type() %}
+    {% if type.get_py_type() == 'CppOpenEnum' %}
+        {{- _generate_type_fwd(name, type.known) -}}
+    {% elif not type.needs_new_type() %}
         {#- nothing -#}
     {% elif type.get_py_type() == 'CppStruct' %}
         struct {{ type.cpp_local_name() }};

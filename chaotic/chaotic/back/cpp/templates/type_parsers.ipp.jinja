@@ -35,7 +35,7 @@
         constexpr {{ userver }}::utils::TrivialBiMap k{{ type.cpp_global_struct_field_name() }}_Mapping = [](auto selector) {
             return selector().template Type<{{ shortest_cpp_name(type) }}, {{ userver }}::utils::StringLiteral>()
               {% for item in type.enums %}
-                .Case({{ shortest_cpp_name(type) }}::{{ item.cpp_name }}, "{{ item.raw_name }}")
+                .Case({{ shortest_cpp_name(type) }}::{{ item.cpp_name }}, {{ item.raw_name | cpp_string_literal }})
               {% endfor %}
             ;
         };
@@ -49,10 +49,15 @@
 
 {% macro _generate_cpp_struct_aggregate_initialization(type, extra_variable) %}
     {% for property_name, field in type.fields.items() %}
-        {% if field.array_default_getter %}
+        {% if field.has_array_default() %}
         .{{ field.cpp_field_name() }} = {{ userver }}::chaotic::impl::ParseArrayField<
             {{ field.cpp_field_parse_type() }}
-        >(value["{{ property_name }}"], &{{ type.cpp_global_name() }}::{{ field.array_default_getter }}),
+        >(value["{{ property_name }}"], &{{ type.cpp_global_name() }}::{{ field.default_getter }}),
+        {% elif field.is_open_enum() %}
+        .{{ field.cpp_field_name() }} = {{ userver }}::chaotic::ParseObjectField<
+            {{ field.schema.parser_type('', '') }}, {{ field.cpp_field_type() }},
+            {{ 'true' if field.required else 'false' }}, {{ 'true' if field.schema.nullable else 'false' }}
+        >(value["{{ property_name }}"]{% if field.get_default() %}, {{ field.get_default() }}{% endif %}),
         {% else %}
         .{{ field.cpp_field_name() }} = value["{{ property_name }}"].template As<
             {{ field.cpp_field_parse_type() }}

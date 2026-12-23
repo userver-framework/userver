@@ -17,3 +17,7 @@ components:
                       - one
                       - two
                     x-usrv-with-fallback: true
+                open_value:
+                    type: string
+                    enum: [order, shipment]
+                    x-usrv-open-enum: true

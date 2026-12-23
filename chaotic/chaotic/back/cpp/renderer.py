@@ -65,6 +65,9 @@ def shortest_cpp_name(type_: cpp_types.CppType, blacklist: list[str] | None = No
     if blacklist is None:
         blacklist = []
 
+    if isinstance(type_.resolved(), cpp_types.CppOpenEnum):
+        return type_.cpp_user_name()
+
     if isinstance(type_, (cpp_types.CppRef, cpp_types.CppArray)):
         return type_.cpp_global_name()
 
@@ -161,6 +164,7 @@ def make_env() -> jinja2.Environment:
         os.path.join(PARENT_DIR),
     )
 
+    env.filters['cpp_string_literal'] = cpp_format.string_literal
     env.globals['enumerate'] = enumerate
 
     env.globals['cpp_struct_is_strict_parsing'] = cpp_struct_is_strict_parsing

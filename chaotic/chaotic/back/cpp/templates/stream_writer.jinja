@@ -19,7 +19,19 @@
 
 {% macro _generate_cpp_struct_properties_stream_writer_definition(type, track_fields=false) %}
     {% for fname, field in type.fields.items() %}
-        {% if field.is_optional() %}
+        {% if field.must_serialize_null() %}
+            if (hide_field_name != "{{ fname }}") {
+                {% if track_fields %}
+                    emitted_fields.insert("{{ fname }}");
+                {% endif %}
+                sw.Key("{{ fname }}");
+                if (value.{{ field.cpp_field_name() }}) {
+                    WriteToStream({{ field.schema.parser_type('', '') }}{*value.{{ field.cpp_field_name() }}}, sw);
+                } else {
+                    sw.WriteNull();
+                }
+            }
+        {% elif field.is_optional() %}
             if (value.{{ field.cpp_field_name() }} && hide_field_name != "{{ fname }}") {
                 {% if track_fields %}
                     emitted_fields.insert("{{ fname }}");

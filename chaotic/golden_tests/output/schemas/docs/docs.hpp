@@ -274,6 +274,7 @@ void WriteToStream(
     USERVER_NAMESPACE::formats::json::StringBuilder& sw);
 
 std::string ToString(Status value);
+USERVER_NAMESPACE::utils::StringLiteral ToStringView(Status value);
 struct TreeNode {
     std::optional<std::string> data{};
     std::optional<USERVER_NAMESPACE::utils::Box<::ns::TreeNode>> left{};

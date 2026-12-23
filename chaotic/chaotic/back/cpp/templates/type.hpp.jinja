@@ -30,10 +30,10 @@
         {% endfilter %}
 
         {%- set ns = namespace(requires_newlines=false) %}
-        {% for field in type.fields.values() if field.array_default_getter or field.get_default() != '' %}
+        {% for field in type.fields.values() if field.default_getter or field.get_default() != '' %}
             {% set ns.requires_newlines = true %}
-            {% if field.array_default_getter %}
-            static {{ field.schema.cpp_user_name() }} {{ field.array_default_getter }}();
+            {% if field.default_getter %}
+            static {{ field.cpp_field_type() }} {{ field.default_getter }}();
             {% else %}
             static constexpr auto kFieldDefault{{ field.cpp_field_name() }} = {{ field.get_default_raw() }};
             {% endif %}
@@ -43,8 +43,8 @@
         {% endif %}
 
         {%- for field in type.fields.values() %}
-            {% if field.array_default_getter %}
-            {{ field.cpp_field_type() }} {{ field.cpp_field_name() }} = {{ field.array_default_getter }}();
+            {% if field.default_getter %}
+            {{ field.cpp_field_type() }} {{ field.cpp_field_name() }} = {{ field.default_getter }}();
             {% else %}
             {{ field.cpp_field_type() }} {{ field.cpp_field_name() }}{ {{- field.get_default() -}} };
             {% endif %}
@@ -76,6 +76,8 @@
         {% endfor %}
         };
 
+    {% elif type.get_py_type() == 'CppOpenEnum' %}
+        {{- _generate_type(type.known) -}}
     {% elif type.get_py_type() == 'CppStringEnum' %}
         enum class {{ type.cpp_local_name() }} {
         {% for item in type.enums %}
@@ -312,6 +314,7 @@
 
     {% if type.get_py_type() in ['CppIntEnum', 'CppStringEnum'] %}
         std::string ToString({{ shortest_cpp_name(type) }} value);
+        {{ userver }}::utils::StringLiteral ToStringView({{ shortest_cpp_name(type) }} value);
     {% endif %}
 {% endmacro %}
 

@@ -476,7 +476,7 @@ USERVER_NAMESPACE::logging::LogHelper& operator<<(
     USERVER_NAMESPACE::logging::LogHelper& lh,
     const Status& value)
 {
-    return lh << ToString(value);
+    return lh << ToStringView(value);
 }
 
 Status Parse(
@@ -527,7 +527,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     const Status& value,
     USERVER_NAMESPACE::formats::serialize::To<USERVER_NAMESPACE::formats::json::Value>)
 {
-    return USERVER_NAMESPACE::formats::json::ValueBuilder(ToString(value)).ExtractValue();
+    return USERVER_NAMESPACE::formats::json::ValueBuilder(ToStringView(value)).ExtractValue();
 }
 void WriteToStream(
     [[maybe_unused]] const Status& value,
@@ -541,12 +541,16 @@ void WriteToStream(
         }
 }
 
-std::string ToString(Status value) {
+USERVER_NAMESPACE::utils::StringLiteral ToStringView(Status value) {
     const auto result = k__ns__Status_Mapping.TryFindByFirst(value);
     if (result.has_value()) {
-            return std::string{*result};
+        return *result;
     }
     throw std::runtime_error(fmt::format("Invalid enum value: {}", static_cast<int>(value)));
+}
+
+std::string ToString(Status value) {
+    return std::string{ToStringView(value)};
 }
 
 bool MayParseAs(
@@ -671,6 +675,6 @@ void WriteToStream(
 }  // namespace ns
 
 fmt::format_context::iterator fmt::formatter<ns::Status>::format(const ns::Status& value, fmt::format_context& ctx) const {
-    return fmt::format_to(ctx.out(), "{}", ToString(value));
+    return fmt::format_to(ctx.out(), "{}", ToStringView(value));
 }
 

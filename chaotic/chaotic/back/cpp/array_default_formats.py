@@ -4,6 +4,7 @@ import base64
 import datetime
 import re
 
+from chaotic import cpp_format
 from chaotic.back.cpp import types
 from chaotic.front import types as front_types
 
@@ -23,12 +24,6 @@ def _uuid(value: str) -> str:
     return 'boost::uuids::uuid{{' + ', '.join(f'0x{byte:02x}' for byte in octets) + '}}'
 
 
-def bytes_expr(data: bytes, cpp_type: str) -> str:
-    # Escape every byte
-    literal = ''.join(f'\\x{byte:02x}' for byte in data)
-    return f'{cpp_type}{{"{literal}", {len(data)}}}'
-
-
 def _base64(value: str) -> str:
     # Base64Decode ignores line breaks and accepts partially or fully omitted padding.
     value = value.replace('\n', '').replace('\r', '')
@@ -37,7 +32,7 @@ def _base64(value: str) -> str:
     if padding == 3 or len(value) - len(data) > padding:
         raise ValueError('invalid Base64 padding')
     binary = base64.b64decode(data + '=' * padding, validate=True)
-    return f'::crypto::base64::String64{{{bytes_expr(binary, "std::string")}}}'
+    return f'::crypto::base64::String64{{std::string{{{cpp_format.bytes_literal_args(binary)}}}}}'
 
 
 def _days(year: int, month: int, day: int) -> int:

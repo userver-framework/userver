@@ -1,3 +1,4 @@
+import json
 import re
 import subprocess
 
@@ -9,6 +10,19 @@ _NEWLINE_RUN_RE = re.compile(r'[ ]*\n[ ]*\n[ \n]*\n([ ]*)', re.MULTILINE)
 # 1) {% macro some_name %} and first JINJA block in it produce 8 unwanted spaces
 # 2) whitespaces before new line are also removed
 _LINE_TRIM_RE = re.compile(r'^ {1,8}|[ ]+$', re.MULTILINE)
+
+
+def bytes_literal_args(data: bytes) -> str:
+    """Return a C++ literal and byte count, preserving embedded nulls."""
+    literal = ''.join(f'\\x{byte:02x}' for byte in data)
+    return f'"{literal}", {len(data)}'
+
+
+def string_literal(value: str) -> str:
+    if '\0' in value:
+        args = bytes_literal_args(value.encode('utf-8'))
+        return f'USERVER_NAMESPACE::utils::StringLiteral::UnsafeMake({args})'
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _collapse_whitespace(text: str) -> str:

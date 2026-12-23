@@ -1,0 +1,114 @@
+definitions:
+    # [open enum schema]
+    Substrategy:
+        type: string
+        enum: [order, shipment]
+        x-usrv-open-enum: true
+    # [open enum schema]
+
+    SubstrategyAlias:
+        $ref: '#/definitions/Substrategy'
+
+    OpenEvent:
+        type: object
+        additionalProperties: false
+        required: [value]
+        properties:
+            value:
+                $ref: '#/definitions/Substrategy'
+            history:
+                type: array
+                items:
+                    $ref: '#/definitions/Substrategy'
+
+    OpenCollections:
+        type: object
+        additionalProperties: false
+        required: [unique, hashed]
+        properties:
+            unique:
+                type: array
+                uniqueItems: true
+                items:
+                    $ref: '#/definitions/Substrategy'
+            hashed:
+                type: array
+                x-usrv-cpp-container: std::unordered_set
+                items:
+                    $ref: '#/definitions/Substrategy'
+
+    NullableSubstrategy:
+        type: string
+        enum: [order, shipment]
+        x-usrv-open-enum: true
+        nullable: true
+
+    NullableSubstrategyAlias:
+        $ref: '#/definitions/NullableSubstrategy'
+
+    OpenPresence:
+        type: object
+        additionalProperties: false
+        required: [kind, nullable]
+        properties:
+            kind:
+                $ref: '#/definitions/Substrategy'
+            nullable:
+                $ref: '#/definitions/NullableSubstrategyAlias'
+            optional:
+                $ref: '#/definitions/Substrategy'
+            optional_nullable:
+                $ref: '#/definitions/NullableSubstrategy'
+            indirect:
+                $ref: '#/definitions/NullableSubstrategy'
+                x-usrv-cpp-indirect: true
+            nullable_defaulted:
+                type: string
+                enum: [order, shipment]
+                x-usrv-open-enum: true
+                nullable: true
+                default: order
+            defaulted:
+                type: string
+                enum: [order, shipment, "order\u0000part", "\u0001"]
+                x-usrv-open-enum: true
+                default: "future\u0000default"
+
+    OpenCustomEvent:
+        type: object
+        additionalProperties: false
+        required: [value]
+        properties:
+            value:
+                type: string
+                enum: [order, shipment]
+                x-usrv-open-enum: true
+                x-usrv-cpp-type: my::CustomString
+                nullable: true
+
+    OpenCustomDefault:
+        type: object
+        additionalProperties: false
+        properties:
+            value:
+                type: string
+                enum: [order, shipment]
+                x-usrv-open-enum: true
+                x-usrv-cpp-type: my::CustomString
+                default: order
+
+    NumericStatus:
+        type: integer
+        enum: [-2, 17]
+        x-enum-varnames: [failed, ready]
+
+    DisabledOpenEnum:
+        type: string
+        enum: [order, shipment]
+        x-usrv-open-enum: false
+
+    DisabledOpenWithFallback:
+        type: string
+        enum: [other, order]
+        x-usrv-with-fallback: true
+        x-usrv-open-enum: false

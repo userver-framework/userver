@@ -1,6 +1,7 @@
 #pragma once
 
 #include <optional>
+#include <string_view>
 
 #include <userver/chaotic/convert.hpp>
 #include <userver/formats/json_fwd.hpp>

@@ -274,7 +274,7 @@ class Compiler:
             child_path = f'{path}/{key}'
             if key not in value:
                 if field.has_array_default():
-                    array = field._resolved_schema()
+                    array = field.schema.resolved()
                     assert isinstance(array, types.CppArray)
                     self.default(array)
                 elif field.required and not field.schema.nullable and field._default() is None:

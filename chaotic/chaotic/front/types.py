@@ -243,6 +243,8 @@ class String(Schema):
     @classmethod
     def model_userver_tags(cls) -> list[str]:
         return Schema.model_userver_tags() + [
+            'x-usrv-open-enum',
+            'x-taxi-open-enum',
             'x-usrv-with-fallback',
             'x-taxi-with-fallback',
         ]

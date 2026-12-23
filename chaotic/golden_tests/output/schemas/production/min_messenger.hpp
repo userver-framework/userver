@@ -752,6 +752,7 @@ void WriteToStream(
     std::string_view hide_field_name = {});
 
 std::string ToString(V1LikeTriggerRequest::Animation value);
+USERVER_NAMESPACE::utils::StringLiteral ToStringView(V1LikeTriggerRequest::Animation value);
 
 // Authorization scenario:
 //

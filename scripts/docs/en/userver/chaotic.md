@@ -235,6 +235,31 @@ enum class Status {
 Integer enums work the same way with `type: integer` and a numeric `enum:` list.
 
 
+##### Open string enums
+
+Use `x-usrv-open-enum: true` (alias `x-taxi-open-enum`) when a producer can send new strings before readers
+regenerate their models. In this example the schema declares `order` and
+`shipment`. An older reader can also receive `"future_value"` and serialize it
+back as `"future_value"`.
+
+@snippet chaotic/integration_tests/schemas/open_enum.yaml open enum schema
+
+The generated type owns the string. Use @ref utils::OpenEnum::TryKnown to
+dispatch on a named enumerator. An empty optional means this reader does not
+recognize the value. Use @ref utils::OpenEnum::RawView to borrow the original string or
+@ref utils::OpenEnum::RawCopy to take an owning string. The generated
+`Substrategy_Known` enum also has the ordinary enum parsing and serialization API.
+
+@snippet chaotic/integration_tests/tests/render/open_enum.cpp open enum parse
+
+The flag applies to a non-empty string `enum`, both inline and through `$ref`.
+`required` still controls whether the field may be omitted, and `nullable`
+controls whether it may contain `null`. Use `x-usrv-cpp-type` (alias
+`x-taxi-cpp-type`) to supply a custom C++ type with the usual string conversions.
+Chaotic rejects combinations with an enabled fallback, `format`, `minLength`, `maxLength`, or
+`pattern`. When both open-enum and fallback modes are disabled, the enum is
+strict. Deploy readers with open-enum handling before sending new values.
+
 ##### String enums with fallback
 
 Set `x-usrv-with-fallback: true` on a non-empty string enum to parse unknown strings

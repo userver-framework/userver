@@ -70,7 +70,7 @@ class ParserRequirements:
                 add(type_, subtype)
 
             if isinstance(type_, cpp_types.CppStruct):
-                type_.assign_array_default_getters()
+                type_.assign_default_getters()
             elif isinstance(type_, cpp_types.CppRef):
                 self.parent[type_.orig_cpp_type].append(type_)
 
@@ -151,6 +151,7 @@ class Generator:
                 schema,
             )
 
+        self._validate_open_enum_names(external_schemas | self._state.types)
         self.fixup_refs()
         ParserRequirements(list(self._state.types.values())).propagate()
 
@@ -159,6 +160,25 @@ class Generator:
     @property
     def seen_includes(self) -> set[str]:
         return self._state.seen_includes
+
+    def _validate_open_enum_names(self, types_: dict[str, cpp_types.CppType]) -> None:
+        declared_names = set(types_)
+        known_enums: list[cpp_types.CppStringEnum] = []
+
+        def collect(child: cpp_types.CppType, parent: cpp_types.CppType) -> None:
+            if isinstance(parent, cpp_types.CppOpenEnum):
+                known_enums.append(parent.known)
+            elif child.needs_new_type():
+                declared_names.add(child.cpp_global_name())
+
+        for type_ in types_.values():
+            type_.visit_children(collect)
+
+        for enum in known_enums:
+            name = enum.cpp_global_name()
+            if name in declared_names:
+                self._raise(enum.json_schema, f'Duplicate type name: {name} generated for open enum')
+            declared_names.add(name)
 
     def _validate_type(self, type_: cpp_types.CppType) -> None:
         if not type_.user_cpp_type:
@@ -248,6 +268,8 @@ class Generator:
                 orig_cpp_type = self._state.external_types[schema]
 
             ref_.orig_cpp_type = orig_cpp_type
+            if isinstance(orig_cpp_type, cpp_types.CppOpenEnum):
+                ref_.nullable = orig_cpp_type.nullable
             ref_.indirect = ref_.json_schema.indirect
             ref_.self_ref = ref_.json_schema.self_ref
             ref_.cpp_name = name
@@ -257,7 +279,7 @@ class Generator:
         fq_cpp_name: type_name.TypeName,
         schema: types.Schema,
     ) -> cpp_types.CppType:
-        self._validate_enum_fallback(schema)
+        self._validate_enum_extensions(schema)
         method = SCHEMA_GENERATORS[type(schema)]
         cpp_type = method(self, fq_cpp_name, schema)  # type: ignore
         cpp_type.split_validator_includes = self._config.split_validator_includes
@@ -265,18 +287,31 @@ class Generator:
         self._validate_x_properties(cpp_type)
         return cpp_type
 
-    def _validate_enum_fallback(self, schema: types.Schema) -> None:
-        flags = {
-            key: schema.x_properties[key]
-            for key in ('x-usrv-with-fallback', 'x-taxi-with-fallback')
-            if key in schema.x_properties
-        }
-        for key, value in flags.items():
-            if not isinstance(value, bool):
-                self._raise(schema, f'{key} must be a boolean')
-        if len(set(flags.values())) > 1:
-            self._raise(schema, 'x-usrv-with-fallback and x-taxi-with-fallback must have the same value')
-        if any(flags.values()) and (not isinstance(schema, types.String) or not schema.enum):
+    def _validate_enum_extensions(self, schema: types.Schema) -> None:
+        def flag_value(name: str) -> bool | None:
+            current, legacy = f'x-usrv-{name}', f'x-taxi-{name}'
+            result = None
+            for key in (current, legacy):
+                if key in schema.x_properties:
+                    value = schema.x_properties[key]
+                    if not isinstance(value, bool):
+                        self._raise(schema, f'{key} must be a boolean')
+                    if result is not None and value != result:
+                        self._raise(schema, f'{current} and {legacy} must have the same value')
+                    result = value
+            return result
+
+        fallback = flag_value('with-fallback')
+        open_enum = flag_value('open-enum')
+        if open_enum is not None and (not isinstance(schema, types.String) or not schema.enum):
+            self._raise(schema, 'x-usrv-open-enum requires type: string and a non-empty enum')
+        if open_enum:
+            if fallback:
+                self._raise(schema, 'x-usrv-open-enum conflicts with enabled with-fallback')
+            for keyword in ('minLength', 'maxLength', 'pattern', 'format'):
+                if getattr(schema, keyword) is not None:
+                    self._raise(schema, f'{keyword} is unsupported on x-usrv-open-enum')
+        if fallback and (not isinstance(schema, types.String) or not schema.enum):
             self._raise(schema, 'with-fallback requires type: string and a non-empty enum')
 
     def _gen_fq_cpp_name(self, jsonschema_name: str) -> str:
@@ -428,6 +463,8 @@ class Generator:
 
     def _str_enum_name(self, item: str) -> str:
         cpp_name = cpp_names.camel_case(self._normalize_name(item))
+        if not cpp_name:
+            return 'kEmpty'
         if cpp_name[0].isnumeric():
             cpp_name = 'X' + cpp_name
         return 'k' + cpp_name
@@ -440,37 +477,39 @@ class Generator:
         user_cpp_type = self._extract_user_cpp_type(schema)
 
         if schema.enum:
-            assert not user_cpp_type
-
-            enums = []
-            for item in schema.enum:
-                enums.append(
-                    cpp_types.CppStringEnumItem(
-                        raw_name=item,
-                        cpp_name=self._str_enum_name(item),
-                    ),
-                )
-
-            default: cpp_types.EnumItemName | None
-            if schema.default:
+            open_enum = schema.x_properties.get('x-usrv-open-enum', schema.x_properties.get('x-taxi-open-enum', False))
+            known_name = name.add_suffix('_Known') if open_enum else name
+            default = None
+            if not open_enum and schema.default:
                 default = cpp_types.EnumItemName(
-                    name.in_global_scope() + '::' + self._str_enum_name(schema.default),
+                    known_name.in_global_scope() + '::' + self._str_enum_name(schema.default)
                 )
-            else:
-                default = None
-
-            return cpp_types.CppStringEnum(
+            known = cpp_types.CppStringEnum(
                 json_schema=schema,
                 nullable=schema.nullable,
-                raw_cpp_type=name,
+                raw_cpp_type=known_name,
                 user_cpp_type=None,
-                name=name.in_global_scope(),
-                enums=enums,
+                name=known_name.in_global_scope(),
+                enums=[
+                    cpp_types.CppStringEnumItem(raw_name=item, cpp_name=self._str_enum_name(item))
+                    for item in schema.enum
+                ],
                 default=default,
                 with_fallback=schema.x_properties.get(
                     'x-usrv-with-fallback', schema.x_properties.get('x-taxi-with-fallback', False)
                 ),
             )
+            if open_enum:
+                return cpp_types.CppOpenEnum(
+                    json_schema=schema,
+                    nullable=schema.nullable,
+                    raw_cpp_type=type_name.TypeName('std::string'),
+                    user_cpp_type=user_cpp_type,
+                    default=schema.default,
+                    known=known,
+                )
+            assert not user_cpp_type
+            return known
 
         validators = cpp_types.CppPrimitiveValidator(
             minLength=schema.minLength,
@@ -607,7 +646,7 @@ class Generator:
         type_ = self._generate_type(name, schema)
         nullable = type_.nullable
 
-        if nullable and not required:
+        if nullable and not required and not isinstance(type_, cpp_types.CppOpenEnum):
             self._raise(
                 schema,
                 msg='optional nullable fields are not supported',

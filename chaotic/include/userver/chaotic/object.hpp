@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <type_traits>
 
 #include <userver/chaotic/exception.hpp>
@@ -24,6 +25,21 @@ struct Optional {
     using Value = std::optional<TypeOfDescriptor<DescriptorType>>;
     using Descriptor = DescriptorType;
 };
+
+template <typename Descriptor, typename Result, bool IsRequired, bool IsNullable, typename Value>
+Result ParseObjectField(const Value& field, Result default_value = {}) {
+    if constexpr (IsRequired) {
+        field.CheckNotMissing();
+    } else if (field.IsMissing()) {
+        return default_value;
+    }
+    if constexpr (IsNullable) {
+        if (field.IsNull()) {
+            return std::nullopt;
+        }
+    }
+    return field.template As<Descriptor>();
+}
 
 namespace impl {
 
