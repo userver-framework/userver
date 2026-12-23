@@ -251,8 +251,8 @@ bool IsConnected(const storages::redis::impl::Redis& redis) {
     return redis.GetState() == storages::redis::RedisState::kConnected;
 }
 
-void RegisterSubscriptionHandlers(MockRedisServer& server, const std::string& channel) {
-    server.RegisterHandlerWithConstReply(
+MockRedisServer::HandlerPtr RegisterSubscriptionHandlers(MockRedisServer& server, const std::string& channel) {
+    auto subscribed = server.RegisterHandlerWithConstReply(
         "SUBSCRIBE",
         {channel},
         storages::redis::ReplyData::Array{
@@ -270,6 +270,7 @@ void RegisterSubscriptionHandlers(MockRedisServer& server, const std::string& ch
             storages::redis::ReplyData(0)
         }
     );
+    return subscribed;
 }
 
 void CheckSubscriptionsBypassBuffering(
@@ -965,24 +966,9 @@ UTEST(Redis, SentinelAuth) {
 UTEST(Redis, SubscriptionDefaultsAreIndependentFromCommandDefaults) {
     MockRedisServer server{"standalone"};
     server.RegisterPingHandler();
-    const auto subscribed = server.RegisterHandlerWithConstReply(
-        "SUBSCRIBE",
-        {"independent-defaults"},
-        storages::redis::ReplyData::Array{
-            storages::redis::ReplyData("subscribe"),
-            storages::redis::ReplyData("independent-defaults"),
-            storages::redis::ReplyData(1)
-        }
-    );
-    server.RegisterHandlerWithConstReply(
-        "UNSUBSCRIBE",
-        {"independent-defaults"},
-        storages::redis::ReplyData::Array{
-            storages::redis::ReplyData("unsubscribe"),
-            storages::redis::ReplyData("independent-defaults"),
-            storages::redis::ReplyData(0)
-        }
-    );
+    RegisterSubscriptionHandlers(server, std::string{storages::redis::impl::CmdWithArgs::kSubscriberPingChannelName});
+    const auto subscribed = RegisterSubscriptionHandlers(server, "independent-defaults");
+
     const auto thread_pool = std::make_shared<storages::redis::impl::ThreadPools>(1, 1);
     secdist::RedisSettings settings;
     settings.shards = {"standalone"};
