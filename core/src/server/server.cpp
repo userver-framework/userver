@@ -55,7 +55,9 @@ struct PortInfo final {
 
     void StopListening();
 
-    void StopServing(engine::Deadline serving_shutdown_deadline);
+    void WaitForNoConnections(engine::Deadline deadline) const;
+
+    void DestroyListeners();
 
     void Stop();
 
@@ -109,22 +111,24 @@ void PortInfo::StopListening() {
     LOG_TRACE() << "Stopped listening for new connections";
 }
 
-void PortInfo::StopServing(engine::Deadline serving_shutdown_deadline) {
-    LOG_TRACE() << "Stopping listeners and active connections processing in " << serving_shutdown_deadline.TimeLeft();
+void PortInfo::WaitForNoConnections(engine::Deadline deadline) const {
+    LOG_TRACE() << "Waiting for active connections processing for " << deadline.TimeLeft();
     for (const auto& listener : listeners) {
-        if (serving_shutdown_deadline.IsReached()) {
+        if (deadline.IsReached()) {
             break;
         }
-        listener.WaitForNoConnections(serving_shutdown_deadline);
+        listener.WaitForNoConnections(deadline);
     }
+}
+
+void PortInfo::DestroyListeners() {
+    LOG_TRACE() << "Stopping listeners and active connections processing";
     listeners.clear();
     LOG_TRACE() << "Stopped listeners and active connections processing";
 }
 
 void PortInfo::Stop() {
-    if (!listeners.empty()) {
-        StopServing(engine::Deadline::Passed());
-    }
+    DestroyListeners();
 
     if (endpoint_info) {
         UASSERT_MSG(endpoint_info->connection_count == 0, "Not all the connections were closed");
@@ -191,7 +195,23 @@ public:
 private:
     void OnConfigUpdate(const dynamic_config::Snapshot& snapshot);
 
-    enum State : std::uint8_t { kRunning, kStoppingServing, kStoppedServing, kStopping };
+    // Waits for the code blocks protected by `state_mutex_` that could have missed the latest change of `state_`.
+    void WaitForStateReaders();
+
+    enum State : std::uint8_t {
+        // The listeners of the main port are not started yet.
+        kNotStarted,
+        // The listeners accept connections.
+        kRunning,
+        // StopServing() waits for the active connections, the listeners are alive.
+        kStoppingServing,
+        // StopServing() destroys the listeners.
+        kDestroyingListeners,
+        // StopServing() is finished, there are no listeners.
+        kStoppedServing,
+        // Stop() was called.
+        kStopping,
+    };
 
     const logging::impl::AccessTskvLogExtraRegistry access_tskv_registry_;
 
@@ -201,7 +221,7 @@ private:
     std::atomic<size_t> throttlable_handlers_count_{0};
 
     mutable std::shared_mutex state_mutex_;
-    std::atomic<State> state_{State::kRunning};
+    std::atomic<State> state_{State::kNotStarted};
 
     std::atomic<bool> has_requests_view_watchers_{false};
     RequestsView requests_view_{};
@@ -265,6 +285,9 @@ void ServerImpl::StartPortInfo() {
 
     main_port_info_.request_handler->DisableAddHandler();
     main_port_info_.Start();
+    if (state_.exchange(State::kRunning) != State::kNotStarted) {
+        utils::AbortWithStacktrace("The server should be started at most once and before it is stopped");
+    }
 
     if (monitor_port_info_.request_handler) {
         monitor_port_info_.request_handler->DisableAddHandler();
@@ -301,31 +324,40 @@ void ServerImpl::StopServing(engine::Deadline serving_shutdown_deadline) {
     LOG_INFO() << "Stopped listening";
 
     LOG_INFO() << "Stopping servering";
-    main_port_info_.StopServing(serving_shutdown_deadline);
-    monitor_port_info_.StopServing(serving_shutdown_deadline);
+    main_port_info_.WaitForNoConnections(serving_shutdown_deadline);
+    monitor_port_info_.WaitForNoConnections(serving_shutdown_deadline);
 
-    if (state_.exchange(State::kStoppedServing) != State::kStoppingServing) {
+    if (state_.exchange(State::kDestroyingListeners) != State::kStoppingServing) {
+        utils::AbortWithStacktrace("No state transitions (like Stop()) should happen during StopServing() execution");
+    }
+    WaitForStateReaders();
+
+    main_port_info_.DestroyListeners();
+    monitor_port_info_.DestroyListeners();
+
+    if (state_.exchange(State::kStoppedServing) != State::kDestroyingListeners) {
         utils::AbortWithStacktrace("No state transitions (like Stop()) should happen during StopServing() execution");
     }
     LOG_INFO() << "Stopped serving";
 }
+
+void ServerImpl::WaitForStateReaders() { const std::unique_lock lock{state_mutex_}; }
 
 void ServerImpl::Stop() {
     const auto previous_state = state_.exchange(State::kStopping);
     switch (previous_state) {
         case State::kStopping:
             return;
+        case State::kNotStarted:
         case State::kRunning:
         case State::kStoppedServing:
             break;
         case State::kStoppingServing:
+        case State::kDestroyingListeners:
             utils::AbortWithStacktrace("Stop() should not be called during StopServing() execution");
     }
 
-    {
-        // This lock ensures that all other protected code blocks will correctly see the kStopping state.
-        std::unique_lock lock(state_mutex_);
-    }
+    WaitForStateReaders();
 
     LOG_INFO() << "Stopping server";
     main_port_info_.Stop();
@@ -385,7 +417,9 @@ net::StatsAggregation ServerImpl::GetServerStats() const {
     net::StatsAggregation summary;
 
     const std::shared_lock lock{state_mutex_};
-    if (state_ == State::kStopping) {
+    const auto state = state_.load();
+    if (state != State::kRunning && state != State::kStoppingServing) {
+        // The listeners are not started yet, are being destroyed or are already destroyed
         return summary;
     }
     for (const auto& listener : main_port_info_.listeners) {
