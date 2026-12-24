@@ -49,7 +49,7 @@ namespace server::handlers {
 /// In particular:
 /// @code
 /// {
-///     "action": "run_periodic_task" | "suspend_periodic_tasks" | "write_cache_dumps" | "read_cache_dumps" | "metrics_portability"
+///     "action": "run_periodic_task" | "set_suspended_periodic_tasks" | "write_cache_dumps" | "read_cache_dumps" | "metrics_portability"
 ///     "testpoints": [<list of testpoints to register>]
 ///     "reset_metrics": true | false
 ///     "mock_now": <time in utils::datetime::Stringtime() acceptable format>
@@ -58,6 +58,9 @@ namespace server::handlers {
 ///     <...>
 /// }
 /// @endcode
+///
+/// `set_suspended_periodic_tasks` suspends the tasks listed in `names` and resumes all other registered tasks.
+/// The legacy action `suspend_periodic_tasks` is a deprecated alias.
 ///
 /// @see @ref scripts/docs/en/userver/functional_testing.md
 

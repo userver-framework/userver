@@ -62,6 +62,8 @@ TestsControl::TestsControl(
 
     // Periodic tasks support
     actions_.emplace("run_periodic_task", std::make_unique<actions::PeriodicTaskRun>(testsuite_support));
+    actions_.emplace("set_suspended_periodic_tasks", std::make_unique<actions::PeriodicTaskSuspend>(testsuite_support));
+    // Deprecated alias for older testsuite clients.
     actions_.emplace("suspend_periodic_tasks", std::make_unique<actions::PeriodicTaskSuspend>(testsuite_support));
 
     // Cache support

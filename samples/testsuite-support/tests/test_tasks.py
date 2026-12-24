@@ -31,3 +31,9 @@ async def test_task_spawn(service_client, testpoint):
 async def test_list_tasks(service_client):
     tasks = await service_client.list_tasks()
     assert 'sample-task' in tasks
+
+
+@pytest.mark.parametrize('action', ['set_suspended_periodic_tasks', 'suspend_periodic_tasks'])
+async def test_periodic_task_control_accepts_both_action_names(service_client, action):
+    response = await service_client.post(f'/tests/{action}', json={'names': []})
+    assert response.status == 200

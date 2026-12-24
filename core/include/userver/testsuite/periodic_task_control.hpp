@@ -25,7 +25,8 @@ public:
     /// Runs the task with the given name once and returns whether it succeeded.
     bool RunPeriodicTask(std::string_view name);
 
-    void SuspendPeriodicTasks(const std::unordered_set<std::string>& names);
+    /// @brief Suspends the named periodic tasks and resumes all other registered tasks.
+    void SetSuspendedPeriodicTasks(const std::unordered_set<std::string>& names);
 
 private:
     friend class PeriodicTaskRegistrationHolder;
