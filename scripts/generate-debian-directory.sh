@@ -112,6 +112,9 @@ if [ -n "$PYVER" ]; then
     ls "$WHEEL_DIR"
 fi
 
+# Launchpad compiles simdjson with the release toolchain while offline.
+scripts/docker/ubuntu_install_simdjson.sh --download-only debian/simdjson.tar.gz
+
 # Vendor proto sources (offline Launchpad builder cannot reach GitHub).
 PROTO_DIR=debian/vendor-protos
 mkdir -p "$PROTO_DIR"

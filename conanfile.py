@@ -139,6 +139,7 @@ class UserverConan(ConanFile):
             self.requires('liburing/[^2.4]')
         self.requires('openssl/[>=1.1 <4]')
         self.requires('rapidjson/[>=cci.20230929 <cci.20230930]', transitive_headers=True)
+        self.requires('simdjson/5.4.1')
         self.requires('yaml-cpp/[>=0.8.0 <=0.9.0]')
         self.requires('zlib/[^1.3]')
         self.requires('zstd/[~1.5]')

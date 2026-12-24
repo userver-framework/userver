@@ -5,6 +5,11 @@ export DEB_BUILD_MAINT_OPTIONS = hardening=+all optimize=-lto
 BUILD_DIR_RELEASE = $(CURDIR)/debian/obj-$(DEB_HOST_GNU_TYPE)-release
 BUILD_DIR_DEBUG = $(CURDIR)/debian/obj-$(DEB_HOST_GNU_TYPE)-debug
 
+# Keep the bundled static package in its own searchable CMake directory to coexist with the distro version.
+SIMDJSON_BUILD = $(BUILD_DIR_RELEASE)/simdjson
+SIMDJSON_LIBDIR = lib/$(DEB_HOST_MULTIARCH)
+SIMDJSON_STAGE = $(SIMDJSON_BUILD)/stage
+
 CMAKE_OPTS = \
 	     -DUSERVER_INSTALL=ON \
 	     -DUSERVER_BUILD_SAMPLES=ON \
@@ -49,12 +54,10 @@ else
 CMAKE_OPTS += "-DUSERVER_PIP_OPTIONS=--no-index;--find-links=$(CURDIR)/debian/vendor-wheels"
 endif
 
-# Launchpad builders are offline; disable all CPM/GitHub source downloads.
-# All third-party deps resolve via apt Build-Depends.
-# grpc proto sources (api-common-protos, opentelemetry-proto) have no apt package and
-# are vendored by gen-debian-directory into debian/vendor-protos/.
+# Launchpad builds offline using simdjson and gRPC proto sources from the source package.
 CMAKE_OPTS += \
 	     -DUSERVER_DOWNLOAD_PACKAGES=OFF \
+	     -DCMAKE_PREFIX_PATH=$(SIMDJSON_STAGE)/usr \
 	     -DUSERVER_GOOGLE_COMMON_PROTOS=$(CURDIR)/debian/vendor-protos/api-common-protos \
 	     -DUSERVER_OPENTELEMETRY_PROTO=$(CURDIR)/debian/vendor-protos/opentelemetry-proto
 
@@ -65,6 +68,15 @@ DEBUG_SANITIZERS = ub addr
 	dh $@ --buildsystem=cmake+ninja
 
 override_dh_ctest_configure:
+	mkdir -p $(SIMDJSON_BUILD)/src
+	tar -xzf debian/simdjson.tar.gz -C $(SIMDJSON_BUILD)/src --strip-components=1
+	cmake -S $(SIMDJSON_BUILD)/src -B $(SIMDJSON_BUILD)/build -G Ninja \
+		-DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_SHARED_LIBS=OFF \
+		-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBDIR=$(SIMDJSON_LIBDIR)/userver \
+		-DCMAKE_INSTALL_INCLUDEDIR=include/userver/third_party/simdjson \
+		-DSIMDJSON_INSTALL_CMAKEDIR=$(SIMDJSON_LIBDIR)/cmake/simdjson-userver
+	cmake --build $(SIMDJSON_BUILD)/build
+	DESTDIR=$(SIMDJSON_STAGE) cmake --install $(SIMDJSON_BUILD)/build
 	dh_ctest_configure --builddirectory=$(BUILD_DIR_RELEASE) -- \
 		-DCMAKE_BUILD_TYPE=Release \
 		$(CMAKE_OPTS)
@@ -99,6 +111,7 @@ override_dh_cpack_generate:
 override_dh_cpack_install:
 	dh_cpack_install --builddirectory=$(BUILD_DIR_RELEASE)
 	dh_cpack_install --builddirectory=$(BUILD_DIR_DEBUG)
+	DESTDIR=$(CURDIR)/debian/libuserver-universal-dev cmake --install $(SIMDJSON_BUILD)/build
 	# Ship Pydantic 2 and PyYAML wheels on Jammy and Noble. Their native
 	# Pydantic is too old for chaotic, and Jammy's PyYAML is also too old.
 	# Resolute uses native packages.

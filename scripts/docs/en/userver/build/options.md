@@ -144,6 +144,7 @@ The exact format of setting cmake options varies depending on the method of buil
 | `USERVER_DOWNLOAD_PACKAGE_GTEST`         | Download and setup gtest if no gtest of matching version was found                      | `${USERVER_DOWNLOAD_PACKAGES}`       |
 | `USERVER_DOWNLOAD_PACKAGE_PROTOBUF`      | Download and setup Protobuf if no Protobuf of matching version was found                | `${USERVER_DOWNLOAD_PACKAGE_GRPC}`   |
 | `USERVER_DOWNLOAD_PACKAGE_KAFKA`         | Download and setup librdkafka if no librdkafka matching version was found               | `${USERVER_DOWNLOAD_PACKAGES}`       |
+| `USERVER_DOWNLOAD_PACKAGE_SIMDJSON`      | Download simdjson if a compatible version is unavailable                                | `${USERVER_DOWNLOAD_PACKAGES}`       |
 | `USERVER_DOWNLOAD_PACKAGE_YDBCPPSDK`     | Download and setup ydb-cpp-sdk if no ydb-cpp-sdk of matching version was found          | `${USERVER_DOWNLOAD_PACKAGES}`       |
 | `USERVER_YDBCPPSDK_VERSION`              | ydb-cpp-sdk version to find or download                                                  | `3.25.0`                             |
 | `USERVER_DOWNLOAD_PACKAGE_AWSSDK`        | Download and setup AWS SDK for C++ if no AWS SDK of matching version was found          | `${USERVER_DOWNLOAD_PACKAGES}`       |

@@ -45,6 +45,7 @@ if(USERVER_CONAN)
     find_package(cryptopp REQUIRED)
     find_package(fmt REQUIRED)
     find_package(cctz REQUIRED)
+    find_package(simdjson 5.4.1 REQUIRED CONFIG)
 
     find_package(RapidJSON REQUIRED)
     target_compile_definitions(rapidjson INTERFACE RAPIDJSON_HAS_STDSTRING)
@@ -52,6 +53,7 @@ else()
     include(SetupCryptoPP)
     include(SetupFmt)
     include(SetupCCTZ)
+    include(SetupSimdjson)
 endif()
 
 if(USERVER_FEATURE_SIMD_BASE64)
@@ -241,7 +243,7 @@ endif()
 target_link_libraries(
     ${PROJECT_NAME}
     PUBLIC Threads::Threads userver-internal-sanitize-options userver-internal-compile-options
-    PRIVATE Boost::program_options OpenSSL::SSL OpenSSL::Crypto re2::re2
+    PRIVATE Boost::program_options OpenSSL::SSL OpenSSL::Crypto re2::re2 simdjson::simdjson
 )
 if(BOOST_CPM)
     # Boost from CPM

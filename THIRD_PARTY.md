@@ -19,6 +19,10 @@ file LICENSE_1_0.txt or copy at http://www.boost.org/LICENSE_1_0.txt)
 
 ## MIT License
 
+**[simdjson library](https://github.com/simdjson/simdjson)**
+Distributed under the [Apache 2.0](https://github.com/simdjson/simdjson/blob/v5.4.1/LICENSE)
+or [MIT](https://github.com/simdjson/simdjson/blob/v5.4.1/LICENSE-MIT) license.
+
 **[RapidJson library](https://github.com/Tencent/rapidjson/)**
 Copyright (C) 2015 THL A29 Limited, a Tencent company, and Milo Yip
 

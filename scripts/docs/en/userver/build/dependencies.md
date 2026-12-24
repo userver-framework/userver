@@ -21,7 +21,9 @@ wget -q -O /tmp/install-ydb-cpp-sdk-debs.sh ${YDB_DEPS_INSTALLER} && \
 sudo bash /tmp/install-ydb-cpp-sdk-debs.sh && \
 rm /tmp/install-ydb-cpp-sdk-debs.sh && \
 DEPS_FILE="https://raw.githubusercontent.com/userver-framework/userver/refs/heads/develop/scripts/docs/en/deps/ubuntu-24.04.md" && \
-sudo apt install --allow-downgrades -y $(wget -q -O - ${DEPS_FILE})
+sudo apt install --allow-downgrades -y curl $(wget -q -O - ${DEPS_FILE}) && \
+wget -qO ubuntu_install_simdjson.sh https://raw.githubusercontent.com/userver-framework/userver/refs/heads/develop/scripts/docker/ubuntu_install_simdjson.sh && \
+sudo bash ubuntu_install_simdjson.sh
 ```
 
 @anchor ubuntu_22_04
@@ -33,7 +35,9 @@ Dependencies can be installed via:
 
 ```bash
 DEPS_FILE="https://raw.githubusercontent.com/userver-framework/userver/refs/heads/develop/scripts/docs/en/deps/ubuntu-22.04.md" && \
-sudo apt install --allow-downgrades -y $(wget -q -O - ${DEPS_FILE})
+sudo apt install --allow-downgrades -y curl $(wget -q -O - ${DEPS_FILE}) && \
+wget -qO ubuntu_install_simdjson.sh https://raw.githubusercontent.com/userver-framework/userver/refs/heads/develop/scripts/docker/ubuntu_install_simdjson.sh && \
+sudo bash ubuntu_install_simdjson.sh
 ```
 
 @anchor debian_13

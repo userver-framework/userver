@@ -52,6 +52,7 @@ jobs:
                 -DUSERVER_FEATURE_YDB=OFF
                 -DUSERVER_DOWNLOAD_PACKAGES=OFF
                 -DUSERVER_DOWNLOAD_PACKAGE_BASE64=ON
+                -DUSERVER_DOWNLOAD_PACKAGE_SIMDJSON=ON
                 -DUSERVER_FEATURE_STACKTRACE=OFF
 
         steps:
