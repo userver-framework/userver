@@ -4,11 +4,11 @@
 /// @brief @copybrief testsuite::PeriodicTaskControl
 
 #include <string>
-#include <unordered_map>
+#include <string_view>
 #include <unordered_set>
-#include <vector>
 
 #include <userver/concurrent/variable.hpp>
+#include <userver/utils/impl/transparent_hash.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -22,19 +22,21 @@ namespace testsuite {
 /// @details All methods are coro-safe.
 class PeriodicTaskControl final {
 public:
-    bool RunPeriodicTask(const std::string& name);
+    /// Runs the task with the given name once and returns whether it succeeded.
+    bool RunPeriodicTask(std::string_view name);
+
     void SuspendPeriodicTasks(const std::unordered_set<std::string>& names);
 
 private:
     friend class PeriodicTaskRegistrationHolder;
 
-    void RegisterPeriodicTask(const std::string& name, utils::PeriodicTask& task);
+    void RegisterPeriodicTask(std::string_view name, utils::PeriodicTask& task);
 
-    void UnregisterPeriodicTask(const std::string& name, utils::PeriodicTask& task);
+    void UnregisterPeriodicTask(std::string_view name, utils::PeriodicTask& task);
 
-    utils::PeriodicTask& FindPeriodicTask(const std::string& name);
+    utils::PeriodicTask& FindPeriodicTask(std::string_view name);
 
-    concurrent::Variable<std::unordered_map<std::string, utils::PeriodicTask&>> periodic_tasks_;
+    concurrent::Variable<utils::impl::TransparentMap<std::string, utils::PeriodicTask&>> periodic_tasks_;
 };
 
 /// RAII helper for testsuite registration

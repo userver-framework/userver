@@ -1,8 +1,11 @@
 #include <userver/testsuite/periodic_task_control.hpp>
 
-#include <stdexcept>
+#include <utility>
+
+#include <fmt/format.h>
 
 #include <userver/logging/log.hpp>
+#include <userver/utils/algo.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/periodic_task.hpp>
 
@@ -10,7 +13,7 @@ USERVER_NAMESPACE_BEGIN
 
 namespace testsuite {
 
-void PeriodicTaskControl::RegisterPeriodicTask(const std::string& name, utils::PeriodicTask& task) {
+void PeriodicTaskControl::RegisterPeriodicTask(std::string_view name, utils::PeriodicTask& task) {
     UINVARIANT(
         !name.empty(),
         "RegisterInTestsuite called on an empty PeriodicTask. Call "
@@ -18,20 +21,20 @@ void PeriodicTaskControl::RegisterPeriodicTask(const std::string& name, utils::P
     );
     auto periodic_tasks = periodic_tasks_.Lock();
     const auto [_, success] = periodic_tasks->emplace(name, task);
-    UINVARIANT(success, "Periodic task name " + name + " already registered");
+    UINVARIANT(success, fmt::format("Periodic task name {} already registered", name));
 }
 
-void PeriodicTaskControl::UnregisterPeriodicTask(const std::string& name, utils::PeriodicTask& task) {
+void PeriodicTaskControl::UnregisterPeriodicTask(std::string_view name, utils::PeriodicTask& task) {
     auto periodic_tasks = periodic_tasks_.Lock();
     const auto it = periodic_tasks->find(name);
 
-    UINVARIANT(it != periodic_tasks->end(), "Periodic task name " + name + " is not known");
-    UINVARIANT(&it->second == &task, "Periodic task name " + name + " does not belong to the caller");
+    UINVARIANT(it != periodic_tasks->end(), fmt::format("Periodic task name {} is not known", name));
+    UINVARIANT(&it->second == &task, fmt::format("Periodic task name {} does not belong to the caller", name));
 
     periodic_tasks->erase(it);
 }
 
-bool PeriodicTaskControl::RunPeriodicTask(const std::string& name) {
+bool PeriodicTaskControl::RunPeriodicTask(std::string_view name) {
     LOG_INFO() << "Executing periodic task " << name << " once";
     auto& task = FindPeriodicTask(name);
     const bool status = task.SynchronizeDebug(true);
@@ -56,11 +59,11 @@ void PeriodicTaskControl::SuspendPeriodicTasks(const std::unordered_set<std::str
     }
 }
 
-utils::PeriodicTask& PeriodicTaskControl::FindPeriodicTask(const std::string& name) {
+utils::PeriodicTask& PeriodicTaskControl::FindPeriodicTask(std::string_view name) {
     const auto periodic_tasks = periodic_tasks_.Lock();
-    const auto it = periodic_tasks->find(name);
-    UINVARIANT(it != periodic_tasks->end(), "Periodic task name " + name + " is not known");
-    return it->second;
+    const auto task = utils::FindOptionalRef(*periodic_tasks, name);
+    UINVARIANT(task, fmt::format("Periodic task name {} is not known", name));
+    return *task;
 }
 
 PeriodicTaskRegistrationHolder::PeriodicTaskRegistrationHolder(

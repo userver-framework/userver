@@ -1,6 +1,7 @@
 #include <userver/utest/utest.hpp>
 
 #include <chrono>
+#include <string_view>
 
 #include <userver/testsuite/periodic_task_control.hpp>
 #include <userver/utils/periodic_task.hpp>
@@ -15,7 +16,8 @@ UTEST_DEATH(PeriodicTaskControlDeathTest, Smoke) {
     task.RegisterInTestsuite(periodic_task_control);
 
     EXPECT_EQ(0, task_runs);
-    periodic_task_control.RunPeriodicTask("test");
+    constexpr std::string_view kNameWithSuffix = "test-suffix";
+    periodic_task_control.RunPeriodicTask(kNameWithSuffix.substr(0, 4));
     EXPECT_EQ(1, task_runs);
     task.Stop();
 
