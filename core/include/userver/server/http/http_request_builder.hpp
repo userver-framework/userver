@@ -24,6 +24,8 @@ public:
 
     HttpRequestBuilder& SetRemoteAddress(engine::io::Sockaddr remote_address);
 
+    HttpRequestBuilder& SetLocalAddress(engine::io::Sockaddr local_address);
+
     HttpRequestBuilder& SetMethod(HttpMethod method);
 
     HttpRequestBuilder& SetHttpMajor(int http_major);

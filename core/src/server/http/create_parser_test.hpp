@@ -48,6 +48,7 @@ inline std::shared_ptr<request::RequestParser> CreateTestParser(
             std::move(cb),
             test_stats,
             test_accounter,
+            engine::io::Sockaddr{},
             engine::io::Sockaddr{}
         );
     } else {
@@ -57,6 +58,7 @@ inline std::shared_ptr<request::RequestParser> CreateTestParser(
             std::move(cb),
             test_stats,
             test_accounter,
+            engine::io::Sockaddr{},
             engine::io::Sockaddr{}
         );
     }
