@@ -16,6 +16,10 @@ CC can run in `fake-mode` with no RPS limit (but FSM works). CC goes into `fake-
 `fake-mode` can be useful for more flexible traffic restriction settings, according to it's more complex logic, which
 can be implemented in a middleware.
 
+The `congestion-control.rps.rejected-429` rate counter counts requests rejected by the server RPS limiter with
+HTTP 429. It counts admission decisions, regardless of whether the response reaches the client. Rejections with a
+different configured status and requests cancelled by task processor overload are not included.
+
 ## Usage
 
 @ref congestion_control::Component can be useful if your service stops handling requests when overloaded, significantly

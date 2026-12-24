@@ -1024,6 +1024,7 @@
   "core/functional_tests/http_server_middlewares/main.cpp":"taxi/uservices/userver/core/functional_tests/http_server_middlewares/main.cpp",
   "core/functional_tests/http_server_middlewares/static_config.yaml":"taxi/uservices/userver/core/functional_tests/http_server_middlewares/static_config.yaml",
   "core/functional_tests/http_server_middlewares/tests/conftest.py":"taxi/uservices/userver/core/functional_tests/http_server_middlewares/tests/conftest.py",
+  "core/functional_tests/http_server_middlewares/tests/test_congestion_control_metric.py":"taxi/uservices/userver/core/functional_tests/http_server_middlewares/tests/test_congestion_control_metric.py",
   "core/functional_tests/http_server_middlewares/tests/test_pipeline.py":"taxi/uservices/userver/core/functional_tests/http_server_middlewares/tests/test_pipeline.py",
   "core/functional_tests/https/CMakeLists.txt":"taxi/uservices/userver/core/functional_tests/https/CMakeLists.txt",
   "core/functional_tests/https/cert.crt":"taxi/uservices/userver/core/functional_tests/https/cert.crt",

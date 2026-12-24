@@ -26,6 +26,7 @@
 #include <userver/utils/fast_scope_guard.hpp>
 #include <userver/utils/impl/internal_tag.hpp>
 #include <userver/utils/statistics/metric_tag.hpp>
+#include <userver/utils/statistics/rate_counter.hpp>
 
 #include <dynamic_config/variables/USERVER_RPS_CCONTROL_CUSTOM_STATUS.hpp>
 
@@ -83,6 +84,8 @@ namespace {
 utils::statistics::MetricTag<std::atomic<size_t>> kCcStatusCodeIsCustom{
     "congestion-control.rps.is-custom-status-activated"
 };
+const utils::statistics::MetricTag<utils::statistics::RateCounter> kCcRejected429{"congestion-control.rps.rejected-429"
+};
 
 }  // namespace
 
@@ -118,6 +121,10 @@ bool HttpRequestHandler::CheckRequestAdmission(HttpRequest& http_request) const 
         } else {
             status = cc_status_code_.load();
             metrics_->GetMetric(kCcStatusCodeIsCustom) = 0;
+        }
+
+        if (status == HttpStatus::kTooManyRequests) {
+            ++metrics_->GetMetric(kCcRejected429);
         }
 
         http_response.SetThrottleReason(

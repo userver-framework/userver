@@ -66,6 +66,7 @@ cache.misses.v2: cache_name=sample-lru-cache	RATE	0
 cache.stale.v2: cache_name=sample-lru-cache	RATE	0
 
 congestion-control.rps.is-custom-status-activated:	GAUGE	0
+congestion-control.rps.rejected-429:	RATE	0
 cpu_time_sec:	GAUGE	0
 dns-client.replies: dns_reply_source=cached	RATE	0
 dns-client.replies: dns_reply_source=cached-failure	RATE	0

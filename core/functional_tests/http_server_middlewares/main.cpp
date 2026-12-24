@@ -1,8 +1,12 @@
 #include <fmt/format.h>
 
+#include <optional>
+
 #include <userver/components/component_config.hpp>
 #include <userver/components/minimal_server_component_list.hpp>
+#include <userver/server/component.hpp>
 #include <userver/server/handlers/http_handler_base.hpp>
+#include <userver/server/handlers/server_monitor.hpp>
 #include <userver/server/middlewares/configuration.hpp>
 #include <userver/server/middlewares/http_middleware_base.hpp>
 #include <userver/utest/using_namespace_userver.hpp>
@@ -55,6 +59,26 @@ public:
     }
 };
 
+class LimitHandler final : public server::handlers::HttpHandlerBase {
+public:
+    LimitHandler(const components::ComponentConfig& config, const components::ComponentContext& context)
+        : HttpHandlerBase(config, context),
+          server_(context.FindComponent<components::Server>().GetServer())
+    {}
+
+    std::string HandleRequest(server::http::HttpRequest& request, server::request::RequestContext&) const override {
+        if (request.GetArg("enabled") == "true") {
+            server_.SetRpsRatelimit(0);
+        } else {
+            server_.SetRpsRatelimit(std::nullopt);
+        }
+        return "ok";
+    }
+
+private:
+    server::Server& server_;
+};
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -63,6 +87,8 @@ int main(int argc, char* argv[]) {
             .Append<server::middlewares::HandlerPipelineBuilder>("server-only-pipeline")
             .Append<OrderHandler>("handler-server-only")
             .Append<OrderHandler>("handler-combined")
+            .Append<LimitHandler>("handler-set-limit")
+            .Append<server::handlers::ServerMonitor>()
             .Append<RecordingMiddlewareFactory>("server-prepend-first")
             .Append<RecordingMiddlewareFactory>("server-prepend-second")
             .Append<RecordingMiddlewareFactory>("server-append-first")
