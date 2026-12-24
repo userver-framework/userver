@@ -209,6 +209,44 @@ The exact format of setting cmake options varies depending on the method of buil
 
 [tsan]: https://github.com/userver-framework/userver/blob/develop/cmake/tsan.suppressions.txt
 
+## ThreadSanitizer
+
+TSan does not see synchronization in the libraries that are built without it, and reports false data races for the
+objects that go through them. A gRPC service may get thousands of such reports with gRPC from a system package. Protobuf
+from a system package may even crash in GCC builds with TSan, because TSan changes the layout of some of its classes.
+
+Let userver build these libraries and pass the TSan flag to all the targets. `USERVER_SANITIZE=thread` alone does not
+add it to the downloaded libraries:
+
+```shell
+cmake -S./ -B./build_tsan \
+    -DCMAKE_BUILD_TYPE=Debug \
+    -DUSERVER_SANITIZE=thread \
+    -DCMAKE_C_FLAGS="-fsanitize=thread" \
+    -DCMAKE_CXX_FLAGS="-fsanitize=thread" \
+    -DUSERVER_FORCE_DOWNLOAD_GRPC=ON \
+    -DUSERVER_FORCE_DOWNLOAD_PROTOBUF=ON \
+    -GNinja
+```
+
+Run the program with the [suppressions][tsan] of userver:
+
+```shell
+TSAN_OPTIONS="suppressions=/path/to/userver/cmake/tsan.suppressions.txt" ./your_service
+```
+
+TSan builds with GCC need GCC 14 or newer. In such builds also:
+
+- add `-DUSERVER_DEBUG_INFO_COMPRESSION=z` to the CMake options. TSan from GCC 14 may fail to read debug info compressed
+  with zstd. Then it does not know file names, and the suppressions with file names do not work;
+- set the environment variable `USERVER_ENABLE_STACK_USAGE_MONITOR=0`, otherwise TSan may hang while it prints a report.
+
+With `-DUSERVER_FORCE_DOWNLOAD_BOOST=ON` also add `-DBOOST_CONTEXT_IMPLEMENTATION=ucontext` and append
+`-DBOOST_USE_TSAN -DBOOST_USE_UCONTEXT` to `CMAKE_CXX_FLAGS`.
+
+If TSan fails with `unexpected memory mapping`, including during the build, disable address space randomization for that
+command, for example `setarch $(uname -m) -R cmake --build ./build_tsan`.
+
 ## Static linking
 
 It is possible to build userver based services with libraries statically linked in.

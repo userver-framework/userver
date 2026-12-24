@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <mutex>
 #include <sstream>
 
 #include <fmt/format.h>
@@ -17,20 +18,41 @@
 
 USERVER_NAMESPACE_BEGIN
 
+// A test may read the stream while other threads still write to the default logger.
+class SynchronizedStringStream final {
+public:
+    void Write(std::span<const struct iovec> logs) {
+        const std::lock_guard lock{mutex_};
+        for (const auto& log : logs) {
+            stream_.write(static_cast<const char*>(log.iov_base), log.iov_len);
+        }
+    }
+
+    std::string str() const {
+        const std::lock_guard lock{mutex_};
+        return stream_.str();
+    }
+
+    void str(std::string value) {
+        const std::lock_guard lock{mutex_};
+        stream_.str(std::move(value));
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::ostringstream stream_;
+};
+
 class StringSink final : public logging::impl::BaseSink {
 public:
     StringSink() = default;
 
-    void Write(std::span<const struct iovec> logs) final {
-        for (const auto& log : logs) {
-            ostream_.write(static_cast<const char*>(log.iov_base), log.iov_len);
-        }
-    }
+    void Write(std::span<const struct iovec> logs) final { stream_.Write(logs); }
 
-    std::ostringstream& GetStream() { return ostream_; }
+    SynchronizedStringStream& GetStream() { return stream_; }
 
 private:
-    std::ostringstream ostream_;
+    SynchronizedStringStream stream_;
 };
 
 inline std::shared_ptr<logging::impl::TpLogger> MakeLoggerFromSink(
@@ -45,7 +67,7 @@ inline std::shared_ptr<logging::impl::TpLogger> MakeLoggerFromSink(
 
 struct StringStreamLogger final {
     std::shared_ptr<logging::impl::TpLogger> logger;
-    std::ostringstream& stream;
+    SynchronizedStringStream& stream;
 };
 
 inline StringStreamLogger MakeNamedStreamLogger(const std::string& logger_name, logging::Format format) {

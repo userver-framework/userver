@@ -3,6 +3,7 @@
 #include <atomic>
 #include <limits>
 
+#include <userver/compiler/impl/tsan.hpp>
 #include <userver/utils/assert.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -46,7 +47,7 @@ std::uintptr_t StripedReadIndicator::GetActiveCountUpperEstimate() const noexcep
     // 3. [reader, cpu #1] DoUnlock, counter=[1,0]
     // 4. [writer] continue IsFree, read counter[1]==0 => IsFree()==true
     // Even with all seq_cst operations, the case above holds.
-    const auto released = released_count_.Read();  // (B)
+    const auto released = ReadReleasedCount();  // (B)
     const auto acquired = acquired_count_.Read();
 
     // Check that acquired >= released (modulo the overflow)
@@ -60,7 +61,27 @@ void StripedReadIndicator::lock() noexcept { acquired_count_.Add(1); }
 
 void StripedReadIndicator::unlock() noexcept {
     std::atomic_thread_fence(std::memory_order_release);  // (A)
-    released_count_.Add(1);                               // (X)
+#if USERVER_IMPL_HAS_TSAN
+    // TSan supports neither (A) nor the rseq assembly in (X). Pairs with __tsan_acquire in ReadReleasedCount().
+    __tsan_release(this);
+    // *this may be destroyed right after (X), but TSan does not see that (X) precedes the destruction. The accesses
+    // between __tsan_mutex_pre_signal and __tsan_mutex_post_signal are ignored.
+    __tsan_mutex_pre_signal(this, 0);
+#endif
+    released_count_.Add(1);  // (X)
+#if USERVER_IMPL_HAS_TSAN
+    __tsan_mutex_post_signal(this, 0);
+#endif
+}
+
+std::uintptr_t StripedReadIndicator::ReadReleasedCount() const noexcept {
+    const auto released = released_count_.Read();
+#if USERVER_IMPL_HAS_TSAN
+    // This is stronger than the real order: it covers the unlock() calls that `released` does not include yet. TSan may
+    // miss a race because of that.
+    __tsan_acquire(const_cast<StripedReadIndicator*>(this));
+#endif
+    return released;
 }
 
 StripedReadIndicatorLock::StripedReadIndicatorLock(StripedReadIndicator& indicator) noexcept : indicator_(&indicator) {
