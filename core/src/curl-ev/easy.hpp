@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdio>
 #include <functional>
 #include <memory>
@@ -740,7 +741,8 @@ private:
 
     native::CURL* handle_{nullptr};
     multi* multi_;
-    size_t request_counter_{0};
+    // A task may cancel a request while another thread starts the next attempt
+    std::atomic<size_t> request_counter_{0};
     size_t cancelled_request_max_{0};
     bool multi_registered_{false};
     bool url_userinfo_allowed_{false};

@@ -126,6 +126,9 @@ public:
 
     [[noreturn]] void ThrowDeadlineExpiredException();
 
+    /// Returns the stats of the request, which may still be running. Waits for the ev thread.
+    LocalStats FetchLocalStats();
+
     /// cancel request
     void Cancel();
 
