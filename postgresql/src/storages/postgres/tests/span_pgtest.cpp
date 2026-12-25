@@ -1,5 +1,7 @@
 #include <span>
 
+#include <gmock/gmock.h>
+
 #include <storages/postgres/tests/util_pgtest.hpp>
 #include <userver/storages/postgres/io/span.hpp>
 
@@ -43,6 +45,14 @@ static_assert(
 }  // namespace static_test
 
 namespace {
+
+TEST(PostgreIO, SplitSpan) {
+    using testing::ElementsAre;
+    int data[]{1, 2, 3};
+    const std::span<int> span{data};
+
+    EXPECT_THAT(io::SplitContainer(span, 2), ElementsAre(ElementsAre(1, 2), ElementsAre(3)));
+}
 
 UTEST_P(PostgreConnection, SpanRoundtrip) {
     CheckConnection(GetConn());
