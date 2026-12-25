@@ -2,6 +2,7 @@
 
 #include <fmt/format.h>
 
+#include <userver/formats/json/impl/simdjson_parsing_scope.hpp>
 #include <userver/formats/json/inline.hpp>
 #include <userver/formats/json/parser/parser.hpp>
 #include <userver/formats/json/serialize.hpp>
@@ -10,6 +11,8 @@
 #include <userver/formats/serialize/common_containers.hpp>
 
 USERVER_NAMESPACE_BEGIN
+
+using formats::json::impl::ParsingBackend;
 
 namespace {
 
@@ -38,8 +41,6 @@ std::string BuildArray(size_t len) {
 }
 
 auto ParseDom(const formats::json::Value& value) { return value.As<std::vector<std::vector<int64_t>>>(); }
-
-}  // namespace
 
 void JsonParseArrayDom(benchmark::State& state) {
     const auto input = BuildArray(state.range(0));
@@ -80,14 +81,20 @@ std::string BuildObject(size_t level) {
     return fmt::format(R"({{"one": {}, "two": {}, "three": "string"}})", subobj, subobj);
 }
 
-void JsonParseValueDom(benchmark::State& state) {
+void JsonParseValueDomWith(benchmark::State& state, ParsingBackend backend) {
+    const formats::json::impl::SimdjsonParsingScope scope{backend};
     const auto input = BuildObject(state.range(0));
     for ([[maybe_unused]] auto _ : state) {
         auto res = formats::json::FromString(input);
         benchmark::DoNotOptimize(res);
     }
 }
+
+void JsonParseValueDom(benchmark::State& state) { JsonParseValueDomWith(state, ParsingBackend::kRapidJson); }
 BENCHMARK(JsonParseValueDom)->RangeMultiplier(2)->Range(1, 16);
+
+void JsonParseValueSimdjsonDom(benchmark::State& state) { JsonParseValueDomWith(state, ParsingBackend::kSimdjson); }
+BENCHMARK(JsonParseValueSimdjsonDom)->RangeMultiplier(2)->Range(1, 16);
 
 void JsonParseValueSax(benchmark::State& state) {
     const auto input = BuildObject(state.range(0));
@@ -98,8 +105,6 @@ void JsonParseValueSax(benchmark::State& state) {
     }
 }
 BENCHMARK(JsonParseValueSax)->RangeMultiplier(2)->Range(1, 16);
-
-namespace {
 
 struct SomeValue final {
     std::size_t value;
@@ -200,11 +205,7 @@ void JsonParseValueDomLotsOfMissingKeys(benchmark::State& state) {
     }
 }
 
-}  // namespace
-
 BENCHMARK(JsonParseValueDomLotsOfMissingKeys)->RangeMultiplier(2)->Range(1 << 7, 1 << 14);
-
-namespace {
 
 std::string BuildArrayOfNumbers(std::size_t size) {
     const std::string number = "56.411117000000004";
@@ -219,8 +220,6 @@ std::string BuildArrayOfNumbers(std::size_t size) {
     return result;
 }
 
-}  // namespace
-
 void JsonParseNumbersDom(benchmark::State& state) {
     const auto input = BuildArrayOfNumbers(state.range(0));
     for ([[maybe_unused]] auto _ : state) {
@@ -230,7 +229,20 @@ void JsonParseNumbersDom(benchmark::State& state) {
 }
 BENCHMARK(JsonParseNumbersDom)->RangeMultiplier(2)->Range(1, 16);
 
-void JsonParseNumbersSax(benchmark::State& state) {
+template <ParsingBackend Backend>
+void JsonParseNumberArrayToValue(benchmark::State& state) {
+    const formats::json::impl::SimdjsonParsingScope scope{Backend};
+    const auto input = BuildArrayOfNumbers(state.range(0));
+    for ([[maybe_unused]] auto _ : state) {
+        auto result = formats::json::FromString(input);
+        benchmark::DoNotOptimize(result);
+    }
+}
+BENCHMARK_TEMPLATE(JsonParseNumberArrayToValue, ParsingBackend::kRapidJson)->RangeMultiplier(4)->Range(1, 1024);
+BENCHMARK_TEMPLATE(JsonParseNumberArrayToValue, ParsingBackend::kSimdjson)->RangeMultiplier(4)->Range(1, 1024);
+
+void JsonParseNumbersSaxWith(benchmark::State& state, ParsingBackend backend) {
+    const formats::json::impl::SimdjsonParsingScope scope{backend};
     const auto input = BuildArrayOfNumbers(state.range(0));
     formats::json::parser::DoubleParser item_parser;
     formats::json::parser::ArrayParser<double, formats::json::parser::DoubleParser> parser{item_parser};
@@ -240,6 +252,13 @@ void JsonParseNumbersSax(benchmark::State& state) {
         benchmark::DoNotOptimize(res);
     }
 }
-BENCHMARK(JsonParseNumbersSax)->RangeMultiplier(2)->Range(1, 16);
+
+void JsonParseNumbersSax(benchmark::State& state) { JsonParseNumbersSaxWith(state, ParsingBackend::kRapidJson); }
+BENCHMARK(JsonParseNumbersSax)->RangeMultiplier(4)->Range(1, 1024);
+
+void JsonParseNumbersSimdjsonSax(benchmark::State& state) { JsonParseNumbersSaxWith(state, ParsingBackend::kSimdjson); }
+BENCHMARK(JsonParseNumbersSimdjsonSax)->RangeMultiplier(4)->Range(1, 1024);
+
+}  // namespace
 
 USERVER_NAMESPACE_END

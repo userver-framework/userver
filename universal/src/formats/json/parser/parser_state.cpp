@@ -1,15 +1,20 @@
 #include <userver/formats/json/parser/parser_state.hpp>
 
+#include <cstdint>
+#include <optional>
+#include <type_traits>
+
 #include <boost/container/small_vector.hpp>
 
 #include <fmt/format.h>
 #include <rapidjson/error/en.h>
 #include <rapidjson/reader.h>
 
+#include <formats/json/impl/simdjson_sax.hpp>
+
 #include <userver/formats/common/path.hpp>
 #include <userver/formats/json/parser/base_parser.hpp>
 #include <userver/formats/json/serialize.hpp>
-#include <userver/logging/log.hpp>
 #include <userver/utils/algo.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/fast_scope_guard.hpp>
@@ -52,6 +57,26 @@ rapidjson::ParseErrorCode GetLegacyCompatibleParseErrorCode(
     }
 }
 
+class SimdjsonPosition final {
+public:
+    SimdjsonPosition(const simdjson::ondemand::document& document, std::string_view input)
+        : document_(document),
+          input_(input)
+    {}
+
+    std::size_t Tell() const {
+        const char* location = nullptr;
+        if (document_.current_location().get(location) != simdjson::SUCCESS) {
+            return input_.size();
+        }
+        return static_cast<std::size_t>(location - input_.data());
+    }
+
+private:
+    const simdjson::ondemand::document& document_;
+    std::string_view input_;
+};
+
 }  // namespace
 
 struct ParserState::Impl {
@@ -59,20 +84,36 @@ struct ParserState::Impl {
         BaseParser* parser;
     };
 
+    template <typename Position>
     class ParserStackSaxHandler;
 
     // JSON in handlers is often 2-5 items in depth
     boost::container::small_vector<StackItem, 16> stack;
+    const bool use_simdjson{json::impl::IsSimdjsonParsingEnabled()};
     bool is_processing_input{false};
+
+    [[nodiscard]] auto StartProcessing() {
+        UASSERT_MSG(!is_processing_input, "ParserState input processing must not be recursive");
+        if (stack.empty()) {
+            throw ParseError(0, GetPath(), "Symbols after end of document");
+        }
+        if (stack.size() > kDepthParseLimit) {
+            throw ParseError(0, GetPath(), MakeDepthLimitErrorMessage());
+        }
+
+        is_processing_input = true;
+        return utils::FastScopeGuard{[this]() noexcept { is_processing_input = false; }};
+    }
 
     void PushParser(BaseParser& parser, ParserState& parser_state);
 
     [[nodiscard]] std::string GetPath() const;
 };
 
+template <typename Position>
 class ParserState::Impl::ParserStackSaxHandler final {
 public:
-    ParserStackSaxHandler(Impl& parser_state_impl, rapidjson::MemoryStream& input_stream, std::string_view json_input)
+    ParserStackSaxHandler(Impl& parser_state_impl, Position& input_stream, std::string_view json_input)
         : parser_state_impl_(parser_state_impl),
           input_stream_(input_stream),
           json_input_(json_input)
@@ -147,6 +188,10 @@ public:
     }
 
     [[nodiscard]] std::string BuildSourceFragmentSuffix(std::size_t fragment_end_offset) const {
+        if constexpr (!kTrackEventOffsets) {
+            return {};
+        }
+
         constexpr std::string_view kLatestTokenPrefix = ", the latest token was ";
         constexpr std::string_view kTruncatedSuffix = "... (truncated)";
 
@@ -171,7 +216,9 @@ public:
     }
 
 private:
-    enum class SaxEventKind {
+    static constexpr bool kTrackEventOffsets = std::is_same_v<Position, rapidjson::MemoryStream>;
+
+    enum class SaxEventKind : std::uint8_t {
         kValue,
         kKey,
         kContainerStart,
@@ -180,20 +227,25 @@ private:
 
     template <SaxEventKind EventKind, typename Callback>
     bool DispatchEvent(Callback dispatch_to_parser) {
-        const auto event_end_offset = input_stream_.Tell();
-        constexpr bool is_structural_event =
-            EventKind == SaxEventKind::kContainerStart || EventKind == SaxEventKind::kContainerEnd;
-        UASSERT(!is_structural_event || event_end_offset > 0);
+        if constexpr (kTrackEventOffsets) {
+            const auto event_end_offset = input_stream_.Tell();
+            constexpr bool is_structural_event =
+                EventKind == SaxEventKind::kContainerStart || EventKind == SaxEventKind::kContainerEnd;
+            UASSERT(!is_structural_event || event_end_offset > 0);
 
-        const auto callback_error_offset = event_end_offset - static_cast<std::size_t>(is_structural_event);
-        utils::FastScopeGuard set_callback_error_offset_on_failure{[this, callback_error_offset]() noexcept {
-            callback_error_offset_ = callback_error_offset;
-        }};
-        dispatch_to_parser(GetCurrentParser());
-        set_callback_error_offset_on_failure.Release();
+            const auto callback_error_offset = event_end_offset - static_cast<std::size_t>(is_structural_event);
+            utils::FastScopeGuard set_callback_error_offset_on_failure{[this, callback_error_offset]() noexcept {
+                callback_error_offset_ = callback_error_offset;
+            }};
+            dispatch_to_parser(GetCurrentParser());
+            set_callback_error_offset_on_failure.Release();
 
-        UpdateStateAfterEvent<EventKind>(event_end_offset);
-        previous_event_end_offset_ = event_end_offset;
+            UpdateStateAfterEvent<EventKind>(event_end_offset);
+            previous_event_end_offset_ = event_end_offset;
+        } else {
+            dispatch_to_parser(GetCurrentParser());
+            UpdateStateAfterEvent<EventKind>(std::nullopt);
+        }
         return true;
     }
 
@@ -204,7 +256,7 @@ private:
     }
 
     template <SaxEventKind EventKind>
-    void UpdateStateAfterEvent(std::size_t event_end_offset) {
+    void UpdateStateAfterEvent(std::optional<std::size_t> event_end_offset) {
         bool is_document_complete = false;
         if constexpr (EventKind == SaxEventKind::kValue) {
             is_document_complete = open_container_count_ == 0;
@@ -221,25 +273,27 @@ private:
         }
 
         if (parser_state_impl_.stack.empty()) [[unlikely]] {
+            const auto offset = event_end_offset ? *event_end_offset : input_stream_.Tell();
             throw ParseError(
-                event_end_offset,
+                offset,
                 parser_state_impl_.GetPath(),
-                "Symbols after end of document" + BuildSourceFragmentSuffix(event_end_offset)
+                "Symbols after end of document" + BuildSourceFragmentSuffix(offset)
             );
         }
 
         if (open_container_count_ > kDepthParseLimit || parser_state_impl_.stack.size() > kDepthParseLimit) [[unlikely]]
         {
+            const auto offset = event_end_offset ? *event_end_offset : input_stream_.Tell();
             throw ParseError(
-                event_end_offset,
+                offset,
                 parser_state_impl_.GetPath(),
-                MakeDepthLimitErrorMessage() + BuildSourceFragmentSuffix(event_end_offset)
+                MakeDepthLimitErrorMessage() + BuildSourceFragmentSuffix(offset)
             );
         }
     }
 
     Impl& parser_state_impl_;
-    rapidjson::MemoryStream& input_stream_;
+    Position& input_stream_;
     std::string_view json_input_;
     std::size_t previous_event_end_offset_{0};
     std::size_t callback_error_offset_{std::string_view::npos};
@@ -276,23 +330,18 @@ ParserState::~ParserState() = default;
 void ParserState::PushParser(BaseParser& parser) { impl_->PushParser(parser, *this); }
 
 void ParserState::ProcessInput(std::string_view input) {
+    if (impl_->use_simdjson) {
+        ProcessInputWithSimdjson(input);
+    } else {
+        ProcessInputWithRapidJson(input);
+    }
+}
+
+void ParserState::ProcessInputWithRapidJson(std::string_view input) {
+    const auto processing = impl_->StartProcessing();
     rapidjson::Reader reader;
     rapidjson::MemoryStream input_stream(input.data(), input.size());
-    auto& stack = impl_->stack;
-
-    UASSERT_MSG(!impl_->is_processing_input, "ParserState::ProcessInput must not be called recursively");
-    impl_->is_processing_input = true;
-    const utils::FastScopeGuard reset_processing_flag{[this]() noexcept { impl_->is_processing_input = false; }};
-
     Impl::ParserStackSaxHandler handler(*impl_, input_stream, input);
-
-    if (stack.empty()) {
-        throw ParseError(input_stream.Tell(), impl_->GetPath(), "Symbols after end of document");
-    }
-
-    if (stack.size() > kDepthParseLimit) {
-        throw ParseError(input_stream.Tell(), impl_->GetPath(), MakeDepthLimitErrorMessage());
-    }
 
     try {
         static constexpr auto kParseFlags = static_cast<
@@ -326,8 +375,33 @@ void ParserState::ProcessInput(std::string_view input) {
         );
     }
 
-    if (!stack.empty()) {
+    if (!impl_->stack.empty()) {
         throw ParseError(input_stream.Tell(), "", "data is expected after the end of file");
+    }
+}
+
+void ParserState::ProcessInputWithSimdjson(std::string_view input) {
+    const auto processing = impl_->StartProcessing();
+    json::impl::SimdjsonInput simd_input;
+    if (const auto error = simd_input.Parse(input); error != simdjson::SUCCESS) {
+        throw ParseError(impl_->GetPath(), simdjson::error_message(error));
+    }
+
+    auto& document = simd_input.GetDocument();
+    SimdjsonPosition position(document, simd_input.GetSource());
+    Impl::ParserStackSaxHandler handler(*impl_, position, input);
+    try {
+        json::impl::EmitSimdjsonEvents<json::impl::SimdjsonMode::kNative>(document, handler);
+    } catch (const ParseError&) {
+        throw;
+    } catch (const std::exception& e) {
+        throw ParseError(position.Tell(), impl_->GetPath(), e.what());
+    }
+    if (!document.at_end()) {
+        throw ParseError(position.Tell(), impl_->GetPath(), simdjson::error_message(simdjson::TRAILING_CONTENT));
+    }
+    if (!impl_->stack.empty()) {
+        throw ParseError(input.size(), "", "data is expected after the end of file");
     }
 }
 

@@ -4,9 +4,11 @@
 
 #include <algorithm>
 #include <csignal>
+#include <cstdint>
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <variant>
 
 #include <fmt/format.h>
@@ -18,6 +20,7 @@
 #include <userver/dynamic_config/value.hpp>
 #include <userver/engine/exception.hpp>
 #include <userver/engine/task/task_with_result.hpp>
+#include <userver/formats/json/impl/simdjson_parsing_scope.hpp>
 #include <userver/formats/json/serialize.hpp>
 #include <userver/fs/blocking/read.hpp>
 #include <userver/logging/impl/mem_logger.hpp>
@@ -122,17 +125,14 @@ bool IsTraced() {
         // /proc is only available on linux,
         // on macos this will always throw and return false.
         const std::string proc_status = fs::blocking::ReadFileContents("/proc/self/status");
-        auto tracer_pos = proc_status.find(kTracerField);
-        if (tracer_pos != std::string::npos) {
-            return proc_status[tracer_pos + kTracerField.size()] != '0';
-        }
+        const auto tracer_pos = proc_status.find(kTracerField);
+        return tracer_pos != std::string::npos && proc_status[tracer_pos + kTracerField.size()] != '0';
     } catch (const std::exception&) {
-        // ignore
+        return false;
     }
-    return false;
 }
 
-enum class RunMode { kNormal, kOnce };
+enum class RunMode : std::uint8_t { kNormal, kOnce };
 
 using PathOrConfig = std::variant<std::string, components::InMemoryConfig>;
 
@@ -261,12 +261,17 @@ void DoRun(
         ParseManagerConfigAndSetupLogging(log_scope, config, config_vars_path, config_vars_override_path);
 
     utils::impl::UserverExperimentsScope experiments_scope;
+    std::optional<formats::json::impl::SimdjsonParsingScope> simdjson_parsing_scope;
     std::optional<impl::Manager> manager;
 
     const utils::trx_tracker::impl::GlobalEnabler enabler{manager_config.enable_trx_tracker};
 
     try {
         experiments_scope.EnableOnly(manager_config.enabled_experiments);
+        using formats::json::impl::ParsingBackend;
+        simdjson_parsing_scope.emplace(
+            utils::impl::kUseSimdjsonParsing.IsEnabled() ? ParsingBackend::kSimdjson : ParsingBackend::kRapidJson
+        );
 
         HandleJemallocSettings();
         if (manager_config.preheat_stacktrace_collector) {
@@ -292,6 +297,7 @@ void DoRun(
             start_components_task.BlockingWait();
             start_components_task.Get();
         } catch (const engine::WaitInterruptedException&) {
+            return;
         }
     } catch (const std::exception& ex) {
         LOG_ERROR() << "Loading failed: " << ex;

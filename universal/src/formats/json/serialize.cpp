@@ -1,6 +1,7 @@
 #include <userver/formats/json/serialize.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <fstream>
 #include <memory>
 #include <string>
@@ -18,8 +19,10 @@
 #include <formats/json/impl/accept.hpp>
 #include <formats/json/impl/json_tree.hpp>
 #include <formats/json/impl/python_compatible_writer.hpp>
+#include <formats/json/impl/simdjson_sax.hpp>
 #include <formats/json/impl/types_impl.hpp>
 #include <userver/formats/json/exception.hpp>
+#include <userver/formats/json/impl/simdjson_parsing_scope.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/utils/assert.hpp>
@@ -41,6 +44,7 @@ public:
 namespace {
 
 ::rapidjson::CrtAllocator g_allocator;
+constinit std::atomic<impl::ParsingBackend> g_parsing_backend{impl::ParsingBackend::kRapidJson};
 
 std::string_view AsStringView(const impl::Value& jval) { return {jval.GetString(), jval.GetStringLength()}; }
 
@@ -127,6 +131,33 @@ impl::VersionedValuePtr EnsureValid(impl::Document&& json) {
     return impl::VersionedValuePtr::Create(std::move(json));
 }
 
+bool TryParseSimdjson(std::string_view input, impl::Document& output) {
+    constexpr std::string_view kUtf8ByteOrderMark = "\xEF\xBB\xBF";
+    // simdjson strips the BOM, while FromString treats it as an invalid token.
+    if (input.starts_with(kUtf8ByteOrderMark)) {
+        return false;
+    }
+
+    impl::SimdjsonInput simd_input;
+    if (simd_input.Parse(input) != simdjson::SUCCESS) {
+        return false;
+    }
+
+    auto& document = simd_input.GetDocument();
+    bool complete = false;
+    auto generate = [&document, &complete](impl::Document& target) {
+        impl::EmitSimdjsonEvents<impl::SimdjsonMode::kFromString>(document, target);
+        complete = document.at_end();
+        return complete;
+    };
+    try {
+        output.Populate(generate);
+    } catch (const simdjson::simdjson_error&) {
+        return false;
+    }
+    return complete;
+}
+
 std::string MakeParseErrorMessage(std::string_view doc, std::size_t offset, rapidjson::ParseErrorCode error_code) {
     UASSERT(offset <= doc.size());
     const std::size_t line = 1 + std::count(doc.begin(), doc.begin() + offset, '\n');
@@ -143,9 +174,7 @@ std::string MakeParseErrorMessage(std::string_view doc, std::size_t offset, rapi
     );
 }
 
-}  // namespace
-
-Value FromString(std::string_view doc) {
+impl::VersionedValuePtr ParseRapidJson(std::string_view doc) {
     rapidjson::MemoryStream ms(doc.data(), doc.size());
     impl::Document json{&g_allocator};
     const rapidjson::ParseResult ok = json.ParseStream<
@@ -160,7 +189,31 @@ Value FromString(std::string_view doc) {
         );
     }
 
-    return Value{EnsureValid(std::move(json))};
+    return EnsureValid(std::move(json));
+}
+
+}  // namespace
+
+impl::SimdjsonParsingScope::SimdjsonParsingScope(ParsingBackend backend) noexcept
+    : previous_backend_(g_parsing_backend.exchange(backend, std::memory_order_relaxed))
+{}
+
+impl::SimdjsonParsingScope::~SimdjsonParsingScope() {
+    g_parsing_backend.store(previous_backend_, std::memory_order_relaxed);
+}
+
+bool impl::IsSimdjsonParsingEnabled() noexcept {
+    return g_parsing_backend.load(std::memory_order_relaxed) == ParsingBackend::kSimdjson;
+}
+
+Value FromString(std::string_view doc) {
+    if (impl::IsSimdjsonParsingEnabled()) {
+        impl::Document json{&g_allocator};
+        if (TryParseSimdjson(doc, json)) {
+            return Value{EnsureValid(std::move(json))};
+        }
+    }
+    return Value{ParseRapidJson(doc)};
 }
 
 Value FromStream(std::istream& is) {
@@ -168,6 +221,8 @@ Value FromStream(std::istream& is) {
         throw BadStreamException(is);
     }
 
+    // simdjson needs a contiguous, padded document. Reading the entire stream first would
+    // consume input past the point where incremental parsing can report an error.
     rapidjson::IStreamWrapper in(is);
     impl::Document json{&g_allocator};
     const rapidjson::ParseResult ok = json.ParseStream<
