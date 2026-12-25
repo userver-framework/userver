@@ -133,8 +133,6 @@ private:
         LruMap<T, U, Hash, Equal> cache;
     };
 
-    Way& GetWay(const T& key) { return GetWayByHash(hash_fn_(key)); }
-
     Way& GetWayByHash(size_t hash);
 
     ItemMutex GetMutexForKey(const T& key) {
@@ -161,10 +159,11 @@ NWayLRU<T, U, Hash, Eq>::NWayLRU(size_t ways, size_t way_size, const Hash& hash,
 
 template <typename T, typename U, typename Hash, typename Eq>
 void NWayLRU<T, U, Hash, Eq>::Put(const T& key, U value) {
-    auto& way = GetWay(key);
+    const size_t hash = hash_fn_(key);
+    auto& way = GetWayByHash(hash);
     {
         const std::unique_lock lock{way.mutex_data.mutex};
-        way.cache.Put(key, std::move(value));
+        way.cache.PutHashed(key, std::move(value), hash);
     }
     NotifyDumper();
 }
@@ -172,15 +171,16 @@ void NWayLRU<T, U, Hash, Eq>::Put(const T& key, U value) {
 template <typename T, typename U, typename Hash, typename Eq>
 template <typename Validator>
 std::optional<U> NWayLRU<T, U, Hash, Eq>::Get(const T& key, Validator validator) {
-    auto& way = GetWay(key);
+    const size_t hash = hash_fn_(key);
+    auto& way = GetWayByHash(hash);
     const std::unique_lock lock{way.mutex_data.mutex};
-    auto* value = way.cache.Get(key);
+    auto* value = way.cache.GetHashed(key, hash);
 
     if (value) {
         if (validator(*value)) {
             return *value;
         }
-        way.cache.Erase(key);
+        way.cache.EraseHashed(key, hash);
     }
 
     return std::nullopt;
@@ -188,19 +188,21 @@ std::optional<U> NWayLRU<T, U, Hash, Eq>::Get(const T& key, Validator validator)
 
 template <typename T, typename U, typename Hash, typename Eq>
 void NWayLRU<T, U, Hash, Eq>::InvalidateByKey(const T& key) {
-    auto& way = GetWay(key);
+    const size_t hash = hash_fn_(key);
+    auto& way = GetWayByHash(hash);
     {
         const std::unique_lock lock{way.mutex_data.mutex};
-        way.cache.Erase(key);
+        way.cache.EraseHashed(key, hash);
     }
     NotifyDumper();
 }
 
 template <typename T, typename U, typename Hash, typename Eq>
 U NWayLRU<T, U, Hash, Eq>::GetOr(const T& key, const U& default_value) {
-    auto& way = GetWay(key);
+    const size_t hash = hash_fn_(key);
+    auto& way = GetWayByHash(hash);
     const std::unique_lock lock{way.mutex_data.mutex};
-    return way.cache.GetOr(key, default_value);
+    return way.cache.GetOrHashed(key, default_value, hash);
 }
 
 template <typename T, typename U, typename Hash, typename Eq>

@@ -1,8 +1,22 @@
-#include <userver/utest/utest.hpp>
+#include <cstddef>
 
 #include <userver/cache/nway_lru_cache.hpp>
+#include <userver/utest/utest.hpp>
 
 USERVER_NAMESPACE_BEGIN
+
+namespace {
+
+struct CountingHash {
+    static inline std::size_t calls = 0;
+
+    std::size_t operator()(int value) const noexcept {
+        ++calls;
+        return std::hash<int>{}(value);
+    }
+};
+
+}  // namespace
 
 using Cache = cache::NWayLRU<int, int>;
 
@@ -63,6 +77,34 @@ UTEST(NWayLRU, HashCombine) {
         boost::hash_combine(new_seed, 0);
         EXPECT_NE(seed, new_seed);
     }
+}
+
+UTEST(NWayLRU, ReusesKeyHash) {
+    cache::NWayLRU<int, int, CountingHash> cache(4, 4);
+
+    CountingHash::calls = 0;
+    cache.Put(1, 42);
+    EXPECT_EQ(CountingHash::calls, 1u);
+
+    CountingHash::calls = 0;
+    ASSERT_TRUE(cache.Get(1).has_value());
+    EXPECT_EQ(CountingHash::calls, 1u);
+
+    CountingHash::calls = 0;
+    EXPECT_EQ(cache.GetOr(1, 0), 42);
+    EXPECT_EQ(CountingHash::calls, 1u);
+
+    CountingHash::calls = 0;
+    EXPECT_FALSE(cache.Get(1, [](int) { return false; }).has_value());
+    EXPECT_EQ(CountingHash::calls, 1u);
+
+    CountingHash::calls = 0;
+    cache.Put(2, 7);
+    EXPECT_EQ(CountingHash::calls, 1u);
+
+    CountingHash::calls = 0;
+    cache.InvalidateByKey(2);
+    EXPECT_EQ(CountingHash::calls, 1u);
 }
 
 USERVER_NAMESPACE_END
