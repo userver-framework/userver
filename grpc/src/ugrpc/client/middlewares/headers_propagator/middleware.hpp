@@ -18,7 +18,8 @@ struct Settings final {
 /// Headers from @ref server::request::GetPropagatedHeaders and from static config ('skip-headers') are cast to
 /// lowercase during comparison, and then they are propagated in lowercase (the requirement of gRPC metadata).
 ///
-/// Middleware propagates all headers in lowercase mode.
+/// Middleware propagates all headers in lowercase mode. A header whose name or value cannot be sent as gRPC
+/// metadata is skipped with a warning.
 class Middleware final : public MiddlewareBase {
 public:
     explicit Middleware(Settings&&);
