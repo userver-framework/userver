@@ -53,6 +53,8 @@ private:
 
     impl::TaskContext* TryPop() noexcept;
 
+    static void PollUring() noexcept;
+
     impl::TaskContext* TryPopBeforeSleep() noexcept;
 
     void Sleep(std::int32_t old_sleep_counter) noexcept;

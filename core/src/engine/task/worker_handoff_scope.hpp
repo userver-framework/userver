@@ -18,8 +18,8 @@ struct WorkerHandoffState final {
     std::size_t worker_thread_index{};
     // Owns one intrusive reference when non-null. Storing an intrusive_ptr here would make the compiler
     // emit a TLS initialization guard to register its non-trivial destructor.
-    TaskContext* lifo_slot{nullptr};
-    std::uint32_t streak{0};
+    TaskContext* slot{nullptr};
+    std::uint32_t lifo_streak{0};
     bool is_handoff_allowed_for_worker{false};
 };
 
@@ -29,10 +29,10 @@ extern constinit thread_local WorkerHandoffState worker_handoff_state;
 
 // Transfers the slot's intrusive reference to the caller.
 [[nodiscard, gnu::always_inline]] inline TaskContext* TryTakeHandoffTask() noexcept {
-    auto* const context = worker_handoff_state.lifo_slot;
+    auto* const context = worker_handoff_state.slot;
     if (context) {
-        worker_handoff_state.lifo_slot = nullptr;
-        ++worker_handoff_state.streak;
+        worker_handoff_state.slot = nullptr;
+        ++worker_handoff_state.lifo_streak;
     }
     return context;
 }

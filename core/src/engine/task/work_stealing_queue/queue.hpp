@@ -35,7 +35,7 @@ private:
 
     void DoPush(impl::TaskContext* context);
 
-    Worker* GetLocalWorker() const noexcept;
+    static Worker* GetLocalWorker() noexcept;
 
     const std::size_t workers_count_;
 

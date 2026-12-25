@@ -1,14 +1,21 @@
 #include <engine/task/task_queue.hpp>
 
+#include <optional>
+
 #include <engine/task/task_context.hpp>
+#include <engine/task/worker_handoff_scope.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
 namespace engine {
 
 namespace {
+
 constexpr std::size_t kSemaphoreInitialCount = 0;
-}
+
+constinit thread_local std::optional<moodycamel::ConsumerToken> consumer_token;
+
+}  // namespace
 
 TaskQueue::TaskQueue(const TaskProcessorConfig& config)
     : queue_semaphore_(kSemaphoreInitialCount, config.spinning_iterations)
@@ -21,28 +28,19 @@ void TaskQueue::Push(boost::intrusive_ptr<impl::TaskContext>&& context) {
 }
 
 boost::intrusive_ptr<impl::TaskContext> TaskQueue::PopBlocking() {
-    // Current thread handles only a single TaskProcessor, so it's safe to store
-    // a token for the task processor in a thread-local variable.
-    thread_local moodycamel::ConsumerToken token(queue_);
-
-    boost::intrusive_ptr<impl::TaskContext> context{
-        DoPopBlocking(token),
-        /* add_ref= */ false
-    };
-
-    if (!context) {
-        // return "stop" token back
-        DoPush(nullptr);
+    if (auto* const next = impl::TryTakeHandoffTask()) {
+        return {next, /*add_ref=*/false};
     }
 
-    return context;
+    queue_semaphore_.wait();
+    return PopAfterWait(consumer_token.value());
 }
 
 void TaskQueue::StopProcessing() { DoPush(nullptr); }
 
 std::size_t TaskQueue::GetSizeApproximate() const noexcept { return queue_.size_approx(); }
 
-void TaskQueue::PrepareWorker(std::size_t) {}
+void TaskQueue::PrepareWorker(std::size_t) { consumer_token.emplace(queue_); }
 
 void TaskQueue::DoPush(impl::TaskContext* context) {
     // This piece of code is copy-pasted from
@@ -51,18 +49,19 @@ void TaskQueue::DoPush(impl::TaskContext* context) {
     queue_semaphore_.signal();
 }
 
-impl::TaskContext* TaskQueue::DoPopBlocking(moodycamel::ConsumerToken& token) {
+boost::intrusive_ptr<impl::TaskContext> TaskQueue::PopAfterWait(moodycamel::ConsumerToken& token) {
     impl::TaskContext* context{};
 
-    // This piece of code is copy-pasted from
-    // moodycamel::BlockingConcurrentQueue::wait_dequeue
-    queue_semaphore_.wait();
     while (!queue_.try_dequeue(token, context)) {
         // Can happen when another consumer steals our item in exchange for another
         // item in a Moodycamel sub-queue that we have already passed.
     }
 
-    return context;
+    if (!context) {
+        // Return the stop token for the other workers.
+        DoPush(nullptr);
+    }
+    return {context, /*add_ref=*/false};
 }
 
 }  // namespace engine

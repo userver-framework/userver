@@ -40,7 +40,7 @@ private:
 
     void DoPushIntoThread(impl::TaskContext* context, std::size_t thread_index);
 
-    impl::TaskContext* DoPopBlocking();
+    boost::intrusive_ptr<impl::TaskContext> PopAfterWait();
 
     struct ThreadTSanItem {
         moodycamel::LightweightSemaphore semaphore;
