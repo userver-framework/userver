@@ -16,6 +16,7 @@
 #include <userver/chaotic/primitive.hpp>
 #include <userver/chaotic/validators/min_items.hpp>
 #include <userver/formats/json.hpp>
+#include <userver/formats/parse/may_parse.hpp>
 #include <userver/formats/serialize/common_containers.hpp>
 #include <userver/formats/serialize/to.hpp>
 #include <userver/formats/yaml.hpp>
@@ -43,6 +44,17 @@ TYPED_TEST(BoundedArrayParsing, DuplicateElementsFitCapacity) {
 TYPED_TEST(BoundedArrayParsing, UniqueElementsExceedCapacity) {
     const auto value = typename TypeParam::Builder{std::vector<int>{1, 2, 3}}.ExtractValue();
     EXPECT_ANY_THROW(value.template As<BoundedSetArray>());
+}
+
+TEST(Array, MayParseAsArrayOrNull) {
+    using IntArray = chaotic::Array<chaotic::Primitive<int>, std::vector<int>>;
+    const auto json = formats::json::FromString(R"({"array":["unexpected"],"scalar":1,"null":null})");
+
+    EXPECT_TRUE(formats::parse::MayParseAs<IntArray>(json["array"]));
+    EXPECT_TRUE(formats::parse::MayParseAs<IntArray>(json["null"]));
+    EXPECT_TRUE(json["null"].As<IntArray>().empty());
+    EXPECT_FALSE(formats::parse::MayParseAs<IntArray>(json["scalar"]));
+    EXPECT_FALSE(formats::parse::MayParseAs<IntArray>(json["missing"]));
 }
 
 TEST(Array, OfInt) {

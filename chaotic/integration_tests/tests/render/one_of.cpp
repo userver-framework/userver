@@ -1,10 +1,15 @@
 #include <userver/formats/json/inline.hpp>
 #include <userver/utest/assert_macros.hpp>
 
+#include <string>
+
 #include <gmock/gmock.h>
 
 #include <userver/chaotic/exception.hpp>
+#include <userver/chaotic/primitive.hpp>
+#include <userver/chaotic/variant.hpp>
 #include <userver/formats/json/serialize.hpp>
+#include <userver/formats/json/value.hpp>
 #include <userver/formats/json/value_builder.hpp>
 #include <userver/formats/parse/may_parse.hpp>
 
@@ -151,6 +156,21 @@ TEST(Simple, MayParseAsEnum) {
     EXPECT_TRUE(formats::parse::MayParseAs<ns::IntKind>(formats::json::ValueBuilder(2.0).ExtractValue()));
     EXPECT_FALSE(formats::parse::MayParseAs<ns::IntKind>(formats::json::ValueBuilder(1.5).ExtractValue()));
     EXPECT_FALSE(formats::parse::MayParseAs<ns::IntKind>(formats::json::ValueBuilder("first").ExtractValue()));
+}
+
+TEST(Simple, MayParseAsNestedOneOf) {
+    using Single = chaotic::Variant<chaotic::Primitive<ns::ObjectRequired>, chaotic::Primitive<std::string>>;
+
+    EXPECT_TRUE(formats::parse::MayParseAs<Single>(formats::json::MakeObject("id", 1)));
+    EXPECT_TRUE(formats::parse::MayParseAs<Single>(formats::json::ValueBuilder("link").ExtractValue()));
+    EXPECT_FALSE(formats::parse::MayParseAs<Single>(formats::json::MakeArray("link")));
+    EXPECT_FALSE(formats::parse::MayParseAs<Single>(formats::json::MakeObject()));
+}
+
+TEST(Simple, MayParseAsNestedOneOfWithoutCheck) {
+    using Single = chaotic::Variant<chaotic::Primitive<std::string>, chaotic::Primitive<formats::json::Value>>;
+
+    EXPECT_TRUE(formats::parse::MayParseAs<Single>(formats::json::MakeArray("link")));
 }
 
 TEST(Simple, OneOfPrechecked) {
