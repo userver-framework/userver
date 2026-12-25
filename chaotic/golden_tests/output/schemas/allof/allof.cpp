@@ -1,7 +1,7 @@
 #include "allof.hpp"
 
+#include <bitset>
 #include <string_view>
-#include <unordered_set>
 
 #include <userver/chaotic/type_bundle_cpp.hpp>
 
@@ -273,16 +273,17 @@ void WriteToStream(
         guard.emplace(sw);
     }
 
-            std::unordered_set<std::string_view> emitted_fields;
+    constexpr auto& kFieldNames = k__ns__AllOf__Foo__P0_PropertiesNames;
+    std::bitset<kFieldNames.size()> emitted_fields;
     if (value.foo && hide_field_name != "foo") {
-            emitted_fields.insert("foo");
+        emitted_fields.set(0);
         sw.Key("foo");
         WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<std::string>{
             *value.foo
         }, sw);
     }
     for (const auto& [field_key, field_value]: USERVER_NAMESPACE::formats::common::Items(value.extra)) {
-        if (emitted_fields.contains(field_key)) {
+        if (const auto index = kFieldNames.GetIndex(field_key); index && emitted_fields.test(*index)) {
             continue;
         }
         sw.Key(field_key);
@@ -301,16 +302,17 @@ void WriteToStream(
         guard.emplace(sw);
     }
 
-            std::unordered_set<std::string_view> emitted_fields;
+    constexpr auto& kFieldNames = k__ns__AllOf__Foo__P1_PropertiesNames;
+    std::bitset<kFieldNames.size()> emitted_fields;
     if (value.bar && hide_field_name != "bar") {
-            emitted_fields.insert("bar");
+        emitted_fields.set(0);
         sw.Key("bar");
         WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<int>{
             *value.bar
         }, sw);
     }
     for (const auto& [field_key, field_value]: USERVER_NAMESPACE::formats::common::Items(value.extra)) {
-        if (emitted_fields.contains(field_key)) {
+        if (const auto index = kFieldNames.GetIndex(field_key); index && emitted_fields.test(*index)) {
             continue;
         }
         sw.Key(field_key);

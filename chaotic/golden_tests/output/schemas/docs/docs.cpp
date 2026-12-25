@@ -1,7 +1,7 @@
 #include "docs.hpp"
 
+#include <bitset>
 #include <string_view>
-#include <unordered_set>
 
 #include <userver/chaotic/type_bundle_cpp.hpp>
 
@@ -102,23 +102,24 @@ void WriteToStream(
         guard.emplace(sw);
     }
 
-            std::unordered_set<std::string_view> emitted_fields;
+    constexpr auto& kFieldNames = k__ns__Circle_PropertiesNames;
+    std::bitset<kFieldNames.size()> emitted_fields;
     if (value.kind && hide_field_name != "kind") {
-            emitted_fields.insert("kind");
+        emitted_fields.set(0);
         sw.Key("kind");
         WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<std::string>{
             *value.kind
         }, sw);
     }
     if (value.radius && hide_field_name != "radius") {
-            emitted_fields.insert("radius");
+        emitted_fields.set(1);
         sw.Key("radius");
         WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<double>{
             *value.radius
         }, sw);
     }
     for (const auto& [field_key, field_value]: USERVER_NAMESPACE::formats::common::Items(value.extra)) {
-        if (emitted_fields.contains(field_key)) {
+        if (const auto index = kFieldNames.GetIndex(field_key); index && emitted_fields.test(*index)) {
             continue;
         }
         sw.Key(field_key);
@@ -430,30 +431,31 @@ void WriteToStream(
         guard.emplace(sw);
     }
 
-            std::unordered_set<std::string_view> emitted_fields;
+    constexpr auto& kFieldNames = k__ns__Rectangle_PropertiesNames;
+    std::bitset<kFieldNames.size()> emitted_fields;
     if (value.kind && hide_field_name != "kind") {
-            emitted_fields.insert("kind");
+        emitted_fields.set(0);
         sw.Key("kind");
         WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<std::string>{
             *value.kind
         }, sw);
     }
     if (value.width && hide_field_name != "width") {
-            emitted_fields.insert("width");
+        emitted_fields.set(1);
         sw.Key("width");
         WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<double>{
             *value.width
         }, sw);
     }
     if (value.height && hide_field_name != "height") {
-            emitted_fields.insert("height");
+        emitted_fields.set(2);
         sw.Key("height");
         WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<double>{
             *value.height
         }, sw);
     }
     for (const auto& [field_key, field_value]: USERVER_NAMESPACE::formats::common::Items(value.extra)) {
-        if (emitted_fields.contains(field_key)) {
+        if (const auto index = kFieldNames.GetIndex(field_key); index && emitted_fields.test(*index)) {
             continue;
         }
         sw.Key(field_key);
