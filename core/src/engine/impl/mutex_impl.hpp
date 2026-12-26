@@ -171,6 +171,11 @@ void MutexImpl<Awaiters>::unlock() {
     auto* old_owner = owner_.exchange(nullptr, std::memory_order_acq_rel);
     UASSERT(old_owner && (old_owner == current_task::GetCurrentTaskContextUnchecked()));
 
+#if USERVER_IMPL_HAS_TSAN
+    // The mutex is already unlocked. TSan should not ignore the synchronization of waking up the next owner.
+    __tsan_mutex_post_unlock(this, 0);
+#endif
+
     if constexpr (std::is_same_v<Awaiters, WaitList>) {
         if (lock_awaiters_.GetCountOfSleepies()) {
             WaitList::Lock lock(lock_awaiters_);
@@ -180,10 +185,6 @@ void MutexImpl<Awaiters>::unlock() {
         static_assert(std::is_same_v<Awaiters, WaitListLight>);
         lock_awaiters_.NotifyOne();
     }
-
-#if USERVER_IMPL_HAS_TSAN
-    __tsan_mutex_post_unlock(this, 0);
-#endif
 }
 
 template <class Awaiters>
@@ -230,7 +231,16 @@ bool MutexImpl<Awaiters>::try_lock_until(Deadline deadline) {
         "engine::mutex self deadlock detected! Current coroutine tried to lock a mutex while holding the same mutex."
     );
 
-    result = LockFastPath(current) || LockSlowPath(current, deadline);
+    result = LockFastPath(current);
+    if (!result) {
+#if USERVER_IMPL_HAS_TSAN
+        // TSan ignores all the synchronization between __tsan_mutex_pre_lock and __tsan_mutex_post_lock.
+        // LockSlowPath switches coroutines, and that synchronization should not be lost.
+        __tsan_mutex_pre_divert(this, 0);
+        const utils::FastScopeGuard stop_divert([this]() noexcept { __tsan_mutex_post_divert(this, 0); });
+#endif
+        result = LockSlowPath(current, deadline);
+    }
 
     scope.reset();
 

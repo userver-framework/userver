@@ -159,8 +159,7 @@ void WaitListLightWithEpoch::SetSignalAndNotifyOneIfEpochMatches(std::uint32_t e
 }
 
 bool WaitListLightWithEpoch::IsSignaled() const noexcept {
-    const auto torn_state = state_.LoadWithTearing();
-    std::atomic_thread_fence(std::memory_order_acquire);
+    const auto torn_state = state_.LoadWithTearingAcquire();
     return torn_state.awaiter_with_context == kSignaled;
 }
 

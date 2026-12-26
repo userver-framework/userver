@@ -86,7 +86,7 @@ public:
         // See GetActiveCountUpperEstimate for implementation strategy explanation.
         std::uintptr_t released = 0;
         for (const auto& indicator : indicators) {
-            released += indicator.released_count_.Read();
+            released += indicator.ReadReleasedCount();
         }
 
         std::uintptr_t acquired = 0;
@@ -110,6 +110,9 @@ public:
 
 private:
     friend class StripedReadIndicatorLock;
+
+    // If an `unlock` is seen by this call, then everything that precedes that `unlock` is also seen by the caller.
+    std::uintptr_t ReadReleasedCount() const noexcept;
 
     StripedCounter acquired_count_;
     StripedCounter released_count_;

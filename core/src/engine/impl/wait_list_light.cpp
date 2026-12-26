@@ -149,8 +149,7 @@ bool WaitListLight::GetAndResetSignal() noexcept {
 }
 
 bool WaitListLight::IsSignaled() const noexcept {
-    const auto torn_awaiter = state_.LoadWithTearing();
-    std::atomic_thread_fence(std::memory_order_acquire);
+    const auto torn_awaiter = state_.LoadWithTearingAcquire();
     return torn_awaiter.awaiter == kSignaled;
 }
 

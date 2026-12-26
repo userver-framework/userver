@@ -9,11 +9,24 @@
 # via assembly implemented memory barriers
 race:libev/ev.c
 
+# Stock libev does not remove an unwatched descriptor from epoll at once: epoll_poll() does that on the next event,
+# while another thread may be closing the descriptor. ev_epoll.c handles it.
+#
+# The first line is for a static libev. The second one is for a shared libev from a package, which has no function
+# names. The second line disables all the interceptors called from libev, not only epoll_ctl().
+race:^epoll_poll$
+called_from_lib:libev.so
+
 # We believe into moodycamel more than into TSan. Assume that ImplicitProducer::enqueue is fine for now.
 race:moodycamel/concurrentqueue.h
 
-# boost::context::fiber::resume() overwrites memory not used any more by other coroutines
-race:boost/context/fiber_ucontext.hpp
+# Boost.Lockfree reads a node that another thread may already reuse and validates the result with a CAS.
+race_top:boost/lockfree/
+
+# libstdc++ is built without TSan, so the reference counters of std::exception_ptr and of the std::runtime_error message
+# are invisible to it. This also hides the races in the destructors of exceptions.
+race:std::__exception_ptr::exception_ptr::_M_release
+race:std::runtime_error::~runtime_error
 
 
 #######################################################################################################################
