@@ -1,6 +1,7 @@
 #include <span>
+#include <vector>
 
-#include <gmock/gmock.h>
+#include <gtest/gtest.h>
 
 #include <storages/postgres/tests/util_pgtest.hpp>
 #include <userver/storages/postgres/io/span.hpp>
@@ -47,11 +48,15 @@ static_assert(
 namespace {
 
 TEST(PostgreIO, SplitSpan) {
-    using testing::ElementsAre;
     int data[]{1, 2, 3};
     const std::span<int> span{data};
 
-    EXPECT_THAT(io::SplitContainer(span, 2), ElementsAre(ElementsAre(1, 2), ElementsAre(3)));
+    std::vector<std::vector<int>> chunks;
+    for (const auto& chunk : io::SplitContainer(span, 2)) {
+        chunks.emplace_back(chunk.begin(), chunk.end());
+    }
+
+    EXPECT_EQ(chunks, (std::vector<std::vector<int>>{{1, 2}, {3}}));
 }
 
 UTEST_P(PostgreConnection, SpanRoundtrip) {
