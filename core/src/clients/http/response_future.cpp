@@ -139,7 +139,7 @@ std::future_status ResponseFuture::Wait(utils::impl::SourceLocation location) {
 
     switch (future_.wait_until(deadline_)) {
         case engine::FutureStatus::kCancelled: {
-            const auto stats = request_state_->easy().get_local_stats();
+            const auto stats = request_state_->FetchLocalStats();
 
             // request_ has armed timers to retry the request. Stopping those ASAP.
             CancelOrDetach();
