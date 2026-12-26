@@ -67,12 +67,17 @@ yaml_config::Schema GetLruCacheComponentBaseSchema();
 ///
 /// ## Example config:
 /// @snippet core/src/cache/lru_cache_component_base_test.cpp  Sample lru cache component config
-template <typename Key, typename Value, typename Hash = std::hash<Key>, typename Equal = std::equal_to<Key>>
+template <
+    typename Key,
+    typename Value,
+    typename Hash = std::hash<Key>,
+    typename Equal = std::equal_to<Key>,
+    template <typename, typename, typename, typename> class Backend = NWayLRU>
 // NOLINTNEXTLINE(fuchsia-multiple-inheritance)
 class LruCacheComponent : public components::ComponentBase, private dump::DumpableEntity {
 public:
-    using Cache = ExpirableLruCache<Key, Value, Hash, Equal>;
-    using CacheWrapper = LruCacheWrapper<Key, Value, Hash, Equal>;
+    using Cache = ExpirableLruCache<Key, Value, Hash, Equal, Backend>;
+    using CacheWrapper = LruCacheWrapper<Key, Value, Hash, Equal, Backend>;
 
     LruCacheComponent(const components::ComponentConfig&, const components::ComponentContext&);
 
@@ -98,7 +103,8 @@ private:
 
     void UpdateConfig(const LruCacheConfig& config);
 
-    static constexpr bool kCacheIsDumpable = dump::kIsDumpable<Key> && dump::kIsDumpable<Value>;
+    static constexpr bool kCacheIsDumpable =
+        dump::kIsDumpable<Key> && dump::kIsDumpable<Value> && Cache::kBackendSupportsDump;
 
     void GetAndWrite(dump::Writer& writer) const override;
     void ReadAndSet(dump::Reader& reader) override;
@@ -109,17 +115,22 @@ private:
     std::shared_ptr<dump::Dumper> dumper_;
 };
 
-template <typename Key, typename Value, typename Hash, typename Equal>
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
 LruCacheComponent<
     Key,
     Value,
     Hash,
-    Equal>::LruCacheComponent(const components::ComponentConfig& config, const components::ComponentContext& context)
+    Equal,
+    Backend>::LruCacheComponent(const components::ComponentConfig& config, const components::ComponentContext& context)
     : ComponentBase(config, context),
       name_(components::GetCurrentComponentName(context)),
       static_config_(config),
-      cache_(std::make_shared<Cache>(static_config_.ways, static_config_.GetWaySize()))
-{
+      cache_(std::make_shared<Cache>(static_config_.ways, static_config_.GetWaySize())) {
     if (impl::IsDumpSupportEnabled(config)) {
         dumper_ = std::make_shared<dump::Dumper>(config, context, static_cast<dump::DumpableEntity&>(*this));
         cache_->SetDumper(dumper_);
@@ -159,34 +170,60 @@ LruCacheComponent<
     testsuite::RegisterCacheResetter(context, this, &LruCacheComponent::DropCache);
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-LruCacheComponent<Key, Value, Hash, Equal>::~LruCacheComponent() {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+LruCacheComponent<Key, Value, Hash, Equal, Backend>::~LruCacheComponent() {
     if (dumper_) {
         dumper_->CancelWriteTaskAndWait();
     }
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-typename LruCacheComponent<Key, Value, Hash, Equal>::CacheWrapper LruCacheComponent<
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+typename LruCacheComponent<Key, Value, Hash, Equal, Backend>::CacheWrapper LruCacheComponent<
     Key,
     Value,
     Hash,
-    Equal>::GetCache() {
+    Equal,
+    Backend>::GetCache() {
     return CacheWrapper(cache_, [this](const Key& key) { return GetByKey(key); });
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void LruCacheComponent<Key, Value, Hash, Equal>::DropCache() {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void LruCacheComponent<Key, Value, Hash, Equal, Backend>::DropCache() {
     cache_->Invalidate();
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-Value LruCacheComponent<Key, Value, Hash, Equal>::GetByKey(const Key& key) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+Value LruCacheComponent<Key, Value, Hash, Equal, Backend>::GetByKey(const Key& key) {
     return DoGetByKey(key);
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void LruCacheComponent<Key, Value, Hash, Equal>::OnConfigUpdate(const dynamic_config::Snapshot& cfg) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void LruCacheComponent<Key, Value, Hash, Equal, Backend>::OnConfigUpdate(const dynamic_config::Snapshot& cfg) {
     const auto config = GetLruConfig(cfg, name_);
     if (config) {
         LOG_DEBUG() << "Using dynamic config for LRU cache";
@@ -197,25 +234,50 @@ void LruCacheComponent<Key, Value, Hash, Equal>::OnConfigUpdate(const dynamic_co
     }
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void LruCacheComponent<Key, Value, Hash, Equal>::OnConfigUpdateWithoutWaiting(const dynamic_config::Diff& diff) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void LruCacheComponent<
+    Key,
+    Value,
+    Hash,
+    Equal,
+    Backend>::OnConfigUpdateWithoutWaiting(const dynamic_config::Diff& diff) {
     OnConfigUpdate(diff.current);
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void LruCacheComponent<Key, Value, Hash, Equal>::UpdateConfig(const LruCacheConfig& config) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void LruCacheComponent<Key, Value, Hash, Equal, Backend>::UpdateConfig(const LruCacheConfig& config) {
     cache_->SetWaySize(config.GetWaySize(static_config_.ways));
     cache_->SetMaxLifetime(config.lifetime);
     cache_->SetBackgroundUpdate(config.background_update);
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-yaml_config::Schema LruCacheComponent<Key, Value, Hash, Equal>::GetStaticConfigSchema() {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+yaml_config::Schema LruCacheComponent<Key, Value, Hash, Equal, Backend>::GetStaticConfigSchema() {
     return impl::GetLruCacheComponentBaseSchema();
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void LruCacheComponent<Key, Value, Hash, Equal>::GetAndWrite(dump::Writer& writer) const {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void LruCacheComponent<Key, Value, Hash, Equal, Backend>::GetAndWrite(dump::Writer& writer) const {
     if constexpr (kCacheIsDumpable) {
         cache_->Write(writer);
     } else {
@@ -223,14 +285,28 @@ void LruCacheComponent<Key, Value, Hash, Equal>::GetAndWrite(dump::Writer& write
     }
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void LruCacheComponent<Key, Value, Hash, Equal>::ReadAndSet(dump::Reader& reader) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void LruCacheComponent<Key, Value, Hash, Equal, Backend>::ReadAndSet(dump::Reader& reader) {
     if constexpr (kCacheIsDumpable) {
         cache_->Read(reader);
     } else {
         dump::ThrowDumpUnimplemented(name_);
     }
 }
+
+/// @brief Cache component configured with a compile-time backend type.
+template <
+    typename Key,
+    typename Value,
+    template <typename, typename, typename, typename> class Backend,
+    typename Hash = std::hash<Key>,
+    typename Equal = std::equal_to<Key>>
+using CacheComponent = LruCacheComponent<Key, Value, Hash, Equal, Backend>;
 
 }  // namespace cache
 

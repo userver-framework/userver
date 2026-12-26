@@ -1,9 +1,15 @@
+#include <cstddef>
+#include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 #include <userver/utest/utest.hpp>
 
+#include <userver/cache/impl/cache_backend.hpp>
 #include <userver/cache/expirable_lru_cache.hpp>
+#include <userver/cache/nway_lru_cache.hpp>
 #include <userver/dump/operations_mock.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/single_use_event.hpp>
@@ -18,6 +24,44 @@ using SimpleCacheKey = std::string;
 using SimpleCacheValue = int;
 using SimpleCache = cache::ExpirableLruCache<SimpleCacheKey, SimpleCacheValue>;
 using SimpleWrapper = cache::LruCacheWrapper<SimpleCacheKey, SimpleCacheValue>;
+
+template <typename Key, typename StoredValue, typename Hash, typename Equal>
+class NoDumpCacheBackend final {
+    using Storage = cache::NWayLRU<Key, StoredValue, Hash, Equal>;
+
+public:
+    using KeyLock = typename Storage::KeyLock;
+    using Components = typename Storage::Components;
+
+    NoDumpCacheBackend(size_t ways, size_t way_size, const Hash& hash, const Equal& equal)
+        : storage_(ways, way_size, hash, equal) {}
+
+    KeyLock LockKey(const Key& key) { return storage_.LockKey(key); }
+
+    std::optional<StoredValue> Get(const Key& key) { return storage_.Get(key); }
+
+    void Put(const Key& key, StoredValue value) { storage_.Put(key, std::move(value)); }
+
+    void Invalidate() { storage_.Invalidate(); }
+
+    void InvalidateByKey(const Key& key) { storage_.InvalidateByKey(key); }
+
+    size_t GetSize() const { return storage_.GetSize(); }
+
+    void UpdateWaySize(size_t way_size) { storage_.UpdateWaySize(way_size); }
+
+private:
+    Storage storage_;
+};
+
+using PluggableCache = cache::ExpirableCache<int, int, NoDumpCacheBackend>;
+static_assert(cache::impl::CacheBackend<
+              typename PluggableCache::BackendType,
+              int,
+              cache::impl::ExpirableValue<int>,
+              std::hash<int>,
+              std::equal_to<int>>);
+static_assert(!PluggableCache::kBackendSupportsDump);
 
 void WriteAndReadFromDump(SimpleCache& cache) {
     const auto cache_size_before = cache.GetSizeApproximate();
@@ -40,13 +84,9 @@ void EngineYield() {
 
 class Counter {
 public:
-    Counter(int value)
-        : value_(value)
-    {}
+    Counter(int value) : value_(value) {}
 
-    Counter()
-        : Counter(0)
-    {}
+    Counter() : Counter(0) {}
 
     void Flush() { value_ = 0; }
 
@@ -90,6 +130,13 @@ SimpleCache CreateSimpleCache() { return SimpleCache(1, 1); }
 std::shared_ptr<SimpleCache> CreateSimpleCachePtr() { return std::make_shared<SimpleCache>(1, 1); }
 
 }  // namespace
+
+UTEST(ExpirableLruCache, BackendCanBeReplaced) {
+    PluggableCache cache(1, 2);
+
+    cache.Put(1, 42);
+    EXPECT_EQ(42, cache.Get(1, [](int) { return 0; }));
+}
 
 UTEST(ExpirableLruCache, Hit) {
     auto counter = std::make_shared<Counter>();

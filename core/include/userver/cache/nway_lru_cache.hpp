@@ -10,6 +10,7 @@
 
 #include <boost/container_hash/hash.hpp>
 
+#include <userver/cache/impl/cache_backend.hpp>
 #include <userver/cache/lru_map.hpp>
 #include <userver/concurrent/mutex_set.hpp>
 #include <userver/dump/dumper.hpp>
@@ -28,6 +29,13 @@ namespace cache {
 template <typename T, typename U, typename Hash = std::hash<T>, typename Equal = std::equal_to<T>>
 class NWayLRU final {
 public:
+    using KeyLock = concurrent::ItemMutex<T, Equal>;
+    using Components = impl::CacheBackendComponents<
+        LruMap<T, U, Hash, Equal>,
+        impl::AlwaysAdmitPolicy,
+        impl::LruEvictionPolicy,
+        impl::SynchronousProcessingModel>;
+
     /// @brief Constructs an N-way LRU cache with the given number of ways and
     /// maximum elements per way.
     ///
@@ -116,10 +124,11 @@ public:
     /// @note This method is not thread-safe.
     void SetDumper(std::shared_ptr<dump::Dumper> dumper);
 
-private:
-    template <typename, typename, typename, typename>
-    friend class ExpirableLruCache;
+    /// @brief Acquires the per-key lock used to make cache updates atomic.
+    /// @param key Cache key whose shard and lock should be selected.
+    KeyLock LockKey(const T& key) { return GetMutexForKey(key); }
 
+private:
     using ItemMutex = concurrent::ItemMutex<T, Equal>;
 
     struct Way {
