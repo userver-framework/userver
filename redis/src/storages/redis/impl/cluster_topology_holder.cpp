@@ -298,6 +298,8 @@ void ClusterTopologyHolder::Stop() {
     update_topology_watch_.Stop();
     create_nodes_watch_.Stop();
     explore_nodes_watch_.Stop();
+    sentinels_process_creation_watch_.Stop();
+    sentinels_process_state_update_watch_.Stop();
 
     update_topology_timer_.Stop();
     explore_nodes_timer_.Stop();
