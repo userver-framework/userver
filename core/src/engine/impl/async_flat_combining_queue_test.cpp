@@ -1,6 +1,7 @@
 #include <engine/impl/async_flat_combining_queue.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <future>
 #include <thread>
 
@@ -152,12 +153,12 @@ TEST(AsyncFlatCombiningQueueNoCoro, StressSync) {
 
 UTEST_MT(AsyncFlatCombiningQueue, StressAsync, 3) {
     const auto producers_count = engine::current_task::GetWorkerCount() - 1;
-    const auto test_deadline = engine::Deadline::FromDuration(100ms);
+    // With a time limit, a slow first iteration under TSan can prevent any further mode switches.
+    constexpr std::size_t kIterations = 50;
     constexpr auto kTimeForModeChange = 1ms;
 
     std::uint64_t nodes_consumed_sync = 0;
     std::uint64_t nodes_consumed_async = 0;
-    std::uint64_t mode_changed_iterations = 0;
     engine::impl::AsyncFlatCombiningQueue queue;
 
     auto tasks = utils::GenerateFixedArray(producers_count, [&](std::size_t) {
@@ -175,7 +176,7 @@ UTEST_MT(AsyncFlatCombiningQueue, StressAsync, 3) {
         });
     });
 
-    while (!test_deadline.IsReached()) {
+    for (std::size_t iteration = 0; iteration < kIterations; ++iteration) {
         // No cancellation support in AsyncFlatCombiningQueue.
         const engine::TaskCancellationBlocker cancel_blocker;
 
@@ -196,7 +197,6 @@ UTEST_MT(AsyncFlatCombiningQueue, StressAsync, 3) {
         }
 
         std::move(consumer).ConsumeAndStop(consumer_func);
-        ++mode_changed_iterations;
 
         engine::SleepFor(kTimeForModeChange);
     }
@@ -210,7 +210,6 @@ UTEST_MT(AsyncFlatCombiningQueue, StressAsync, 3) {
     }
     EXPECT_GE(nodes_consumed_sync, 10);
     EXPECT_GE(nodes_consumed_async, 10);
-    EXPECT_GE(mode_changed_iterations, 2);
 }
 
 USERVER_NAMESPACE_END

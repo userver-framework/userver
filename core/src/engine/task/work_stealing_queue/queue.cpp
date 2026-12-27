@@ -1,5 +1,6 @@
 #include <engine/task/work_stealing_queue/queue.hpp>
 
+#include <userver/compiler/impl/tls.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/fixed_array.hpp>
 
@@ -29,7 +30,9 @@ void Queue::PrepareWorker(const std::size_t index) noexcept {
     local_worker = &workers_[index];
 }
 
-Worker* Queue::GetLocalWorker() const noexcept { return local_worker; }
+Worker* Queue::GetLocalWorker() noexcept {
+    return compiler::impl::GetThreadLocal([]() noexcept -> auto& { return local_worker; });
+}
 
 void Queue::Push(boost::intrusive_ptr<impl::TaskContext>&& context) {
     UASSERT(context);

@@ -10,12 +10,16 @@
 
 #include <formats/common/serialize_test.hpp>
 #include <userver/formats/json/exception.hpp>
+#include <userver/formats/json/impl/simdjson_parsing_scope.hpp>
 #include <userver/formats/json/serialize.hpp>
 #include <userver/formats/json/value_builder.hpp>
 #include <userver/formats/parse/common_containers.hpp>
+#include <userver/utest/assert_macros.hpp>
 #include <userver/utils/fmt_compat.hpp>
 
 USERVER_NAMESPACE_BEGIN
+
+using formats::json::impl::ParsingBackend;
 
 template <>
 struct Serialization<formats::json::Value> : public ::testing::Test {
@@ -108,6 +112,14 @@ TEST(FormatsJson, ParseStreamHasZeroByte) {
             std::string_view{"JSON parse error at offset 2: The document root must not be followed by other values."}
         );
     }
+}
+
+TEST(FormatsJson, ParseStreamLeavesUnreadInputOnErrorWithExperimentEnabled) {
+    const formats::json::impl::SimdjsonParsingScope simdjson_scope{ParsingBackend::kSimdjson};
+    std::istringstream input{"[x, 1, 2, 3]"};
+
+    UEXPECT_THROW_MSG(formats::json::FromStream(input), formats::json::ParseException, "JSON parse error at offset 1");
+    EXPECT_NE(input.peek(), std::char_traits<char>::eof());
 }
 
 class FmtFormatterParameterized : public testing::TestWithParam<std::string> {};
@@ -283,6 +295,73 @@ TEST(JsonToSortedString, DuplicatedKeysInObject) {
     } catch (const formats::json::ParseException& e) {
         EXPECT_EQ(std::string(e.what()), "Duplicate key: Key4 at Key1");
     }
+}
+
+class JsonFromStringWithSimdjson : public ::testing::Test {
+protected:
+    static formats::json::Value ParseWithLegacy(std::string_view input) {
+        const formats::json::impl::SimdjsonParsingScope legacy_scope{ParsingBackend::kRapidJson};
+        return formats::json::FromString(input);
+    }
+
+private:
+    const formats::json::impl::SimdjsonParsingScope simdjson_scope_{ParsingBackend::kSimdjson};
+};
+
+TEST_F(JsonFromStringWithSimdjson, OwnsDecodedKeysAndStrings) {
+    using namespace std::string_view_literals;
+
+    const auto value = formats::json::FromString(std::string{
+        R"({"long\u005fkey_exceeding_inline_storage":["a long string with \u0000 in the middle"]})"
+    });
+
+    ASSERT_TRUE(value.HasMember("long_key_exceeding_inline_storage"));
+    EXPECT_EQ(value["long_key_exceeding_inline_storage"][0].As<std::string>(), "a long string with \0 in the middle"sv);
+}
+
+TEST_F(JsonFromStringWithSimdjson, PreservesNumericTypesAndValues) {
+    const std::string_view
+        input = R"([-0,9007199254740993,-9223372036854775808,18446744073709551615,56.411117000000004])";
+
+    const auto value = formats::json::FromString(input);
+
+    EXPECT_EQ(formats::json::ToString(value), formats::json::ToString(ParseWithLegacy(input)));
+}
+
+TEST_F(JsonFromStringWithSimdjson, RejectsDuplicateDecodedKeys) {
+    UEXPECT_THROW_MSG(
+        formats::json::FromString(R"({"child":{"key":1,"\u006bey":2}})"),
+        formats::json::ParseException,
+        "Duplicate key: key at child"
+    );
+}
+
+TEST_F(JsonFromStringWithSimdjson, ReportsLegacyDepthLimit) {
+    const auto input =
+        std::string(formats::json::kDepthParseLimit, '[') + '1' + std::string(formats::json::kDepthParseLimit, ']');
+
+    UEXPECT_THROW_MSG(
+        formats::json::FromString(input),
+        formats::json::ParseException,
+        "Exceeded maximum allowed JSON depth"
+    );
+}
+
+TEST_F(JsonFromStringWithSimdjson, FallsBackForLegacyInput) {
+    const std::string_view inputs[] = {"\"\xff\"", "18446744073709551616", "[1e-1,2E2]"};
+
+    for (const auto input : inputs) {
+        EXPECT_EQ(formats::json::FromString(input), ParseWithLegacy(input));
+    }
+}
+
+TEST_F(JsonFromStringWithSimdjson, ReportsLegacySyntaxErrors) {
+    UEXPECT_THROW_MSG(formats::json::FromString("{}\n[]"), formats::json::ParseException, "line 2 column 1");
+    EXPECT_THROW(formats::json::FromString("0e309"), formats::json::ParseException);
+}
+
+TEST_F(JsonFromStringWithSimdjson, RejectsInvalidRootBoolean) {
+    UEXPECT_THROW_MSG(formats::json::FromString("falsX"), formats::json::ParseException, "line 1 column 5");
 }
 
 TEST(JsonToSortedString, NestedObjects) {

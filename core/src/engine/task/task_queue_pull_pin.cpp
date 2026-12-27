@@ -3,6 +3,7 @@
 #include <userver/utils/fast_scope_guard.hpp>
 
 #include <engine/task/task_context.hpp>
+#include <engine/task/worker_handoff_scope.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -40,8 +41,11 @@ void TaskQueuePullPin::Push(boost::intrusive_ptr<impl::TaskContext>&& context) {
 }
 
 boost::intrusive_ptr<impl::TaskContext> TaskQueuePullPin::PopBlocking() {
-    boost::intrusive_ptr<impl::TaskContext> context{DoPopBlocking(), /* add_ref= */ false};
-    return context;
+    if (auto* const next = impl::TryTakeHandoffTask()) {
+        return {next, /*add_ref=*/false};
+    }
+
+    return {DoPopBlocking(), /*add_ref=*/false};
 }
 
 void TaskQueuePullPin::StopProcessing() {

@@ -47,7 +47,7 @@ std::vector<engine::TaskProcessorConfig> ParseTaskProcessors(const yaml_config::
 
 template <typename T>
 ManagerConfig ParseFromAny(
-    T&& source,
+    T& source,
     const std::string& source_desc,
     const std::optional<std::string>& user_config_vars_path,
     const std::optional<std::string>& user_config_vars_override_path

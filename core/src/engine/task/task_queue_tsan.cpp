@@ -1,6 +1,7 @@
 #include <engine/task/task_queue_tsan.hpp>
 
 #include <engine/task/task_context.hpp>
+#include <engine/task/worker_handoff_scope.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -36,14 +37,12 @@ void TaskQueueTSan::Push(boost::intrusive_ptr<impl::TaskContext>&& context) {
 }
 
 boost::intrusive_ptr<impl::TaskContext> TaskQueueTSan::PopBlocking() {
-    boost::intrusive_ptr<impl::TaskContext> context{DoPopBlocking(), /* add_ref= */ false};
-
-    if (!context) {
-        // return "stop" token back
-        DoPushIntoThread(nullptr, tsan_queue_thread_index);
+    if (auto* const next = impl::TryTakeHandoffTask()) {
+        return {next, /*add_ref=*/false};
     }
 
-    return context;
+    thread_pined_[tsan_queue_thread_index].semaphore.wait();
+    return PopAfterWait();
 }
 
 void TaskQueueTSan::StopProcessing() {
@@ -86,19 +85,20 @@ void TaskQueueTSan::DoPushIntoThread(impl::TaskContext* context, std::size_t thr
     item.semaphore.signal();
 }
 
-impl::TaskContext* TaskQueueTSan::DoPopBlocking() {
+boost::intrusive_ptr<impl::TaskContext> TaskQueueTSan::PopAfterWait() {
     impl::TaskContext* context{};
 
     auto& item = thread_pined_[tsan_queue_thread_index];
 
-    // This piece of code is copy-pasted from moodycamel::BlockingConcurrentQueue::wait_dequeue
-    item.semaphore.wait();
     while (!item.queue.try_dequeue(item.token, context)) {
         // Can happen when another consumer steals our item in exchange for another
         // item in a Moodycamel sub-queue that we have already passed.
     }
 
-    return context;
+    if (!context) {
+        DoPushIntoThread(nullptr, tsan_queue_thread_index);
+    }
+    return {context, /*add_ref=*/false};
 }
 
 }  // namespace engine

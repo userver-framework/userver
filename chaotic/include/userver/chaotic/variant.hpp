@@ -4,6 +4,7 @@
 
 #include <userver/formats/json/string_builder_fwd.hpp>
 #include <userver/formats/json/value.hpp>
+#include <userver/formats/parse/may_parse.hpp>
 #include <userver/formats/parse/to.hpp>
 #include <userver/formats/serialize/to.hpp>
 #include <userver/utils/meta.hpp>
@@ -36,6 +37,12 @@ struct Variant final {
 template <typename Value, typename... T>
 auto Parse(const Value& value, formats::parse::To<Variant<T...>>) {
     return value.template As<std::variant<T...>>();
+}
+
+/// @brief Returns `false` if every alternative is certain to fail, see @ref formats::parse::MayParseAs.
+template <typename... T>
+bool MayParseAs(const formats::json::Value& value, formats::parse::To<Variant<T...>>) {
+    return (formats::parse::MayParseAs<T>(value) || ...);
 }
 
 template <typename Value, typename... T>

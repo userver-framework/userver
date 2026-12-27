@@ -436,7 +436,7 @@ void TaskProcessor::PrepareWorkerThread(std::size_t index) noexcept {
 }
 
 void TaskProcessor::FinalizeWorkerThread() noexcept {
-    UASSERT(!impl::worker_handoff_state.lifo_slot);
+    UASSERT(!impl::worker_handoff_state.slot);
     impl::worker_handoff_state.processor = nullptr;
     impl::worker_handoff_state.worker_thread_index = impl::TaskContext::kUnsetThreadIndex;
 
@@ -446,20 +446,14 @@ void TaskProcessor::FinalizeWorkerThread() noexcept {
 void TaskProcessor::ProcessTasks() noexcept {
     auto& handoff_state = impl::worker_handoff_state;
     while (true) {
-        const auto previous_streak = handoff_state.streak;
-        boost::intrusive_ptr<impl::TaskContext> context{impl::TryTakeHandoffTask(), /*add_ref=*/false};
+        const auto previous_lifo_streak = handoff_state.lifo_streak;
+        // All task queues must check the worker's handoff slot in PopBlocking.
+        auto context = std::visit([](auto& queue) { return queue.PopBlocking(); }, task_queue_);
         if (!context) {
-            context = std::visit([](auto&& arg) { return arg.PopBlocking(); }, task_queue_);
-            if (!context) {
-                break;
-            }
+            break;
         }
-
-        const bool task_taken_from_handoff = handoff_state.streak != previous_streak;
-        if (task_taken_from_handoff) {
-            context->SetQueueWaitTimepoint({});
-        } else {
-            handoff_state.streak = 0;
+        if (handoff_state.lifo_streak == previous_lifo_streak) {
+            handoff_state.lifo_streak = 0;
         }
 
         CheckShutdown(*context);
@@ -468,11 +462,10 @@ void TaskProcessor::ProcessTasks() noexcept {
         CheckQueueLength(*context);
 
         {
-            // Passing a separate intrusive_ptr by reference to DoStep helps alias analysis prove that
-            // `context` is still empty when assigning the result of PopBlocking(), avoiding a redundant null check.
             auto step_context = std::move(context);
             const impl::TaskCounter::RunningToken token{GetTaskCounter()};
             UASSERT(!handoff_state.is_handoff_allowed_for_worker);
+            UASSERT(!handoff_state.slot);
             step_context->DoStep(std::move(step_context));
             UASSERT(!handoff_state.is_handoff_allowed_for_worker);
         }
@@ -482,19 +475,20 @@ void TaskProcessor::ProcessTasks() noexcept {
 }
 
 bool TaskProcessor::TryPutHandoffTask(boost::intrusive_ptr<impl::TaskContext>& context) noexcept {
-    const auto max_streak = config_.handoff_max_streak;
+    const auto max_streak = config_.handoff_lifo_max_streak;
     if (max_streak == 0) {
         return false;
     }
 
     auto& handoff_state = compiler::impl::GetThreadLocal([]() noexcept -> auto& { return impl::worker_handoff_state; });
-    if (handoff_state.processor != this || handoff_state.streak >= max_streak || !IsHandoffAllowed(handoff_state) ||
-        !CanBypassQueue(handoff_state, *context))
+    if (handoff_state.processor != this || handoff_state.lifo_streak >= max_streak ||
+        !IsHandoffAllowed(handoff_state) || !CanBypassQueue(handoff_state, *context))
     {
         return false;
     }
 
-    if (auto* const displaced = std::exchange(handoff_state.lifo_slot, context.detach())) {
+    context->SetQueueWaitTimepoint({});
+    if (auto* const displaced = std::exchange(handoff_state.slot, context.detach())) {
         boost::intrusive_ptr<impl::TaskContext> push_context{displaced, /*add_ref=*/false};
         PushToQueue(std::move(push_context));
     }

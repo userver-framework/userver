@@ -18,11 +18,12 @@
 
 
 {% macro _generate_cpp_struct_properties_stream_writer_definition(type, track_fields=false) %}
+    {# The field indices match the Case order of the TrivialSet in type_parsers.ipp.jinja. #}
     {% for fname, field in type.fields.items() %}
         {% if field.must_serialize_null() %}
             if (hide_field_name != "{{ fname }}") {
                 {% if track_fields %}
-                    emitted_fields.insert("{{ fname }}");
+                emitted_fields.set({{ loop.index0 }});
                 {% endif %}
                 sw.Key("{{ fname }}");
                 if (value.{{ field.cpp_field_name() }}) {
@@ -34,7 +35,7 @@
         {% elif field.is_optional() %}
             if (value.{{ field.cpp_field_name() }} && hide_field_name != "{{ fname }}") {
                 {% if track_fields %}
-                    emitted_fields.insert("{{ fname }}");
+                emitted_fields.set({{ loop.index0 }});
                 {% endif %}
                 sw.Key("{{ fname }}");
                 WriteToStream({{ field.schema.parser_type('', '') }}{
@@ -44,7 +45,7 @@
         {% else %}
             if (hide_field_name != "{{ fname }}") {
                 {% if track_fields %}
-                    emitted_fields.insert("{{ fname }}");
+                emitted_fields.set({{ loop.index0 }});
                 {% endif %}
                 sw.Key("{{ fname }}");
                 WriteToStream({{ field.schema.parser_type('', '') }}{
@@ -72,26 +73,30 @@
     {% endif %}
 {% endmacro %}
 
-{% macro _generate_cpp_struct_additional_properties_stream_writer_definition(userver, type) %}
+{% macro _generate_stream_writer_definition_emitted_fields(type, track_fields) %}
+    {% if track_fields %}
+            constexpr auto& kFieldNames = k{{ type.cpp_global_struct_field_name() }}_PropertiesNames;
+            std::bitset<kFieldNames.size()> emitted_fields;
+    {% endif %}
+{% endmacro %}
+
+{% macro _generate_cpp_struct_additional_properties_stream_writer_definition(userver, type, track_fields) %}
     {# `discriminator` property can not apear in additionalProperties => no `hide_field_name` checks #}
-    {% if type.extra_type == True %}
-            for (const auto& [field_key, field_value]: {{ userver }}::formats::common::Items(value.extra)) {
-                if (emitted_fields.contains(field_key)) {
+    {% if type.extra_type %}
+            {% set extra_items = userver ~ '::formats::common::Items(value.extra)' if type.extra_type == True else 'value.extra' %}
+            for (const auto& [field_key, field_value]: {{ extra_items }}) {
+            {% if track_fields %}
+                if (const auto index = kFieldNames.GetIndex(field_key); index && emitted_fields.test(*index)) {
                     continue;
                 }
+            {% endif %}
                 sw.Key(field_key);
+            {% if type.extra_type == True %}
                 WriteToStream(field_value, sw);
-            }
-    {% elif type.extra_type %}
-            for (const auto& [field_key, field_value]: value.extra) {
-                if (emitted_fields.contains(field_key)) {
-                    continue;
-                }
-                sw.Key(field_key);
+            {% else %}
                 WriteToStream({{ type.extra_type.parser_type('', '') }}{ field_value }, sw);
+            {% endif %}
             }
-    {% else %}
-            {#- additionalProperties: false -#}
     {% endif %}
 {% endmacro %}
 
@@ -109,13 +114,12 @@
             {% if type.get_py_type() == 'CppStruct' %}
                 {{- _generate_stream_writer_definition_guard(userver, type) -}}
 
-                {% if type.extra_type %}
-                    std::unordered_set<std::string_view> emitted_fields;
-                {% endif %}
+                {% set track_fields = type.extra_type and type.fields %}
+                {{- _generate_stream_writer_definition_emitted_fields(type, track_fields) -}}
 
-                {{- _generate_cpp_struct_properties_stream_writer_definition(type, type.extra_type) -}}
+                {{- _generate_cpp_struct_properties_stream_writer_definition(type, track_fields) -}}
 
-                {{- _generate_cpp_struct_additional_properties_stream_writer_definition(userver, type) -}}
+                {{- _generate_cpp_struct_additional_properties_stream_writer_definition(userver, type, track_fields) -}}
 
             {% elif type.get_py_type() in ('CppPrimitiveType', 'CppStringWithFormat', 'CppArray', 'CppRef', 'CppVariant', 'CppVariantWithDiscriminator') %}
                 {# No new type #}

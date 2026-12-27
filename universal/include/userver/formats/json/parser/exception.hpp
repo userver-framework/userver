@@ -4,7 +4,9 @@
 /// @brief Exception types for JSON streaming parsers.
 /// @ingroup userver_universal
 
-#include <stdexcept>
+#include <cstddef>
+#include <string>
+#include <string_view>
 
 #include <fmt/format.h>
 
@@ -28,7 +30,12 @@ public:
 
 class ParseError : public BaseError {
 public:
-    ParseError(size_t pos, std::string_view path, std::string what)
+    /// The parser reported an error before a byte position was available.
+    ParseError(std::string_view path, std::string_view what)
+        : BaseError(fmt::format("Parse error at unknown position, path '{}': {}", path, what))
+    {}
+
+    ParseError(std::size_t pos, std::string_view path, std::string what)
         : BaseError(fmt::format("Parse error at pos {}, path '{}': {}", pos, path, what))
     {}
 

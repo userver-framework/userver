@@ -47,7 +47,7 @@ bool PeriodicTaskControl::RunPeriodicTask(std::string_view name) {
     return status;
 }
 
-void PeriodicTaskControl::SuspendPeriodicTasks(const std::unordered_set<std::string>& names) {
+void PeriodicTaskControl::SetSuspendedPeriodicTasks(const std::unordered_set<std::string>& names) {
     const auto periodic_tasks = periodic_tasks_.Lock();
 
     for (const auto& [name, task] : *periodic_tasks) {

@@ -14,6 +14,7 @@
 
 #include <engine/task/task_context.hpp>
 #include <engine/task/work_stealing_queue/queue.hpp>
+#include <engine/task/worker_handoff_scope.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -120,6 +121,7 @@ impl::TaskContext* Worker::TryStealTasks(std::size_t series) noexcept {
 }
 
 impl::TaskContext* Worker::TryPop() noexcept {
+    ++iter_;
     if (iter_ % kFrequencyGlobalQueuePop == 0) {
         if (impl::TaskContext* next = TryPopFromGlobalQueue(); next != nullptr) {
             return next;
@@ -159,17 +161,27 @@ impl::TaskContext* Worker::TryPopBeforeSleep() noexcept {
 }
 
 void Worker::OffloadToGlobal(impl::TaskContext* overflow) noexcept {
-    const std::size_t to_offload = local_queue_.GetSizeUpperBound() / 2 + 1;
+    const std::size_t to_offload = (local_queue_.GetSizeUpperBound() / 2) + 1;
     const std::size_t batch_size = local_queue_.Grab(std::span{steal_buffer_.data(), to_offload});
     UASSERT(batch_size < steal_buffer_.size());
     steal_buffer_[batch_size] = overflow;
     owner_.global_queue_.Offload(std::span{steal_buffer_.data(), batch_size + 1});
 }
 
-impl::TaskContext* Worker::PopBlocking() {
-    ++iter_;
+void Worker::PollUring() noexcept {
+    // Placeholder for io_uring. Process completions here so they can fill or replace the handoff slot.
+}
 
+impl::TaskContext* Worker::PopBlocking() {
     while (!coordinator_.IsStopRequested()) {
+        // Drain io_uring first so other workers can steal newly queued tasks immediately.
+        // Deferring the poll until after the handoff would increase their scheduling latency.
+        PollUring();
+
+        if (auto* const next = impl::TryTakeHandoffTask()) {
+            return next;
+        }
+
         if (impl::TaskContext* next = TryPop(); next != nullptr) {
             return next;
         }

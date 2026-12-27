@@ -263,14 +263,14 @@ components_manager:
     ASSERT_EQ(mc.task_processors.size(), 2);
     const auto main = std::ranges::find(mc.task_processors, "main-task-processor", &engine::TaskProcessorConfig::name);
     ASSERT_NE(main, mc.task_processors.end());
-    EXPECT_EQ(main->handoff_max_streak, 0);
+    EXPECT_EQ(main->handoff_lifo_max_streak, 0);
     EXPECT_TRUE(main->enable_handoff_scope);
     EXPECT_EQ(main->worker_threads, 8);
     EXPECT_EQ(main->task_processor_queue, engine::TaskQueueType::kPullPinTaskQueue);
 
     const auto fs = std::ranges::find(mc.task_processors, "fs-task-processor", &engine::TaskProcessorConfig::name);
     ASSERT_NE(fs, mc.task_processors.end());
-    EXPECT_EQ(fs->handoff_max_streak, 4);
+    EXPECT_EQ(fs->handoff_lifo_max_streak, 4);
     EXPECT_FALSE(fs->enable_handoff_scope);
     EXPECT_EQ(fs->worker_threads, 3);
     EXPECT_EQ(fs->task_processor_queue, engine::TaskQueueType::kGlobalTaskQueue);
@@ -281,7 +281,7 @@ TEST(ManagerConfig, MissingDefaultTaskProcessorSettingsPreserveIndividualOptions
 
     const auto main = std::ranges::find(mc.task_processors, "main-task-processor", &engine::TaskProcessorConfig::name);
     ASSERT_NE(main, mc.task_processors.end());
-    EXPECT_EQ(main->handoff_max_streak, 3);
+    EXPECT_EQ(main->handoff_lifo_max_streak, 3);
     EXPECT_EQ(main->worker_threads, 16);
     EXPECT_EQ(main->task_processor_queue, engine::TaskQueueType::kGlobalTaskQueue);
 }

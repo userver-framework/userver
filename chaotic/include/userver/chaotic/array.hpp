@@ -11,6 +11,7 @@
 #include <userver/formats/json/string_builder_fwd.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/formats/parse/common_containers.hpp>
+#include <userver/formats/parse/may_parse.hpp>
 #include <userver/formats/parse/to.hpp>
 #include <userver/utils/meta.hpp>
 
@@ -90,6 +91,12 @@ Parse(const Value& value, formats::parse::To<Array<ItemType, std::vector<formats
     chaotic::Validate<Validators...>(arr, value);
 
     return arr;
+}
+
+/// @brief Returns `false` if the value is neither an array nor `null`, see @ref formats::parse::MayParseAs.
+template <typename ItemType, typename UserType, typename... Validators>
+bool MayParseAs(const formats::json::Value& value, formats::parse::To<Array<ItemType, UserType, Validators...>>) {
+    return value.IsArray() || value.IsNull();
 }
 
 template <typename Value, typename ItemType, typename UserType, typename... Validators>

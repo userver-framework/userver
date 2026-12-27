@@ -34,7 +34,7 @@ public:
 private:
     void DoPush(impl::TaskContext* context);
 
-    impl::TaskContext* DoPopBlocking(moodycamel::ConsumerToken& token);
+    boost::intrusive_ptr<impl::TaskContext> PopAfterWait(moodycamel::ConsumerToken& token);
 
     moodycamel::ConcurrentQueue<impl::TaskContext*> queue_;
     moodycamel::LightweightSemaphore queue_semaphore_;

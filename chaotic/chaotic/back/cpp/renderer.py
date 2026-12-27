@@ -121,7 +121,7 @@ def needs_emitted_fields(
         return False
 
     def tracks_fields(type_: cpp_types.CppType) -> bool:
-        if isinstance(type_, cpp_types.CppStruct) and type_.need_stream_writer() and type_.extra_type:
+        if isinstance(type_, cpp_types.CppStruct) and type_.need_stream_writer() and type_.extra_type and type_.fields:
             return True
         for child in type_.subtypes():
             if tracks_fields(child):

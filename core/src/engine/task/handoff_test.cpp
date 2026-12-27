@@ -28,6 +28,7 @@
 #include <userver/engine/task/current_task.hpp>
 #include <userver/engine/task/task.hpp>
 #include <userver/engine/task/task_with_result.hpp>
+#include <userver/engine/task_queue_type.hpp>
 #include <userver/utest/utest.hpp>
 #include <userver/utils/async.hpp>
 #include <userver/utils/function_ref.hpp>
@@ -36,13 +37,16 @@ USERVER_NAMESPACE_BEGIN
 
 namespace {
 
-void RunOnSingleWorker(engine::TaskQueueType queue, std::uint32_t handoff_limit, utils::function_ref<void()> test) {
-    engine::TaskProcessorConfig config;
-    config.worker_threads = 1;
-    config.task_processor_queue = queue;
-    config.handoff_max_streak = handoff_limit;
-    engine::TaskProcessor processor{config, engine::impl::MakeTaskProcessorPools({})};
+void RunWithConfig(engine::TaskProcessorConfig config, utils::function_ref<void()> test) {
+    engine::TaskProcessor processor{std::move(config), engine::impl::MakeTaskProcessorPools({})};
     engine::impl::RunOnTaskProcessorSync(processor, test);
+}
+
+void RunOnSingleWorker(engine::TaskQueueType queue, std::uint32_t lifo_max_streak, utils::function_ref<void()> test) {
+    RunWithConfig(
+        {.worker_threads = 1, .handoff_lifo_max_streak = lifo_max_streak, .task_processor_queue = queue},
+        test
+    );
 }
 
 class NotifyOnAppend final : public engine::impl::WeakAwaitable {
@@ -76,20 +80,26 @@ private:
     engine::impl::AwaiterPtr awaiter_;
 };
 
+constexpr std::array kTaskQueues{
+    engine::TaskQueueType::kGlobalTaskQueue,
+    engine::TaskQueueType::kWorkStealingTaskQueue,
+    engine::TaskQueueType::kPullPinTaskQueue,
+    engine::TaskQueueType::kTSanTaskQueue,
+};
+
+class CompletionHandoffTest : public ::testing::TestWithParam<engine::TaskQueueType> {
+public:
+    static void RunTest(utest::TestRunOptions options, utils::function_ref<void()> test) {
+        engine::RunStandalone(options.worker_count, {.queue_type = GetParam()}, test);
+    }
+};
+
+class HandoffProcessorConfigTest : public ::testing::TestWithParam<engine::TaskQueueType> {};
+
 }  // namespace
 
-class CompletionHandoffTest : public ::testing::TestWithParam<engine::TaskQueueType> {};
-
-INSTANTIATE_TEST_SUITE_P(
-    TaskQueues,
-    CompletionHandoffTest,
-    ::testing::Values(
-        engine::TaskQueueType::kGlobalTaskQueue,
-        engine::TaskQueueType::kWorkStealingTaskQueue,
-        engine::TaskQueueType::kPullPinTaskQueue,
-        engine::TaskQueueType::kTSanTaskQueue
-    )
-);
+INSTANTIATE_UTEST_SUITE_P(TaskQueues, CompletionHandoffTest, ::testing::ValuesIn(kTaskQueues));
+INSTANTIATE_TEST_SUITE_P(TaskQueues, HandoffProcessorConfigTest, ::testing::ValuesIn(kTaskQueues));
 
 TEST(CompletionHandoffOrder, CompletionHandoffRespectsStreakLimit) {
     for (const std::uint32_t limit : {0u, 1u, 3u}) {
@@ -118,13 +128,8 @@ TEST(CompletionHandoffOrder, CompletionHandoffRespectsStreakLimit) {
     }
 }
 
-TEST_P(CompletionHandoffTest, ZeroLimitMakesScopedTaskAvailableToAnotherWorker) {
-    engine::TaskProcessorConfig config;
-    config.worker_threads = 2;
-    config.task_processor_queue = GetParam();
-    config.handoff_max_streak = 0;
-    engine::TaskProcessor processor{config, engine::impl::MakeTaskProcessorPools({})};
-    engine::impl::RunOnTaskProcessorSync(processor, [] {
+TEST_P(HandoffProcessorConfigTest, ZeroLimitMakesScopedTaskAvailableToAnotherWorker) {
+    RunWithConfig({.worker_threads = 2, .handoff_lifo_max_streak = 0, .task_processor_queue = GetParam()}, [] {
         std::promise<void> started;
         const engine::impl::HandoffScope scope;
         auto child = engine::AsyncNoTracing([&started] { started.set_value(); });
@@ -135,18 +140,18 @@ TEST_P(CompletionHandoffTest, ZeroLimitMakesScopedTaskAvailableToAnotherWorker) 
 }
 
 TEST(CompletionHandoffOrder, DisablingScopePreservesCompletionHandoff) {
-    engine::TaskProcessorConfig config;
-    config.worker_threads = 1;
-    config.task_processor_queue = engine::TaskQueueType::kGlobalTaskQueue;
-    config.enable_handoff_scope = false;
-    engine::TaskProcessor processor{config, engine::impl::MakeTaskProcessorPools({})};
-    engine::impl::RunOnTaskProcessorSync(processor, [] {
+    engine::TaskProcessorConfig config{
+        .worker_threads = 1,
+        .enable_handoff_scope = false,
+        .task_processor_queue = engine::TaskQueueType::kGlobalTaskQueue,
+    };
+    RunWithConfig(std::move(config), [] {
         auto predecessor = engine::AsyncNoTracing([] {});
         engine::TaskWithResult<void> observer;
         engine::TaskWithResult<bool> child;
         {
             const engine::impl::HandoffScope scope;
-            child = engine::AsyncNoTracing([&] {
+            child = engine::AsyncNoTracing([&observer, &predecessor] {
                 observer = engine::AsyncNoTracing([] {});
                 return predecessor.IsFinished();
             });
@@ -175,7 +180,7 @@ TEST(CompletionHandoffOrder, ExhaustedStreakQueuesScopedTaskImmediately) {
     });
 }
 
-TEST_P(CompletionHandoffTest, QueueDequeueResetsHandoffStreak) {
+TEST_P(HandoffProcessorConfigTest, QueueDequeueResetsHandoffStreak) {
     RunOnSingleWorker(GetParam(), 1, [] {
         std::array<engine::TaskWithResult<void>, 2> queued_tasks;
         for (auto& queued : queued_tasks) {
@@ -229,63 +234,55 @@ TEST(CompletionHandoffOrder, CompletionPermissionExpiresBeforeNextTask) {
     }
 }
 
-TEST_P(CompletionHandoffTest, NewHandoffDisplacesPreviousTask) {
-    engine::TaskProcessorPoolsConfig pools{};
-    pools.queue_type = GetParam();
-    engine::RunStandalone(1, pools, [] {
-        std::vector<int> execution_order;
-        const auto start = [&execution_order](int id) {
-            return engine::AsyncNoTracing([&execution_order, id] { execution_order.push_back(id); });
-        };
+UTEST_P(CompletionHandoffTest, NewHandoffDisplacesPreviousTask) {
+    std::vector<int> execution_order;
+    const auto start = [&execution_order](int id) {
+        return engine::AsyncNoTracing([&execution_order, id] { execution_order.push_back(id); });
+    };
 
-        engine::TaskWithResult<void> first;
-        engine::TaskWithResult<void> second;
+    engine::TaskWithResult<void> first;
+    engine::TaskWithResult<void> second;
+    {
+        const engine::impl::HandoffScope outer_scope;
         {
-            const engine::impl::HandoffScope outer_scope;
-            {
-                const engine::impl::HandoffScope inner_scope;
-                first = start(1);
-            }
-            second = start(2);
+            const engine::impl::HandoffScope inner_scope;
+            first = start(1);
         }
-        auto queued = engine::AsyncNoTracing([] {});
-        EXPECT_EQ(queued.GetState(), engine::Task::State::kQueued);
-        EXPECT_EQ(first.GetState(), engine::Task::State::kQueued);
-        EXPECT_EQ(second.GetState(), engine::Task::State::kQueued);
-        const auto& first_context = engine::impl::TaskContextAccessor::GetContextRef(first);
-        const auto& second_context = engine::impl::TaskContextAccessor::GetContextRef(second);
-        EXPECT_EQ(first_context.GetThreadPinning(), engine::impl::TaskContext::kUnsetThreadIndex);
-        EXPECT_EQ(second_context.GetThreadPinning(), engine::impl::TaskContext::kUnsetThreadIndex);
-        const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
-        EXPECT_EQ(first.WaitNothrowUntil(deadline), engine::FutureStatus::kReady);
-        EXPECT_EQ(second.WaitNothrowUntil(deadline), engine::FutureStatus::kReady);
-        queued.Get();
-        EXPECT_EQ(execution_order, (std::vector<int>{2, 1}));
-        const auto worker_pin = engine::current_task::GetCurrentTaskContext().GetThreadPinning();
-        EXPECT_EQ(first_context.GetThreadPinning(), worker_pin);
-        EXPECT_EQ(second_context.GetThreadPinning(), worker_pin);
-    });
+        second = start(2);
+    }
+    auto queued = engine::AsyncNoTracing([] {});
+    EXPECT_EQ(queued.GetState(), engine::Task::State::kQueued);
+    EXPECT_EQ(first.GetState(), engine::Task::State::kQueued);
+    EXPECT_EQ(second.GetState(), engine::Task::State::kQueued);
+    const auto& first_context = engine::impl::TaskContextAccessor::GetContextRef(first);
+    const auto& second_context = engine::impl::TaskContextAccessor::GetContextRef(second);
+    EXPECT_EQ(first_context.GetThreadPinning(), engine::impl::TaskContext::kUnsetThreadIndex);
+    EXPECT_EQ(second_context.GetThreadPinning(), engine::impl::TaskContext::kUnsetThreadIndex);
+    const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+    EXPECT_EQ(first.WaitNothrowUntil(deadline), engine::FutureStatus::kReady);
+    EXPECT_EQ(second.WaitNothrowUntil(deadline), engine::FutureStatus::kReady);
+    queued.Get();
+    EXPECT_EQ(execution_order, (std::vector<int>{2, 1}));
+    const auto worker_pin = engine::current_task::GetCurrentTaskContext().GetThreadPinning();
+    EXPECT_EQ(first_context.GetThreadPinning(), worker_pin);
+    EXPECT_EQ(second_context.GetThreadPinning(), worker_pin);
 }
 
-TEST_P(CompletionHandoffTest, WokenTaskIsMarkedQueuedWhilePendingHandoff) {
-    engine::TaskProcessorPoolsConfig pools{};
-    pools.queue_type = GetParam();
-    engine::RunStandalone(1, pools, [] {
-        engine::SingleUseEvent started;
-        engine::SingleUseEvent resume;
-        auto task = engine::AsyncNoTracing([&] {
-            started.Send();
-            resume.WaitNonCancellable();
-        });
-        started.WaitNonCancellable();
-        EXPECT_EQ(task.GetState(), engine::Task::State::kSuspended);
-        {
-            const engine::impl::HandoffScope scope;
-            resume.Send();
-        }
-        EXPECT_EQ(task.GetState(), engine::Task::State::kQueued);
-        task.Get();
+UTEST_P(CompletionHandoffTest, WokenTaskIsMarkedQueuedWhilePendingHandoff) {
+    engine::SingleUseEvent started;
+    engine::SingleUseEvent resume;
+    auto task = engine::AsyncNoTracing([&started, &resume] {
+        started.Send();
+        resume.WaitNonCancellable();
     });
+    started.WaitNonCancellable();
+    EXPECT_EQ(task.GetState(), engine::Task::State::kSuspended);
+    {
+        const engine::impl::HandoffScope scope;
+        resume.Send();
+    }
+    EXPECT_EQ(task.GetState(), engine::Task::State::kQueued);
+    task.Get();
 }
 
 TEST(HandoffScopeTest, CanBeUsedOutsideCoroutine) {
@@ -312,17 +309,13 @@ TEST(CompletionHandoffOrder, HandoffScopeFollowsTaskAcrossWaits) {
     });
 }
 
-TEST_P(CompletionHandoffTest, YieldKeepsPendingHandoff) {
-    engine::TaskProcessorPoolsConfig config{};
-    config.queue_type = GetParam();
-    engine::RunStandalone(1, config, [] {
-        bool child_ran = false;
-        const engine::impl::HandoffScope scope;
-        auto child = engine::AsyncNoTracing([&child_ran] { child_ran = true; });
-        engine::Yield();
-        EXPECT_TRUE(child_ran);
-        child.Get();
-    });
+UTEST_P(CompletionHandoffTest, YieldKeepsPendingHandoff) {
+    bool child_ran = false;
+    const engine::impl::HandoffScope scope;
+    auto child = engine::AsyncNoTracing([&child_ran] { child_ran = true; });
+    engine::Yield();
+    EXPECT_TRUE(child_ran);
+    child.Get();
 }
 
 TEST(CompletionHandoffOrder, SharedTaskCompletionHandsOffToOneWaiter) {
@@ -351,7 +344,7 @@ TEST(CompletionHandoffOrder, SharedTaskCompletionHandsOffToOneWaiter) {
     });
 }
 
-TEST_P(CompletionHandoffTest, SharedTaskCompletionWakesAwaitersOnTheirProcessor) {
+TEST_P(HandoffProcessorConfigTest, SharedTaskCompletionWakesAwaitersOnTheirProcessor) {
     engine::TaskProcessorPoolsConfig config{};
     config.queue_type = GetParam();
     const auto pools = engine::impl::MakeTaskProcessorPools(config);
@@ -405,32 +398,28 @@ TEST(TaskProcessor, PullPinCompletionResumesOnOriginalWorker) {
     });
 }
 
-TEST_P(CompletionHandoffTest, DirectHandoffReusesQueueOverloadDecision) {
-    engine::TaskProcessorPoolsConfig pools{};
-    pools.queue_type = GetParam();
-    engine::RunStandalone(1, pools, [] {
-        auto& processor = engine::current_task::GetTaskProcessor();
-        engine::TaskProcessorSettings settings;
-        settings.wait_queue_overload.action = engine::TaskProcessorSettingsOverloadAction::kIgnore;
-        settings.wait_queue_overload.time_limit_us = std::chrono::hours{1};
-        settings.wait_queue_overload.sensor_time_limit_us = std::chrono::hours{1};
-        processor.SetSettings(settings, {});
-        const auto& counter = processor.GetTaskCounter();
-        const auto overloaded = counter.GetTasksOverload().value;
-        const auto slow = counter.GetTasksOverloadSensor().value;
-        const auto fast = counter.GetTasksNoOverloadSensor().value;
+UTEST_P(CompletionHandoffTest, DirectHandoffReusesQueueOverloadDecision) {
+    auto& processor = engine::current_task::GetTaskProcessor();
+    engine::TaskProcessorSettings settings;
+    settings.wait_queue_overload.action = engine::TaskProcessorSettingsOverloadAction::kIgnore;
+    settings.wait_queue_overload.time_limit_us = std::chrono::hours{1};
+    settings.wait_queue_overload.sensor_time_limit_us = std::chrono::hours{1};
+    processor.SetSettings(settings, {});
+    const auto& counter = processor.GetTaskCounter();
+    const auto overloaded = counter.GetTasksOverload().value;
+    const auto slow = counter.GetTasksOverloadSensor().value;
+    const auto fast = counter.GetTasksNoOverloadSensor().value;
 
-        // The single worker dequeues the child and then resumes the parent directly.
-        auto child = engine::AsyncNoTracing([] {});
-        const auto now = std::chrono::steady_clock::now();
-        engine::impl::TaskContextAccessor::GetContextRef(child).SetQueueWaitTimepoint(now - std::chrono::hours{2});
-        engine::current_task::GetCurrentTaskContext().SetQueueWaitTimepoint(now);
-        child.Get();
+    // The single worker dequeues the child and then resumes the parent directly.
+    auto child = engine::AsyncNoTracing([] {});
+    const auto now = std::chrono::steady_clock::now();
+    engine::impl::TaskContextAccessor::GetContextRef(child).SetQueueWaitTimepoint(now - std::chrono::hours{2});
+    engine::current_task::GetCurrentTaskContext().SetQueueWaitTimepoint(now);
+    child.Get();
 
-        EXPECT_EQ(counter.GetTasksOverload().value, overloaded + 2);
-        EXPECT_EQ(counter.GetTasksOverloadSensor().value, slow + 1);
-        EXPECT_EQ(counter.GetTasksNoOverloadSensor().value, fast);
-    });
+    EXPECT_EQ(counter.GetTasksOverload().value, overloaded + 2);
+    EXPECT_EQ(counter.GetTasksOverloadSensor().value, slow + 1);
+    EXPECT_EQ(counter.GetTasksNoOverloadSensor().value, fast);
 }
 
 USERVER_NAMESPACE_END

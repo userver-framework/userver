@@ -1,6 +1,10 @@
 #pragma once
 
+#include <string>
+#include <unordered_set>
+
 #include <userver/formats/json/inline.hpp>
+#include <userver/formats/parse/common_containers.hpp>
 #include <userver/testsuite/testsuite_support.hpp>
 
 #include <testsuite/impl/actions/base.hpp>
@@ -33,7 +37,7 @@ public:
 
     formats::json::Value Perform(const formats::json::Value& request_body) const override {
         const auto task_names = request_body["names"].As<std::unordered_set<std::string>>();
-        testsuite_support_.GetPeriodicTaskControl().SuspendPeriodicTasks(task_names);
+        testsuite_support_.GetPeriodicTaskControl().SetSuspendedPeriodicTasks(task_names);
         return {};
     }
 

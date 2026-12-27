@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <userver/compiler/demangle.hpp>
+#include <userver/formats/json/impl/simdjson_parsing_scope.hpp>
 #include <userver/formats/json/parser/parser.hpp>
 #include <userver/formats/json/serialize.hpp>
 #include <userver/utils/assert.hpp>
@@ -16,6 +17,8 @@
 #define EXPECT_THROW_TEXT(code, exception_type, exc_text) UEXPECT_THROW_MSG(code, exception_type, exc_text)
 
 USERVER_NAMESPACE_BEGIN
+
+using formats::json::impl::ParsingBackend;
 namespace fjp = formats::json::parser;
 
 TEST(JsonStringParser, Int64) {
@@ -162,9 +165,9 @@ TEST(JsonStringParser, EmptyParserStack) {
 
 struct IntObject final {
     int64_t field{0};
-};
 
-bool operator==(const IntObject& lh, const IntObject& rh) { return lh.field == rh.field; }
+    bool operator==(const IntObject&) const = default;
+};
 
 class IntObjectParser final : public fjp::TypedParser<IntObject> {
 public:
@@ -434,6 +437,124 @@ TEST(JsonStringParser, JsonValueInvalid) {
         EXPECT_THROW((fjp::impl::ParseSingle(parser, input)), fjp::ParseError);
         EXPECT_EQ(fjp::impl::ParseSingle(parser, R"({"key":1})"), formats::json::FromString(R"({"key":1})"));
     }
+}
+
+TEST(JsonStringParser, SimdjsonNestedEvents) {
+    constexpr auto kInput = R"({"a\u0062":[null,true,false,-0,-9223372036854775808,18446744073709551615,56.411117000000004,"x\u0000y"],"empty":{}})";
+    using fjp::JsonValueParser;
+    using formats::json::Value;
+
+    const auto legacy_result = fjp::ParseToType<Value, JsonValueParser>(kInput);
+    const formats::json::impl::SimdjsonParsingScope simdjson_scope{ParsingBackend::kSimdjson};
+
+    EXPECT_EQ((fjp::ParseToType<Value, JsonValueParser>(kInput)), legacy_result);
+}
+
+TEST(JsonStringParser, SimdjsonCallbackParsesEmbeddedJson) {
+    class FirstElementParser final : public fjp::TypedParser<int> {
+        void String(std::string_view input) override { SetResult(formats::json::FromString(input)[0].As<int>()); }
+
+        std::string Expected() const override { return "string"; }
+
+        std::string GetPathItem() const override { return {}; }
+    };
+
+    const formats::json::impl::SimdjsonParsingScope simdjson_scope{ParsingBackend::kSimdjson};
+    FirstElementParser item;
+    fjp::ArrayParser<int, FirstElementParser> parser{item};
+
+    EXPECT_EQ(fjp::impl::ParseSingle(parser, R"(["[1,2,3]","[4,5,6]"])"), (std::vector{1, 4}));
+}
+
+TEST(JsonStringParser, DefaultBackendFollowsServiceExperiment) {
+    constexpr auto kInput = "\"\xff\"";
+    using fjp::JsonValueParser;
+    using formats::json::Value;
+
+    EXPECT_EQ((fjp::ParseToType<Value, JsonValueParser>(kInput)).As<std::string>(), "\xff");
+
+    const formats::json::impl::SimdjsonParsingScope simdjson_scope{ParsingBackend::kSimdjson};
+    EXPECT_THROW((fjp::ParseToType<Value, JsonValueParser>(kInput)), fjp::ParseError);
+}
+
+TEST(JsonStringParser, BackendIsFixedAtConstruction) {
+    constexpr std::string_view kInvalidUtf8 = "\"\xff\"";
+
+    fjp::StringParser legacy_parser;
+    fjp::ParserState legacy_state;
+    const formats::json::impl::SimdjsonParsingScope simdjson_scope{ParsingBackend::kSimdjson};
+    fjp::StringParser simdjson_parser;
+    fjp::ParserState simdjson_state;
+
+    legacy_state.PushParser(legacy_parser);
+    EXPECT_NO_THROW(legacy_state.ProcessInput(kInvalidUtf8));
+
+    const formats::json::impl::SimdjsonParsingScope legacy_scope{ParsingBackend::kRapidJson};
+    simdjson_state.PushParser(simdjson_parser);
+    EXPECT_THROW(simdjson_state.ProcessInput(kInvalidUtf8), fjp::ParseError);
+}
+
+TEST(JsonStringParser, SimdjsonRejectsMalformedDocuments) {
+    const formats::json::impl::SimdjsonParsingScope simdjson_scope{ParsingBackend::kSimdjson};
+    fjp::JsonValueParser parser;
+    constexpr std::string_view kInputs[] = {
+        R"({"a":[1,]})",
+        R"({"a":nullx})",
+        "[nullx]",
+        "[falsX]",
+        "falsX",
+        R"({} {})",
+        std::string_view{"{}\0x", 4},
+        "\"\xff\"",
+    };
+
+    for (const auto input : kInputs) {
+        SCOPED_TRACE(input);
+        EXPECT_THROW(fjp::impl::ParseSingle(parser, input), fjp::ParseError);
+    }
+}
+
+TEST(JsonStringParser, SimdjsonRootNumberWithTrailingWhitespace) {
+    const formats::json::impl::SimdjsonParsingScope scope{ParsingBackend::kSimdjson};
+    std::string input{"1.5"};
+    for (int i = 0; i < 275; ++i) {
+        input += " \t\r\n";
+    }
+
+    EXPECT_EQ((fjp::ParseToType<double, fjp::DoubleParser>(input)), 1.5);
+    EXPECT_THROW((fjp::ParseToType<double, fjp::DoubleParser>(input + '\v')), fjp::ParseError);
+    EXPECT_THROW((fjp::ParseToType<double, fjp::DoubleParser>(input + '2')), fjp::ParseError);
+}
+
+TEST(JsonStringParser, SimdjsonLongRootDecimal) {
+    const formats::json::impl::SimdjsonParsingScope scope{ParsingBackend::kSimdjson};
+    const auto decimal = "0.5" + std::string(1100, '0');
+
+    EXPECT_EQ((fjp::ParseToType<double, fjp::DoubleParser>(decimal)), 0.5);
+    EXPECT_EQ((fjp::ParseToType<double, fjp::DoubleParser>(" \t" + decimal + "\n")), 0.5);
+    EXPECT_EQ((fjp::ParseToType<double, fjp::DoubleParser>(decimal + "e1")), 5.0);
+    EXPECT_THROW((fjp::ParseToType<double, fjp::DoubleParser>(decimal + "e")), fjp::ParseError);
+    EXPECT_THROW((fjp::ParseToType<double, fjp::DoubleParser>(decimal + " 1")), fjp::ParseError);
+}
+
+TEST(JsonStringParser, SimdjsonUnclosedStringReportsUnknownPosition) {
+    const formats::json::impl::SimdjsonParsingScope scope{ParsingBackend::kSimdjson};
+    fjp::JsonValueParser parser;
+    UEXPECT_THROW_MSG(fjp::impl::ParseSingle(parser, R"([1,"unfinished)"), fjp::ParseError, "at unknown position");
+}
+
+TEST(JsonStringParser, SimdjsonEnforcesDepthLimit) {
+    const auto input =
+        std::string(formats::json::kDepthParseLimit + 1, '[') + "null" +
+        std::string(formats::json::kDepthParseLimit + 1, ']');
+
+    const formats::json::impl::SimdjsonParsingScope simdjson_scope{ParsingBackend::kSimdjson};
+    fjp::JsonValueParser parser;
+    UEXPECT_THROW_MSG(
+        fjp::impl::ParseSingle(parser, input),
+        fjp::ParseError,
+        fmt::format("Exceeded maximum allowed JSON depth of: {}", formats::json::kDepthParseLimit)
+    );
 }
 
 TEST(JsonStringParser, RawString) {

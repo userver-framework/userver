@@ -49,7 +49,10 @@ public:
 
         UASSERT(item != nullptr);
         buffer_[ToIndex(tail)].item.store(item, std::memory_order_relaxed);
-        tail_.store(tail + 1, std::memory_order_release);
+        // NotifyNewTask checks the coordinator's state after publishing the task. A worker registers as idle
+        // before its final Grab. Both atomics must share the same seq_cst order so the producer sees the idle
+        // worker or the worker sees the task.
+        tail_.store(tail + 1, std::memory_order_seq_cst);
         return true;
     }
 
@@ -74,7 +77,8 @@ public:
     std::size_t Grab(std::span<impl::TaskContext*> out_buffer) noexcept {
         while (true) {
             std::size_t head = head_.load(std::memory_order_acquire);
-            const std::size_t tail = tail_.load(std::memory_order_acquire);
+            // See TryPush for why the final steal before sleep needs seq_cst.
+            const std::size_t tail = tail_.load(std::memory_order_seq_cst);
 
             UASSERT(head <= tail);
 
