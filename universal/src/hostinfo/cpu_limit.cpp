@@ -30,13 +30,14 @@ std::optional<double> CpuLimitDeploy() {
     const std::string_view cpu_limit{cpu_limit_c_str};
     LOG_DEBUG() << "DEPLOY_VCPU_LIMIT='" << cpu_limit << "'";
 
-    try {
-        // Note: the division is precise for reasonably small integer values.
-        return utils::FromString<double>(cpu_limit) / 1000;
-    } catch (const std::exception& e) {
-        LOG_ERROR() << "Failed to parse DEPLOY_VCPU_LIMIT: " << e;
+    const auto parsed = utils::FromStringNoThrow<double>(cpu_limit);
+    if (!parsed) {
+        LOG_ERROR() << "Failed to parse DEPLOY_VCPU_LIMIT '" << cpu_limit << "': " << utils::ToString(parsed.error());
         return {};
     }
+
+    // Note: the division is precise for reasonably small integer values.
+    return *parsed / 1000;
 }
 
 std::optional<double> CpuLimitRtc() {
@@ -51,11 +52,12 @@ std::optional<double> CpuLimitRtc() {
     LOG_DEBUG() << "CPU_LIMIT='" << cpu_limit << "'";
 
     if (!cpu_limit.empty() && cpu_limit.back() == 'c') {
-        try {
-            return utils::FromString<double>(cpu_limit.substr(0, cpu_limit.size() - 1));
-        } catch (const std::exception& e) {
-            LOG_ERROR() << "Failed to parse CPU_LIMIT: " << e;
+        const auto value = cpu_limit.substr(0, cpu_limit.size() - 1);
+        const auto parsed = utils::FromStringNoThrow<double>(value);
+        if (parsed) {
+            return *parsed;
         }
+        LOG_ERROR() << "Failed to parse CPU_LIMIT '" << value << "': " << utils::ToString(parsed.error());
     }
     LOG_ERROR() << "CPU_LIMIT env is invalid (" << cpu_limit << "), ignoring it";
 

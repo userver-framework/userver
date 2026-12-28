@@ -3,6 +3,7 @@
 #include <userver/formats/json/serialize.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/storages/redis/reply.hpp>
+#include <userver/utils/algo.hpp>
 #include <userver/utils/from_string.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -54,14 +55,23 @@ Point ParsePointArray(const redis::ReplyData& elem, const std::string& request_d
             ReplyData::TypeToString(ReplyData::Type::kString) + "], got: " + elem.ToDebugString()
         );
     }
-    try {
-        return {utils::FromString<double>(array[0].GetString()), utils::FromString<double>(array[1].GetString())};
-    } catch (const std::exception& exc) {
-        throw ParseReplyException(
-            "Unexpected reply to '" + request_description + "'. Parse sub_elements " + elem.ToDebugString() +
-            " made error: " + exc.what()
-        );
-    }
+    const auto parse_coordinate = [&](const std::string& value) {
+        const auto parsed = utils::FromStringNoThrow<double>(value);
+        if (!parsed) {
+            throw ParseReplyException(utils::StrCat(
+                "Unexpected reply to '",
+                request_description,
+                "'. Parse sub_elements ",
+                elem.ToDebugString(),
+                " made error converting '",
+                value,
+                "': ",
+                utils::ToString(parsed.error())
+            ));
+        }
+        return *parsed;
+    };
+    return {parse_coordinate(array[0].GetString()), parse_coordinate(array[1].GetString())};
 }
 
 }  // namespace
@@ -161,23 +171,21 @@ ParseReplyDataArray(ReplyData&& array_data, const std::string& request_descripti
     for (auto elem : key_values) {
         auto& member_elem = elem.Key();
         const auto& score_elem = elem.Value();
-        double score = NAN;
-        try {
-            score = utils::FromString<double>(score_elem);
-        } catch (const std::exception& ex) {
-            throw ParseReplyException(
-                std::string("Can't parse response to '")
-                    .append(request_description)
-                    .append("' request: can't parse score from '")
-                    .append(score_elem)
-                    .append("' array=")
-                    .append(array_data.ToDebugString())
-                    .append(": ")
-                    .append(ex.what())
-            );
+        const auto score = utils::FromStringNoThrow<double>(score_elem);
+        if (!score) {
+            throw ParseReplyException(utils::StrCat(
+                "Can't parse response to '",
+                request_description,
+                "' request: can't parse score from '",
+                score_elem,
+                "' array=",
+                array_data.ToDebugString(),
+                ": ",
+                utils::ToString(score.error())
+            ));
         }
 
-        result.emplace_back(std::move(member_elem), score);
+        result.emplace_back(std::move(member_elem), *score);
     }
     return result;
 }
@@ -213,14 +221,19 @@ std::vector<GeoPoint> ParseReplyDataArray(ReplyData&& array_data, [[maybe_unused
                 if (sub_elem.IsInt()) {
                     geo_point.hash = sub_elem.GetInt();
                 } else if (sub_elem.IsString()) {
-                    try {
-                        geo_point.dist = utils::FromString<double>(sub_elem.GetString());
-                    } catch (const std::exception& exc) {
-                        throw ParseReplyException(
-                            "Unexpected reply to '" + request_description + "'. Parse sub_elem '" +
-                            sub_elem.ToDebugString() + "' made error: " + exc.what()
-                        );
+                    const auto& value = sub_elem.GetString();
+                    const auto parsed = utils::FromStringNoThrow<double>(value);
+                    if (!parsed) {
+                        throw ParseReplyException(utils::StrCat(
+                            "Unexpected reply to '",
+                            request_description,
+                            "'. Parse sub_elem '",
+                            sub_elem.ToDebugString(),
+                            "' made error: ",
+                            utils::ToString(parsed.error())
+                        ));
                     }
+                    geo_point.dist = *parsed;
                 } else if (sub_elem.IsArray()) {
                     geo_point.point = ParsePointArray(sub_elem, request_description);
                 } else {
@@ -270,14 +283,19 @@ std::string Parse(ReplyData&& reply_data, const std::string& request_description
 
 double Parse(ReplyData&& reply_data, const std::string& request_description, To<double>) {
     reply_data.ExpectString(request_description);
-    try {
-        return utils::FromString<double>(reply_data.GetString());
-    } catch (const std::exception& ex) {
-        throw ParseReplyException(
-            "Can't parse value from reply to '" + request_description + "' request (" + reply_data.ToDebugString() +
-            "): " + ex.what()
-        );
+    const auto& value = reply_data.GetString();
+    const auto parsed = utils::FromStringNoThrow<double>(value);
+    if (!parsed) {
+        throw ParseReplyException(utils::StrCat(
+            "Can't parse value from reply to '",
+            request_description,
+            "' request (",
+            reply_data.ToDebugString(),
+            "): ",
+            utils::ToString(parsed.error())
+        ));
     }
+    return *parsed;
 }
 
 size_t Parse(ReplyData&& reply_data, const std::string& request_description, To<size_t>) {

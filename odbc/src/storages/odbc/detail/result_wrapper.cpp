@@ -6,6 +6,7 @@
 
 #include <fmt/format.h>
 
+#include <userver/compiler/demangle.hpp>
 #include <userver/storages/odbc/exception.hpp>
 #include <userver/utils/from_string.hpp>
 #include <userver/utils/str_icase.hpp>
@@ -77,17 +78,18 @@ const T& ExpectMaterializedValue(
 
 template <typename T>
 T ParseNumber(const std::string& value, std::size_t row, std::size_t col) {
-    try {
-        return utils::FromString<T>(value);
-    } catch (const utils::FromStringException& ex) {
+    const auto parsed = utils::FromStringNoThrow<T>(value);
+    if (!parsed) {
         throw ResultSetError(fmt::format(
-            "Cannot convert field at row {}, column {} with value '{}' to the requested type: {}",
+            "Cannot convert field at row {}, column {} with value '{}' to the requested type ({}): {}",
             row,
             col,
             value,
-            ex.what()
+            compiler::GetTypeName(typeid(T)),
+            utils::ToString(parsed.error())
         ));
     }
+    return *parsed;
 }
 
 }  // namespace
