@@ -37,14 +37,37 @@ definitions:
                 items:
                     $ref: '#/definitions/Substrategy'
 
-    NullableSubstrategy:
+    ClosedNullable:
+        type: string
+        enum: [order, shipment]
+        nullable: true
+
+    OpenNullable:
         type: string
         enum: [order, shipment]
         x-usrv-open-enum: true
         nullable: true
 
-    NullableSubstrategyAlias:
-        $ref: '#/definitions/NullableSubstrategy'
+    ClosedPresence:
+        type: object
+        additionalProperties: false
+        required: [kind, nullable]
+        properties:
+            kind:
+                $ref: '#/definitions/ClosedNullable'
+            nullable:
+                type: string
+                enum: [order, shipment]
+                nullable: true
+            optional:
+                $ref: '#/definitions/DisabledOpenEnum'
+            indirect:
+                $ref: '#/definitions/ClosedNullable'
+                x-usrv-cpp-indirect: true
+            defaulted:
+                type: string
+                enum: [order, shipment]
+                default: order
 
     OpenPresence:
         type: object
@@ -52,27 +75,34 @@ definitions:
         required: [kind, nullable]
         properties:
             kind:
-                $ref: '#/definitions/Substrategy'
+                $ref: '#/definitions/OpenNullable'
             nullable:
-                $ref: '#/definitions/NullableSubstrategyAlias'
-            optional:
-                $ref: '#/definitions/Substrategy'
-            optional_nullable:
-                $ref: '#/definitions/NullableSubstrategy'
-            indirect:
-                $ref: '#/definitions/NullableSubstrategy'
-                x-usrv-cpp-indirect: true
-            nullable_defaulted:
                 type: string
                 enum: [order, shipment]
                 x-usrv-open-enum: true
                 nullable: true
-                default: order
+            optional:
+                $ref: '#/definitions/Substrategy'
+            indirect:
+                $ref: '#/definitions/OpenNullable'
+                x-usrv-cpp-indirect: true
             defaulted:
                 type: string
                 enum: [order, shipment, "order\u0000part", "\u0001"]
                 x-usrv-open-enum: true
                 default: "future\u0000default"
+
+    OpenNullableDefault:
+        type: object
+        additionalProperties: false
+        required: [kind]
+        properties:
+            kind:
+                type: string
+                enum: [order, shipment]
+                x-usrv-open-enum: true
+                nullable: true
+                default: order
 
     OpenCustomEvent:
         type: object

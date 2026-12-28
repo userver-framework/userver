@@ -48,8 +48,9 @@ bool MayParseAs(
         !USERVER_NAMESPACE::formats::parse::MayParseAs<::ns::Enum::With_Fallback>(field_value)) {
         return false;
     }
-    if (const auto field = value["open_value"];
-        !field.IsMissing() && !field.IsString()) {
+    if (const auto field_value = value["open_value"];
+        !field_value.IsMissing() && !field_value.IsNull() &&
+        !USERVER_NAMESPACE::formats::parse::MayParseAs<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value_Known>>>(field_value)) {
         return false;
     }
     for (auto it = value.begin(), end = value.end(); it != end; ++it) {

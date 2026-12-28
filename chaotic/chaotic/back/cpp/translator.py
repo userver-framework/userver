@@ -268,8 +268,6 @@ class Generator:
                 orig_cpp_type = self._state.external_types[schema]
 
             ref_.orig_cpp_type = orig_cpp_type
-            if isinstance(orig_cpp_type, cpp_types.CppOpenEnum):
-                ref_.nullable = orig_cpp_type.nullable
             ref_.indirect = ref_.json_schema.indirect
             ref_.self_ref = ref_.json_schema.self_ref
             ref_.cpp_name = name
@@ -646,7 +644,7 @@ class Generator:
         type_ = self._generate_type(name, schema)
         nullable = type_.nullable
 
-        if nullable and not required and not isinstance(type_, cpp_types.CppOpenEnum):
+        if nullable and not required:
             self._raise(
                 schema,
                 msg='optional nullable fields are not supported',

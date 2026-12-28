@@ -2,6 +2,7 @@
 #include <schemas/open_enum_sax_parsers.hpp>
 
 #include <exception>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -100,29 +101,6 @@ TEST(OpenEnum, UniqueAndHashedArrayItems) {
     EXPECT_THROW(CallSaxParser<ns::OpenCollections>(duplicate), std::exception);
 }
 
-TEST(OpenEnum, NullableDefaultRoundTrip) {
-    using T = ns::OpenPresence;
-    for (const auto* raw :
-         {R"({"kind":"order","nullable":null})", R"({"kind":"order","nullable":null,"nullable_defaulted":null})"})
-    {
-        const auto json = formats::json::FromString(raw);
-        const auto value = json.As<T>();
-        EXPECT_EQ(value, CallSaxParser<T>(raw));
-        const auto output = TestDomSerializer(value);
-        EXPECT_EQ(output, TestWriteToStream(value));
-        ASSERT_TRUE(output.HasMember("nullable_defaulted"));
-        if (json.HasMember("nullable_defaulted")) {
-            EXPECT_FALSE(value.nullable_defaulted);
-            EXPECT_TRUE(output["nullable_defaulted"].IsNull());
-        } else {
-            ASSERT_TRUE(value.nullable_defaulted);
-            EXPECT_EQ(value.nullable_defaulted->RawView(), "order");
-            EXPECT_EQ(output["nullable_defaulted"].As<std::string>(), "order");
-        }
-        EXPECT_EQ(output.As<T>(), value);
-    }
-}
-
 TEST(OpenEnum, RawStringOwnership) {
     static_assert(std::is_nothrow_constructible_v<ns::Substrategy, std::string>);
     ns::Substrategy value{std::string{"future_value"}};
@@ -147,7 +125,7 @@ TEST(OpenEnum, CustomStringType) {
     const auto event = null.As<ns::OpenCustomEvent>();
     EXPECT_FALSE(event.value);
     EXPECT_EQ(CallSaxParser<ns::OpenCustomEvent>(ToString(null)), event);
-    EXPECT_EQ(TestWriteToStream(event), null);
+    EXPECT_FALSE(TestWriteToStream(event).HasMember("value"));
 }
 
 TEST(OpenEnum, ReferencedValuesInArray) {
@@ -167,14 +145,74 @@ TEST(OpenEnum, CustomStringDefault) {
     EXPECT_EQ(CallSaxParser<ns::OpenCustomDefault>(R"({"value":"future"})").value.s, "future");
 }
 
-TEST(OpenEnum, NullableIndirectReference) {
+TEST(OpenEnum, MissingAndNullMatchClosedEnums) {
+    for (const auto* raw :
+         {R"({"kind":"order","defaulted":"order"})",
+          R"({"kind":"order","nullable":null,"optional":null,"defaulted":"order"})"})
+    {
+        SCOPED_TRACE(raw);
+        const auto json = formats::json::FromString(raw);
+        const auto closed = json.As<ns::ClosedPresence>();
+        EXPECT_EQ(CallSaxParser<ns::ClosedPresence>(raw), closed);
+        EXPECT_TRUE(formats::parse::MayParseAs<ns::OpenPresence>(json));
+        const auto open = json.As<ns::OpenPresence>();
+        EXPECT_EQ(CallSaxParser<ns::OpenPresence>(raw), open);
+        EXPECT_EQ(TestDomSerializer(open), TestDomSerializer(closed));
+        EXPECT_EQ(TestWriteToStream(open), TestWriteToStream(closed));
+        EXPECT_FALSE(open.optional);
+        EXPECT_FALSE(open.nullable);
+    }
+}
+
+TEST(OpenEnum, RequiredRefMatchesClosedEnums) {
+    for (const auto* raw : {R"({})", R"({"kind":null})"}) {
+        SCOPED_TRACE(raw);
+        const auto json = formats::json::FromString(raw);
+        EXPECT_FALSE(formats::parse::MayParseAs<ns::ClosedPresence>(json));
+        EXPECT_FALSE(formats::parse::MayParseAs<ns::OpenPresence>(json));
+        EXPECT_THROW(json.As<ns::ClosedPresence>(), std::exception);
+        EXPECT_THROW(json.As<ns::OpenPresence>(), std::exception);
+        EXPECT_THROW(CallSaxParser<ns::ClosedPresence>(raw), std::exception);
+        EXPECT_THROW(CallSaxParser<ns::OpenPresence>(raw), std::exception);
+    }
+}
+
+TEST(OpenEnum, NullableDefaultAppliesOnlyToMissingField) {
+    using T = ns::OpenNullableDefault;
+    using Kind = utils::OpenEnum<T::Kind_Known>;
+    const auto check = [](std::string_view raw, const std::optional<Kind>& expected) {
+        SCOPED_TRACE(raw);
+        EXPECT_EQ(formats::json::FromString(raw).As<T>().kind, expected);
+        EXPECT_EQ(CallSaxParser<T>(raw).kind, expected);
+    };
+
+    check("{}", Kind::Known::kOrder);
+    check(R"({"kind":null})", std::nullopt);
+    check(R"({"kind":"future"})", Kind{"future"});
+}
+
+TEST(OpenEnum, NullWithDefaultMatchesClosedEnums) {
+    constexpr auto raw = R"({"kind":"order","defaulted":null})";
+    const auto json = formats::json::FromString(raw);
+    const auto closed = json.As<ns::ClosedPresence>();
+    const auto open = json.As<ns::OpenPresence>();
+    EXPECT_TRUE(formats::parse::MayParseAs<ns::OpenPresence>(json));
+    EXPECT_EQ(open.defaulted, ns::OpenPresence{}.defaulted);
+    EXPECT_EQ(closed.defaulted, ns::ClosedPresence{}.defaulted);
+    EXPECT_THROW(CallSaxParser<ns::ClosedPresence>(raw), std::exception);
+    EXPECT_THROW(CallSaxParser<ns::OpenPresence>(raw), std::exception);
+}
+
+TEST(OpenEnum, IndirectReference) {
     using T = ns::OpenPresence;
     constexpr auto raw = R"({"kind":"order","nullable":null,"indirect":"future"})";
     const auto value = CallSaxParser<T>(raw);
     ASSERT_TRUE(value.indirect);
     EXPECT_EQ((**value.indirect).RawView(), "future");
     EXPECT_EQ(value, formats::json::FromString(raw).As<T>());
-    EXPECT_FALSE(CallSaxParser<T>(R"({"kind":"order","nullable":null,"indirect":null})").indirect);
+    constexpr auto null = R"({"kind":"order","indirect":null})";
+    EXPECT_THROW(CallSaxParser<ns::ClosedPresence>(null), std::exception);
+    EXPECT_THROW(CallSaxParser<T>(null), std::exception);
 }
 
 TEST(OpenEnum, FieldPresence) {
@@ -189,12 +227,9 @@ TEST(OpenEnum, FieldPresence) {
         EXPECT_EQ(fmt::format("{}", *declared.TryKnown()), raw);
     }
     for (const auto* input :
-         {R"({"nullable":null})",
-          R"({"kind":"order"})",
-          R"({"kind":null,"nullable":null})",
-          R"({"kind":"order","nullable":42})",
-          R"({"kind":"order","nullable":null,"optional":null})",
-          R"({"kind":"order","nullable":null,"defaulted":null})"})
+         {R"({"kind":"order","nullable":42})",
+          R"({"kind":"order","nullable":null,"optional":false})",
+          R"({"kind":"order","nullable":null,"defaulted":[]})"})
     {
         const auto json = formats::json::FromString(input);
         EXPECT_FALSE(formats::parse::MayParseAs<T>(json)) << input;
@@ -202,9 +237,9 @@ TEST(OpenEnum, FieldPresence) {
         EXPECT_THROW(CallSaxParser<T>(input), std::exception) << input;
     }
     for (const auto* input :
-         {R"({"kind":"future_value","nullable":null})",
-          R"({"kind":"order","nullable":"","optional":"новое","optional_nullable":null})",
-          R"({"kind":"order","nullable":"новое","optional_nullable":"future_value"})"})
+         {R"({"kind":"future_value","nullable":"order"})",
+          R"({"kind":"order","nullable":"","optional":"новое"})",
+          R"({"kind":"order","nullable":"новое","optional":"future_value"})"})
     {
         const auto json = formats::json::FromString(input);
         EXPECT_TRUE(formats::parse::MayParseAs<T>(json));

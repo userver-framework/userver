@@ -34,7 +34,8 @@
             {% set ns.requires_newlines = true %}
             {% if field.default_getter %}
             static {{ field.cpp_field_type() }} {{ field.default_getter }}();
-            {% else %}
+            {% endif %}
+            {% if not field.default_getter or (field.required and field.is_open_enum()) %}
             static constexpr auto kFieldDefault{{ field.cpp_field_name() }} = {{ field.get_default_raw() }};
             {% endif %}
         {% endfor %}

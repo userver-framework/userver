@@ -253,8 +253,10 @@ recognize the value. Use @ref utils::OpenEnum::RawView to borrow the original st
 @snippet chaotic/integration_tests/tests/render/open_enum.cpp open enum parse
 
 The flag applies to a non-empty string `enum`, both inline and through `$ref`.
-`required` still controls whether the field may be omitted, and `nullable`
-controls whether it may contain `null`. Use `x-usrv-cpp-type` (alias
+Open and ordinary enums follow the same rules for missing fields, explicit
+`null` values and serialization.
+
+Use `x-usrv-cpp-type` (alias
 `x-taxi-cpp-type`) to supply a custom C++ type with the usual string conversions.
 Chaotic rejects combinations with an enabled fallback, `format`, `minLength`, `maxLength`, or
 `pattern`. When both open-enum and fallback modes are disabled, the enum is

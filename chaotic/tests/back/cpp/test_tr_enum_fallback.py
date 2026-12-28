@@ -109,6 +109,13 @@ def test_open_enum_on_other_types_is_rejected(simple_gen, type_):
         simple_gen({'type': type_, 'x-usrv-open-enum': True})
 
 
+@pytest.mark.parametrize('enabled', [False, True])
+def test_optional_nullable_enum(simple_gen, enabled):
+    field = {'type': 'string', 'enum': ['order'], 'nullable': True, 'x-usrv-open-enum': enabled}
+    with pytest.raises(translator.TranslatorError, match='optional nullable fields are not supported'):
+        simple_gen({'type': 'object', 'properties': {'kind': field}})
+
+
 def test_open_enum_aliases(simple_gen):
     schema = {'type': 'string', 'enum': ['order']}
     current = simple_gen({**schema, 'x-usrv-open-enum': True})['::type']

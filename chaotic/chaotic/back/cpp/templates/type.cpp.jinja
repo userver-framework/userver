@@ -56,30 +56,20 @@
                 return false;
             }
           {% for fname, field in type.fields.items() %}
-            {% set enum_type = field.enum_type() %}
-            {% if field.is_open_enum() %}
-              {% if field.required %}
-            if (!value.HasMember("{{ fname }}")) {
-                return false;
-            }
-              {% endif %}
-            if (const auto field = value["{{ fname }}"];
-                !field.IsMissing() && {{ '!field.IsNull() && ' if field.schema.nullable else '' }}!field.IsString()) {
-                return false;
-            }
-            {% elif field.is_required_to_parse() %}
+            {% set enum_type = field.enum_parse_type() %}
+            {% if field.is_required_to_parse() %}
             if (!value.HasMember("{{ fname }}")) {
                 return false;
             }
               {% if enum_type %}
-            if (!{{ userver }}::formats::parse::MayParseAs<{{ enum_type.cpp_global_name() }}>(value["{{ fname }}"])) {
+            if (!{{ userver }}::formats::parse::MayParseAs<{{ enum_type }}>(value["{{ fname }}"])) {
                 return false;
             }
               {% endif %}
             {% elif enum_type %}
             if (const auto field_value = value["{{ fname }}"];
                 !field_value.IsMissing() && !field_value.IsNull() &&
-                !{{ userver }}::formats::parse::MayParseAs<{{ enum_type.cpp_global_name() }}>(field_value)) {
+                !{{ userver }}::formats::parse::MayParseAs<{{ enum_type }}>(field_value)) {
                 return false;
             }
             {% endif %}
@@ -207,7 +197,7 @@
         {% for field in type.fields.values() if field.default_getter %}
         {{ field.cpp_field_type() }} {{ shortest_cpp_name(type) }}::{{ field.default_getter }}() {
           {% if field.is_open_enum() %}
-            return {{ field.get_default() or 'std::nullopt' }};
+            return {{ field.get_default() }};
           {% else %}
             return {{ field.array_default_expr() }};
           {% endif %}
@@ -238,9 +228,7 @@
         {% if field.is_optional() %}
             if (value.{{ field.cpp_field_name() }}) {
                 {{ _generate_cpp_struct_property_serializer(type, fname, field, '*value.' + field.cpp_field_name()) }}
-            }{% if field.must_serialize_null() %} else {
-                vb["{{ fname }}"] = nullptr;
-            }{% endif +%}
+            }
         {% else %}
             {{ _generate_cpp_struct_property_serializer(type, fname, field, 'value.' + field.cpp_field_name()) }}
         {% endif %}

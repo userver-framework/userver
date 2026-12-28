@@ -785,7 +785,7 @@ class CppStructField:
 
     def needs_default_getter(self) -> bool:
         if self.is_open_enum():
-            return not self.required and (self.schema.nullable or self._default() is not None)
+            return (not self.required or self.schema.nullable) and self._default() is not None
         return self.has_array_default()
 
     def array_default_expr(self) -> str:
@@ -869,9 +869,6 @@ class CppStructField:
     def is_open_enum(self) -> bool:
         return isinstance(self.schema.resolved(), CppOpenEnum)
 
-    def must_serialize_null(self) -> bool:
-        return self.is_open_enum() and self.schema.nullable and (self.required or self._default() is not None)
-
     def is_optional(self) -> bool:
         if self.schema.nullable and self.is_open_enum():
             return True
@@ -888,11 +885,13 @@ class CppStructField:
             (CppPrimitiveType, CppStringWithFormat, CppIntEnum, CppStringEnum, CppStruct, CppArray),
         )
 
-    def enum_type(self) -> CppType | None:
-        """The enum type of this property, or None if the property is not an enum."""
+    def enum_parse_type(self) -> str | None:
+        """Type used to check a present enum value with MayParseAs."""
         schema = self.schema.resolved()
         if isinstance(schema, (CppIntEnum, CppStringEnum)):
-            return schema
+            return schema.cpp_global_name()
+        if isinstance(schema, CppOpenEnum):
+            return schema.parser_type('', '')
         return None
 
     def cpp_field_name(self) -> str:
@@ -918,11 +917,15 @@ class CppStructField:
         name = self.cpp_field_name()
         nullable = self.schema.nullable
 
-        if nullable and self.is_open_enum():
-            type_ = f'std::optional<{type_}>'
-            nullable = False
-
-        if self.required:
+        # Only native enums get a nullable SAX parser for Optional<Primitive<Enum>>.
+        indirect = isinstance(self.schema, CppRef) and self.schema.indirect
+        if self.is_open_enum() and self.is_optional() and not indirect:
+            type_ = self.cpp_field_parse_type()
+            if self.default_getter:
+                mode = f'{ch}::DefaultedLazy<{type_}, {object_type}::{self.default_getter}>'
+            else:
+                mode = f'{ch}::Defaulted<{type_}, std::nullopt_t, std::nullopt>'
+        elif self.required:
             if nullable:
                 mode = f'{ch}::Optional<{type_}>'
             else:

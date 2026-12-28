@@ -98,10 +98,9 @@ Enum Parse(
         .with_fallback = value["with_fallback"].template As<
             std::optional<USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::With_Fallback>>
         >(),
-        .open_value = USERVER_NAMESPACE::chaotic::ParseObjectField<
-            USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value_Known>>, std::optional<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value_Known>>,
-            false, false
-        >(value["open_value"]),
+        .open_value = value["open_value"].template As<
+            std::optional<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value_Known>>>
+        >(),
     };
 
     USERVER_NAMESPACE::chaotic::ValidateNoAdditionalProperties(
