@@ -13,6 +13,7 @@ T ParseWithUniversalApi(std::string_view input) {
 }  // namespace
 
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -26,6 +27,7 @@ T ParseWithUniversalApi(std::string_view input) {
 #include <userver/chaotic/exception.hpp>
 #include <userver/chaotic/io/my/recursive_array_item.hpp>
 #include <userver/chaotic/oneof_with_discriminator.hpp>
+#include <userver/formats/json/parser/exception.hpp>
 #include <userver/formats/json/serialize.hpp>
 #include <userver/formats/json/value_builder.hpp>
 #include <userver/formats/parse/to.hpp>
@@ -285,6 +287,18 @@ TEST(Simple, ObjectWithRefType) {
         chaotic::Error<formats::json::Value>,
         "Error at path 'integer': Invalid value, minimum=1, given=0"
     );
+}
+
+TEST(Simple, SaxErrorPathIncludesNestedField) {
+    for (const auto* input : {R"({"object":{"integer":1}})", R"({"object":{"int3":"wrong"}})"}) {
+        SCOPED_TRACE(input);
+        try {
+            FromJsonString(input, formats::parse::To<ns::ObjectWithRef>{});
+            FAIL() << "Expected a parse error";
+        } catch (const formats::json::parser::ParseError& error) {
+            EXPECT_EQ(error.GetPath(), "object.int3");
+        }
+    }
 }
 
 TEST(Simple, ObjectTypes) {

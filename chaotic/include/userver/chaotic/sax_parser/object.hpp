@@ -2,6 +2,7 @@
 
 #include <array>
 #include <optional>
+#include <string>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -241,21 +242,22 @@ public:
         );
     }
 
-    void ValidateSeen() { ValidateSeen(std::make_index_sequence<Count>()); }
+    void ValidateSeen(std::string& missing_key) { ValidateSeen(missing_key, std::make_index_sequence<Count>()); }
 
     template <std::size_t... Idx>
-    void ValidateSeen(std::index_sequence<Idx...>) {
+    void ValidateSeen(std::string& missing_key, std::index_sequence<Idx...>) {
         // An ugly way to get `Idx` in pack expansion
-        (DoValidateSeen<Idx, Field>(), ...);
+        (DoValidateSeen<Idx, Field>(missing_key), ...);
     }
 
     template <std::size_t Idx, typename FieldType>
-    void DoValidateSeen() {
+    void DoValidateSeen(std::string& missing_key) {
         using ModeDescriptorType = typename FieldType::ModeDescriptorType;
 
         if constexpr (meta::IsInstantiationOf<ModeDescriptorType, Required>) {
             static_assert(Idx < Count);
             if (!storage_.seen[Idx]) {
+                missing_key = FieldType::Name;
                 throw formats::json::parser::InternalParseError(
                     fmt::format("missing required field '{}'", FieldType::Name)
                 );
@@ -330,7 +332,7 @@ public:
         UnknownFieldsParser<Unknown>::Key(key, compiler::GetTypeName<typename Storage::ResultType>());
     }
 
-    void ValidateSeen() {}
+    void ValidateSeen(std::string&) {}
 };
 
 template <typename StructType, typename Unknown, typename... Fields>
@@ -369,10 +371,8 @@ public:
                 this->Throw("}");
 
             case State::kInside:
-                // If an exception is thrown below, we must not set .old_key
                 key_.clear();
-
-                field_subparser_.ValidateSeen();
+                field_subparser_.ValidateSeen(key_);
                 auto result = storage_.Extract();
                 field_subparser_.SetExtra(result);
                 this->SetResult(std::move(result));

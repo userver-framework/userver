@@ -5,11 +5,9 @@
 /// @ingroup userver_universal
 
 #include <cstddef>
-#include <string>
 #include <string_view>
 
-#include <fmt/format.h>
-
+#include <userver/compiler/impl/lifetime.hpp>
 #include <userver/formats/json/exception.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -30,14 +28,11 @@ public:
 
 class ParseError : public BaseError {
 public:
-    /// The parser reported an error before a byte position was available.
-    ParseError(std::string_view path, std::string_view what)
-        : BaseError(fmt::format("Parse error at unknown position, path '{}': {}", path, what))
-    {}
+    /// @brief Creates a parsing error when the input offset is unavailable.
+    ParseError(std::string_view path, std::string_view what);
 
-    ParseError(std::size_t pos, std::string_view path, std::string what)
-        : BaseError(fmt::format("Parse error at pos {}, path '{}': {}", pos, path, what))
-    {}
+    /// @brief Creates a parsing error for the specified input offset and path.
+    ParseError(std::size_t pos, std::string_view path, std::string_view what);
 
     ParseError(const ParseError&) = default;
     ParseError(ParseError&&) = default;
@@ -45,6 +40,13 @@ public:
     ParseError& operator=(ParseError&&) = default;
 
     ~ParseError() override;
+
+    /// @brief Returns the parser path, or `/` for the document root.
+    std::string_view GetPath() const noexcept USERVER_IMPL_LIFETIME_BOUND;
+
+private:
+    std::size_t path_offset_;
+    std::size_t path_size_;
 };
 
 class InternalParseError : public BaseError {

@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <userver/compiler/demangle.hpp>
@@ -20,6 +21,23 @@ USERVER_NAMESPACE_BEGIN
 
 using formats::json::impl::ParsingBackend;
 namespace fjp = formats::json::parser;
+
+TEST(JsonStringParser, ErrorPathSurvivesCopyAndMove) {
+    static constexpr std::string_view kPath = "user.description':with quotes";
+    const auto error = [] {
+        const fjp::ParseError original(12345, kPath, "invalid field");
+        auto copy = original;
+        return fjp::ParseError(std::move(copy));
+    }();
+
+    EXPECT_EQ(error.GetPath(), kPath);
+}
+
+TEST(JsonStringParser, RootErrorHasSlashPath) {
+    const fjp::ParseError error(0, "", "invalid document");
+    EXPECT_EQ(error.GetPath(), "/");
+    EXPECT_EQ(error.GetMessage(), "Parse error at pos 0, path '': invalid document");
+}
 
 TEST(JsonStringParser, Int64) {
     const std::string input{"12345"};
