@@ -3317,6 +3317,7 @@
   "libraries/kv-cache/CMakeLists.txt":"taxi/uservices/userver/libraries/kv-cache/CMakeLists.txt",
   "libraries/kv-cache/include/userver/kv-cache/base_cache.hpp":"taxi/uservices/userver/libraries/kv-cache/include/userver/kv-cache/base_cache.hpp",
   "libraries/kv-cache/include/userver/kv-cache/file_cache.hpp":"taxi/uservices/userver/libraries/kv-cache/include/userver/kv-cache/file_cache.hpp",
+  "libraries/kv-cache/src/file_cache.cpp":"taxi/uservices/userver/libraries/kv-cache/src/file_cache.cpp",
   "libraries/multi-index-lru/CMakeLists.txt":"taxi/uservices/userver/libraries/multi-index-lru/CMakeLists.txt",
   "libraries/multi-index-lru/include/userver/multi-index-lru/container.hpp":"taxi/uservices/userver/libraries/multi-index-lru/include/userver/multi-index-lru/container.hpp",
   "libraries/multi-index-lru/include/userver/multi-index-lru/expirable_container.hpp":"taxi/uservices/userver/libraries/multi-index-lru/include/userver/multi-index-lru/expirable_container.hpp",

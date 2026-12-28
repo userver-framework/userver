@@ -20,8 +20,6 @@ liburing
 libunwind
 libnghttp2
 librdkafka
-makepkg|libbacktrace-git
-makepkg|boost-stacktrace-backtrace
 makepkg|cctz
 makepkg|clang-format-static-bin
 mariadb-libs

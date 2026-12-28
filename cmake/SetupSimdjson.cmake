@@ -21,6 +21,6 @@ cpmaddpackage(
     VERSION 5.4.1
     URL https://github.com/simdjson/simdjson/archive/v5.4.1.tar.gz URL_HASH
         SHA256=69441a278d01f834d3af21b6298ed7943afebfd04053b3830d584b2c4149f646
-    SYSTEM
+    SYSTEM YES
     OPTIONS "SIMDJSON_INSTALL ${USERVER_INSTALL}" "SIMDJSON_SINGLEHEADER ON"
 )
