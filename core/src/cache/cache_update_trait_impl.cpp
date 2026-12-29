@@ -1,5 +1,8 @@
 #include <cache/cache_update_trait_impl.hpp>
 
+#include <string_view>
+#include <utility>
+
 #include <fmt/format.h>
 
 #include <userver/alerts/source.hpp>
@@ -384,12 +387,18 @@ void CacheUpdateTrait::Impl::DoUpdate(UpdateType update_type, const Config& conf
     tracing::Span::CurrentSpan().AddTag("update_type", std::string{update_type_str});
     tracing::Span::CurrentSpan().AddTag("cache_name", name_);
 
+    // UpdateStatisticsScope counts the current attempt in its constructor.
+    const bool is_first_update =
+        statistics_.full_update.update_attempt_count.Load().value == 0 &&
+        statistics_.incremental_update.update_attempt_count.Load().value == 0;
     UpdateStatisticsScope stats(utils::impl::InternalTag{}, statistics_, update_type);
-    LOG_INFO() << "Updating cache update_type=" << update_type_str << " name=" << name_;
+    const bool log_at_info = is_first_update || failed_updates_counter_ != 0;
+    const auto log_level = log_at_info ? logging::Level::kInfo : logging::Level::kDebug;
+    LOG(log_level) << "Updating cache update_type=" << update_type_str << " name=" << name_;
 
     try {
         customized_trait_.Update(update_type, last_update_, now, stats);
-        CheckUpdateState(stats.GetState(utils::impl::InternalTag{}), update_type_str);
+        CheckUpdateState(stats.GetState(utils::impl::InternalTag{}), update_type_str, log_level);
         tracing::Span::CurrentSpan().AddTag("documents_count", statistics_.documents_current_count);
     } catch (const std::exception& e) {
         OnUpdateFailure(config);
@@ -415,7 +424,13 @@ void CacheUpdateTrait::Impl::DoUpdate(UpdateType update_type, const Config& conf
     }
 }
 
-void CacheUpdateTrait::Impl::CheckUpdateState(impl::UpdateState update_state, std::string_view update_type_str) {
+void CacheUpdateTrait::Impl::CheckUpdateState(
+    impl::UpdateState update_state,
+    std::string_view update_type_str,
+    logging::Level log_level
+) {
+    std::string_view message;
+
     switch (update_state) {
         case impl::UpdateState::kNotFinished:
             // TODO add UASSERT
@@ -429,14 +444,16 @@ void CacheUpdateTrait::Impl::CheckUpdateState(impl::UpdateState update_state, st
             // TODO count kNotFinished as a failure in production
             [[fallthrough]];
         case impl::UpdateState::kSuccess:
-            LOG_INFO() << "Updated cache update_type=" << update_type_str << " name=" << name_;
+            message = "Updated cache";
             break;
         case impl::UpdateState::kNoChanges:
-            LOG_INFO() << "No changes for cache update_type=" << update_type_str << " name=" << name_;
+            message = "No changes for cache";
             break;
         case impl::UpdateState::kFailure:
             throw std::runtime_error("FinishWithError");
     }
+
+    LOG(log_level) << message << " update_type=" << update_type_str << " name=" << name_;
 }
 
 utils::PeriodicTask::Settings CacheUpdateTrait::Impl::GetPeriodicTaskSettings(const Config& config) {

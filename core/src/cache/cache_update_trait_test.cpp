@@ -35,6 +35,7 @@
 #include <userver/fs/blocking/write.hpp>
 #include <userver/testsuite/cache_control.hpp>
 #include <userver/testsuite/dump_control.hpp>
+#include <userver/utest/log_capture_fixture.hpp>
 #include <userver/utest/utest.hpp>
 #include <userver/utils/enumerate.hpp>
 #include <userver/utils/resource_scopes.hpp>
@@ -172,7 +173,7 @@ private:
 }  // namespace
 namespace cache {
 
-[[maybe_unused]] void PrintTo(UpdateType value, std::ostream* os) { *os << ToString(value); }
+[[maybe_unused]] static void PrintTo(UpdateType value, std::ostream* os) { *os << ToString(value); }
 
 }  // namespace cache
 namespace {
@@ -1182,6 +1183,216 @@ UTEST(CacheUpdateTrait, FinishWithError) {
         std::exception,
         "FinishWithError"
     );
+}
+
+namespace {
+
+class CacheUpdateTraitLogging : public utest::LogCaptureFixture<> {
+protected:
+    CacheUpdateTraitLogging() { SetDefaultLoggerLevel(logging::Level::kDebug); }
+
+    auto MakeCache(const yaml_config::YamlConfig& config) {
+        return utils::WithResourceScopes<DumpedCache>(std::in_place, config, environment_, data_source_);
+    }
+
+    void Refresh() {
+        environment_.cache_control.ResetCaches(UpdateType::kIncremental, {std::string{DumpedCache::kName}}, {});
+    }
+
+    void ExpectLevels(std::string_view message, const std::vector<logging::Level>& expected) {
+        const auto records = GetLogCapture().Filter(message);
+        std::vector<logging::Level> levels;
+        levels.reserve(records.size());
+        for (const auto& record : records) {
+            levels.push_back(record.GetLevel());
+        }
+        EXPECT_EQ(levels, expected) << message;
+    }
+
+    yaml_config::YamlConfig& Config() { return config_; }
+
+    cache::MockEnvironment& GetEnvironment() { return environment_; }
+
+    cache::DataSourceMock<std::uint64_t>& GetDataSource() { return data_source_; }
+
+private:
+    yaml_config::YamlConfig config_{formats::yaml::FromString(kFakeCacheConfig), {}};
+    cache::MockEnvironment environment_;
+    cache::DataSourceMock<std::uint64_t> data_source_{1};
+};
+
+}  // namespace
+
+UTEST_F(CacheUpdateTraitLogging, FirstSuccessAndRoutineUpdates) {
+    auto cache = MakeCache(Config());
+    GetDataSource().Set(2);
+    Refresh();
+    Refresh();
+
+    ExpectLevels("Updating cache", {logging::Level::kInfo, logging::Level::kDebug, logging::Level::kDebug});
+    ExpectLevels("Updated cache", {logging::Level::kInfo, logging::Level::kDebug});
+    ExpectLevels("No changes for cache", {logging::Level::kDebug});
+    EXPECT_EQ(cache->Get(), 2);
+}
+
+UTEST_F(CacheUpdateTraitLogging, InfoFiltersRoutineUpdates) {
+    SetDefaultLoggerLevel(logging::Level::kInfo);
+    auto cache = MakeCache(Config());
+    GetDataSource().Set(2);
+    Refresh();
+    Refresh();
+    GetDataSource().Set(std::nullopt);
+    UEXPECT_THROW(Refresh(), cache::MockError);
+    GetDataSource().Set(2);
+    Refresh();
+    Refresh();
+
+    ExpectLevels("Updating cache", {logging::Level::kInfo, logging::Level::kInfo});
+    ExpectLevels("Updated cache", {logging::Level::kInfo});
+    ExpectLevels("No changes for cache", {logging::Level::kInfo});
+    EXPECT_EQ(cache->Get(), 2);
+}
+
+UTEST_F(CacheUpdateTraitLogging, FirstSuccessWithoutChanges) {
+    GetDataSource().Set(0);
+    auto cache = MakeCache(Config());
+    Refresh();
+
+    ExpectLevels("No changes for cache", {logging::Level::kInfo, logging::Level::kDebug});
+}
+
+UTEST_F(CacheUpdateTraitLogging, RecoveryAfterConsecutiveFailures) {
+    auto cache = MakeCache(Config());
+    GetLogCapture().Clear();
+    GetDataSource().Set(std::nullopt);
+    UEXPECT_THROW(Refresh(), cache::MockError);
+    cache->InvalidateAsync(UpdateType::kIncremental);
+    GetDataSource().Set(2);
+    Refresh();
+    GetDataSource().Set(3);
+    Refresh();
+
+    ExpectLevels(
+        "Updating cache",
+        {logging::Level::kDebug, logging::Level::kInfo, logging::Level::kInfo, logging::Level::kDebug}
+    );
+    ExpectLevels("Error while updating cache", {logging::Level::kWarning});
+    ExpectLevels("Updated cache", {logging::Level::kInfo, logging::Level::kDebug});
+}
+
+UTEST_F(CacheUpdateTraitLogging, RecoveryWithoutChanges) {
+    auto cache = MakeCache(Config());
+    GetLogCapture().Clear();
+    GetDataSource().Set(std::nullopt);
+    UEXPECT_THROW(Refresh(), cache::MockError);
+    GetDataSource().Set(1);
+    Refresh();
+    Refresh();
+
+    ExpectLevels("No changes for cache", {logging::Level::kInfo, logging::Level::kDebug});
+}
+
+UTEST_F(CacheUpdateTraitLogging, FailuresBeforeFirstSuccess) {
+    Config() = UpdateConfig(Config(), formats::yaml::FromString("first-update-fail-ok: true"));
+    GetDataSource().Set(std::nullopt);
+    auto cache = MakeCache(Config());
+    UEXPECT_THROW(Refresh(), cache::MockError);
+    GetDataSource().Set(1);
+    Refresh();
+    Refresh();
+
+    ExpectLevels(
+        "Updating cache",
+        {logging::Level::kInfo, logging::Level::kInfo, logging::Level::kInfo, logging::Level::kDebug}
+    );
+    ExpectLevels("Updated cache", {logging::Level::kInfo});
+    ExpectLevels("No changes for cache", {logging::Level::kDebug});
+}
+
+UTEST_F(CacheUpdateTraitLogging, RecoveryAfterSkippedUpdates) {
+    auto cache = MakeCache(Config());
+    GetLogCapture().Clear();
+
+    cache::ConfigPatch patch;
+    patch.update_interval = std::chrono::seconds{1};
+    patch.updates_enabled = false;
+    GetEnvironment().config_storage.Extend({
+        {cache::kCacheConfigSet, {{std::string{DumpedCache::kName}, patch}}},
+    });
+    cache->InvalidateAsync(UpdateType::kIncremental);
+    cache->InvalidateAsync(UpdateType::kIncremental);
+
+    patch.updates_enabled = true;
+    GetEnvironment().config_storage.Extend({
+        {cache::kCacheConfigSet, {{std::string{DumpedCache::kName}, patch}}},
+    });
+    cache->InvalidateAsync(UpdateType::kIncremental);
+    cache->InvalidateAsync(UpdateType::kIncremental);
+
+    ExpectLevels("Periodic updates are disabled", {logging::Level::kInfo, logging::Level::kInfo});
+    ExpectLevels("Updating cache", {logging::Level::kInfo, logging::Level::kDebug});
+    ExpectLevels("No changes for cache", {logging::Level::kInfo, logging::Level::kDebug});
+}
+
+UTEST_F(CacheUpdateTraitLogging, FirstUpdateAfterLoadingDump) {
+    const auto config = MakeDumpedCacheConfig(
+        {AllowedUpdateTypes::kFullAndIncremental,
+         FirstUpdateMode::kSkip,
+         FirstUpdateType::kFull,
+         DumpAvailable{true},
+         DataSourceAvailable{true}}
+    );
+    dump::CreateDump(
+        dump::ToBinary(std::uint64_t{10}),
+        {std::string{DumpedCache::kName}, config[dump::kDump], GetEnvironment().dump_root.GetPath()}
+    );
+    auto cache = MakeCache(config);
+    EXPECT_EQ(cache->Get(), 10);
+    ExpectLevels("Updating cache", {});
+    cache->UpdateSyncDebug(UpdateType::kIncremental);
+    cache->UpdateSyncDebug(UpdateType::kIncremental);
+
+    ExpectLevels("Updating cache", {logging::Level::kInfo, logging::Level::kDebug});
+    ExpectLevels("Updated cache", {logging::Level::kInfo});
+    ExpectLevels("No changes for cache", {logging::Level::kDebug});
+}
+
+UTEST_F(CacheUpdateTraitLogging, FirstSuccessAfterLoadingDumpAndFailures) {
+    const auto config = MakeDumpedCacheConfig(
+        {AllowedUpdateTypes::kFullAndIncremental,
+         FirstUpdateMode::kSkip,
+         FirstUpdateType::kFull,
+         DumpAvailable{true},
+         DataSourceAvailable{true}}
+    );
+    dump::CreateDump(
+        dump::ToBinary(std::uint64_t{10}),
+        {std::string{DumpedCache::kName}, config[dump::kDump], GetEnvironment().dump_root.GetPath()}
+    );
+    auto cache = MakeCache(config);
+    GetDataSource().Set(std::nullopt);
+    UEXPECT_THROW(cache->UpdateSyncDebug(UpdateType::kIncremental), cache::MockError);
+    UEXPECT_THROW(cache->UpdateSyncDebug(UpdateType::kIncremental), cache::MockError);
+    GetDataSource().Set(10);
+    cache->UpdateSyncDebug(UpdateType::kIncremental);
+    cache->UpdateSyncDebug(UpdateType::kIncremental);
+
+    ExpectLevels(
+        "Updating cache",
+        {logging::Level::kInfo, logging::Level::kInfo, logging::Level::kInfo, logging::Level::kDebug}
+    );
+    ExpectLevels("No changes for cache", {logging::Level::kInfo, logging::Level::kDebug});
+    EXPECT_EQ(cache->Get(), 10);
+}
+
+UTEST_F(CacheUpdateTraitLogging, NewCacheStartsWithInfo) {
+    {
+        auto first = MakeCache(Config());
+    }
+    auto second = MakeCache(Config());
+
+    ExpectLevels("Updating cache", {logging::Level::kInfo, logging::Level::kInfo});
+    ExpectLevels("Updated cache", {logging::Level::kInfo, logging::Level::kInfo});
 }
 
 USERVER_NAMESPACE_END

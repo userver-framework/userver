@@ -2,14 +2,17 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #include <userver/components/component_fwd.hpp>
 #include <userver/dynamic_config/fwd.hpp>
 #include <userver/engine/mutex.hpp>
+#include <userver/logging/level.hpp>
 #include <userver/rcu/rcu.hpp>
 #include <userver/utils/periodic_task.hpp>
 #include <userver/utils/statistics/storage.hpp>
@@ -72,7 +75,7 @@ private:
         CacheUpdateTrait& cache_;
     };
 
-    enum class FirstUpdateInvalidation { kNo, kYes, kFinished };
+    enum class FirstUpdateInvalidation : std::uint8_t { kNo, kYes, kFinished };
 
     void DoInvalidateAsync();
 
@@ -86,7 +89,8 @@ private:
 
     // Throws if `Update` throws
     void DoUpdate(UpdateType type, const Config& config);
-    void CheckUpdateState(impl::UpdateState update_state, std::string_view update_type_str);
+
+    void CheckUpdateState(impl::UpdateState update_state, std::string_view update_type_str, logging::Level log_level);
 
     utils::PeriodicTask::Settings GetPeriodicTaskSettings(const Config& config);
 
