@@ -153,9 +153,7 @@ void HttpRequestConstructor::AppendHeaderField(std::string_view data) {
     }
     header_field_flag_ = true;
 
-    AccountHeadersSize(data.size());
-    AccountRequestSize(data.size());
-
+    AccountHeaderBytes(data.size());
     header_field_.append(data);
 }
 
@@ -163,9 +161,7 @@ void HttpRequestConstructor::AppendHeaderValue(std::string_view data) {
     UASSERT(header_field_flag_);
     header_value_flag_ = true;
 
-    AccountHeadersSize(data.size());
-    AccountRequestSize(data.size());
-
+    AccountHeaderBytes(data.size());
     header_value_.append(data);
 }
 
@@ -279,7 +275,7 @@ void HttpRequestConstructor::AccountUrlSize(size_t size) {
     }
 }
 
-void HttpRequestConstructor::AccountHeadersSize(size_t size) {
+void HttpRequestConstructor::AccountHeaderBytes(size_t size) {
     headers_size_ += size;
     if (headers_size_ > config_.max_headers_size) {
         SetStatus(Status::kHeadersTooLarge);
@@ -290,6 +286,7 @@ void HttpRequestConstructor::AccountHeadersSize(size_t size) {
             ", url: " + builder_.GetRef().GetUrl() + ", added size " + std::to_string(size)
         );
     }
+    AccountRequestSize(size);
 }
 
 void HttpRequestConstructor::CheckStatus() {

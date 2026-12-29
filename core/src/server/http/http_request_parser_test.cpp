@@ -1,5 +1,6 @@
 #include <server/http/http_request_parser.hpp>
 
+#include <cstddef>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -14,6 +15,8 @@
 #include <userver/http/common_headers.hpp>
 #include <userver/server/http/form_data_arg.hpp>
 #include <userver/server/http/http_request_builder.hpp>
+#include <userver/server/http/http_response.hpp>
+#include <userver/server/http/http_status.hpp>
 #include <userver/utest/assert_macros.hpp>
 #include <userver/utest/utest.hpp>
 
@@ -51,6 +54,9 @@ constexpr std::string_view kHttpRequestBodySimple =
     "GET / HTTP/1.1\r\n"
     "Host: localhost:11235\r\nContent-Length: 4\r\n\r\n"
     "body";
+
+constexpr std::string_view
+    kChunkedRequestHead = "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n";
 
 constexpr std::string_view kMultipartContentType = "multipart/form-data; boundary=example";
 constexpr std::string_view kMultipartBody =
@@ -262,6 +268,59 @@ UTEST(HttpRequestParserParser, BodySimple) {
 
     parser->Parse(kHttpRequestBodySimple);
     EXPECT_EQ(parsed, true);
+}
+
+UTEST(HttpRequestParserParser, IgnoresChunkedTrailers) {
+    std::shared_ptr<server::http::HttpRequest> request;
+    const auto parser = server::CreateTestParser([&request](auto parsed) { request = std::move(parsed); });
+
+    ASSERT_TRUE(parser->Parse(
+        "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n"
+        "X-Example: original\r\nCookie: a=1\r\n\r\n"
+        "4\r\nbody\r\n0\r\nX-Exam"
+    ));
+    ASSERT_TRUE(parser->Parse("ple: changed\r\nCookie: b="));
+    ASSERT_TRUE(parser->Parse("2\r\nX-Extra: value\r\nX-Last: end\r\n\r\n"));
+
+    ASSERT_TRUE(request);
+    EXPECT_EQ(request->RequestBody(), "body");
+    EXPECT_EQ(request->GetHeader("X-Example"), "original");
+    EXPECT_FALSE(request->HasHeader("X-Extra"));
+    EXPECT_FALSE(request->HasHeader("X-Last"));
+    EXPECT_EQ(request->GetHeader("Cookie"), "a=1");
+    EXPECT_EQ(request->GetCookie("a"), "1");
+    EXPECT_FALSE(request->HasCookie("b"));
+
+    request.reset();
+    ASSERT_TRUE(parser->Parse("GET / HTTP/1.1\r\nHost: localhost\r\nX-Example: next\r\n\r\n"));
+    ASSERT_TRUE(request);
+    EXPECT_EQ(request->GetHeader("X-Example"), "next");
+}
+
+UTEST(HttpRequestParserParser, TrailerValuesCountTowardsHeaderSizeLimit) {
+    constexpr std::size_t kMaxHeadersSize = 64 * 1024;
+    std::shared_ptr<server::http::HttpRequest> request;
+    const auto parser = server::CreateTestParser([&request](auto parsed) { request = std::move(parsed); });
+
+    ASSERT_TRUE(parser->Parse(kChunkedRequestHead));
+    EXPECT_FALSE(parser->Parse(fmt::format("0\r\nX-Extra: {}\r\n\r\n", std::string(kMaxHeadersSize, 'a'))));
+    ASSERT_TRUE(request);
+    EXPECT_EQ(request->GetHttpResponse().GetStatus(), server::http::HttpStatus::kRequestHeaderFieldsTooLarge);
+}
+
+UTEST(HttpRequestParserParser, TrailerNamesCountTowardsRequestSizeLimit) {
+    constexpr std::size_t kMaxRequestSize = 1024 * 1024;
+    constexpr std::size_t kTrailerNameSize = 1024;
+    constexpr std::size_t kBodySize = kMaxRequestSize - kTrailerNameSize;
+    std::shared_ptr<server::http::HttpRequest> request;
+    const auto parser = server::CreateTestParser([&request](auto parsed) { request = std::move(parsed); });
+
+    ASSERT_TRUE(parser->Parse(kChunkedRequestHead));
+    ASSERT_TRUE(parser->Parse(fmt::format("{:x}\r\n", kBodySize)));
+    ASSERT_TRUE(parser->Parse(std::string(kBodySize, 'a')));
+    EXPECT_FALSE(parser->Parse(fmt::format("\r\n0\r\n{}: end\r\n\r\n", std::string(kTrailerNameSize, 'x'))));
+    ASSERT_TRUE(request);
+    EXPECT_EQ(request->GetHttpResponse().GetStatus(), server::http::HttpStatus::kPayloadTooLarge);
 }
 
 UTEST_DEATH(HttpRequestMultipartDeathTest, AccessRequiresParsing) {

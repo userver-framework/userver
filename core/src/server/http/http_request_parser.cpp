@@ -183,11 +183,16 @@ int HttpRequestParser::OnUrlImpl(std::string_view data) {
 
 int HttpRequestParser::OnHeaderFieldImpl(llhttp_t* p, std::string_view data) {
     UASSERT(request_constructor_);
-    LOG_TRACE() << "header field: '" << data << "'";
     if (!CheckUrlComplete(p)) {
         return -1;
     }
     try {
+        // llhttp reuses both header callbacks for trailers. Count them without merging them into the request headers.
+        if (p->flags & F_TRAILING) {
+            request_constructor_->AccountHeaderBytes(data.size());
+            return 0;
+        }
+        LOG_TRACE() << "header field: '" << data << "'";
         request_constructor_->AppendHeaderField(data);
     } catch (const std::exception& ex) {
         LOG_WARNING() << "can't append header field: " << ex;
@@ -201,8 +206,12 @@ int HttpRequestParser::OnHeaderValueImpl(llhttp_t* p, std::string_view data) {
     if (!CheckUrlComplete(p)) {
         return -1;
     }
-    LOG_TRACE() << "header value: '" << data << '\'';
     try {
+        if (p->flags & F_TRAILING) {
+            request_constructor_->AccountHeaderBytes(data.size());
+            return 0;
+        }
+        LOG_TRACE() << "header value: '" << data << '\'';
         request_constructor_->AppendHeaderValue(data);
     } catch (const std::exception& ex) {
         LOG_WARNING() << "can't append header value: " << ex;

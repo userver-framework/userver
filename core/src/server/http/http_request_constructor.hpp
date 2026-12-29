@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string_view>
 
@@ -17,7 +18,7 @@ namespace server::http {
 
 class HttpRequestConstructor final {
 public:
-    enum class Status {
+    enum class Status : std::uint8_t {
         kOk,
         kBadRequest,
         kUriTooLong,
@@ -55,6 +56,9 @@ public:
     void AppendHeaderValue(std::string_view data);
     void AppendBody(std::string_view data);
 
+    // Count header and trailer fragments against both the header and total request limits.
+    void AccountHeaderBytes(size_t size);
+
     void SetIsFinal(bool is_final);
 
     // HTTP/2.0 only:
@@ -75,7 +79,6 @@ private:
     void SetStatus(Status status);
     void AccountRequestSize(size_t size);
     void AccountUrlSize(size_t size);
-    void AccountHeadersSize(size_t size);
 
     void CheckStatus();
 
