@@ -30,7 +30,7 @@
 #define USERVER_IMPL_DISABLE_ASAN __attribute__((no_sanitize_address, no_sanitize_memory, no_sanitize_thread))
 #else
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage)
-#define USERVER_IMPL_DISABLE_ASAN __attribute__((no_sanitize_address))
+#define USERVER_IMPL_DISABLE_ASAN __attribute__((no_sanitize_address, no_sanitize_thread))
 #endif
 
 USERVER_NAMESPACE_BEGIN

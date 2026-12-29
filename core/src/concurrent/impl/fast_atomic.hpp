@@ -3,13 +3,20 @@
 #include <atomic>
 #include <type_traits>
 
+#include <userver/compiler/impl/tsan.hpp>
+#include <userver/utils/assert.hpp>
+
+// On x86-64 Clang, Boost.Atomic mixes inline assembly with __sync builtins. TSan replaces the builtins with
+// an emulation that is not atomic with respect to the assembly, so wakeups get lost. With Boost older than
+// 1.89, TSan does not see the assembly either, regardless of the compiler.
+#if USERVER_IMPL_HAS_TSAN && !defined(USERVER_USE_STD_DWCAS)
+#define USERVER_USE_STD_DWCAS
+#endif
+
 #ifndef USERVER_USE_STD_DWCAS
 #include <boost/atomic/atomic.hpp>
 #include <boost/version.hpp>
 #endif
-
-#include <userver/compiler/impl/tsan.hpp>
-#include <userver/utils/assert.hpp>
 
 #ifdef USERVER_PROTECT_DWCAS
 #define USERVER_IMPL_PROTECT_DWCAS_ATTR __attribute__((noinline, flatten))
@@ -117,7 +124,7 @@ public:
     // On supported platforms, tearing can only happen between the data members
     // of a struct value, which can be loaded separately.
     // Memory ordering is equivalent to std::memory_order_relaxed, use
-    // std::atomic_thread_fence to gain stricter orderings.
+    // LoadWithTearingAcquire() to gain std::memory_order_acquire.
     //
     // Discussion of the legality of such access from the POV of platform ABI:
     // - https://github.com/rust-lang/unsafe-code-guidelines/issues/345
@@ -131,6 +138,17 @@ public:
             return this->load<std::memory_order_relaxed>();
         } else {
             return impl::LoadWithTearing(impl_);
+        }
+    }
+
+    // LoadWithTearing() followed by an acquire std::atomic_thread_fence, which TSan does not support.
+    T LoadWithTearingAcquire() const noexcept {
+        if constexpr (USERVER_IMPL_HAS_TSAN) {
+            return this->load<std::memory_order_acquire>();
+        } else {
+            const T result = LoadWithTearing();
+            std::atomic_thread_fence(std::memory_order_acquire);
+            return result;
         }
     }
 

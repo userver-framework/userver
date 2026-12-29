@@ -7,6 +7,7 @@
 
 #include <concurrent/impl/rseq.hpp>
 #include <concurrent/impl/striped_array.hpp>
+#include <userver/compiler/impl/tsan.hpp>
 #include <userver/concurrent/impl/intrusive_hooks.hpp>
 #include <userver/concurrent/impl/intrusive_stack.hpp>
 
@@ -56,6 +57,10 @@ public:
             );
             GetNext(node).store(reinterpret_cast<T*>(expect), std::memory_order_relaxed);
 
+#if USERVER_IMPL_HAS_TSAN
+            // TSan does not see the rseq assembly. Pairs with __tsan_acquire in TryPop().
+            __tsan_release(&node);
+#endif
             const int ret = rseq_load_cbne_store__ptr(RSEQ_MO_RELAXED, RSEQ_PERCPU_CPU_ID, &slot, expect, newval, cpu);
 
             if (rseq_likely(!ret)) {
@@ -93,7 +98,11 @@ public:
             );
 
             if (rseq_likely(!ret)) {
-                return reinterpret_cast<T*>(head);
+                T* const node = reinterpret_cast<T*>(head);
+#if USERVER_IMPL_HAS_TSAN
+                __tsan_acquire(node);
+#endif
+                return node;
             }
             if (ret > 0) {
                 return nullptr;
