@@ -7,7 +7,7 @@
 #include <vector>
 
 #include <userver/chaotic/exception.hpp>
-#include <userver/chaotic/validators.hpp>
+#include <userver/chaotic/validators/validate.hpp>
 #include <userver/formats/json/string_builder_fwd.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/formats/parse/common_containers.hpp>

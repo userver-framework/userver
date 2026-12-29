@@ -7,8 +7,11 @@
 #include <userver/chaotic/exception.hpp>
 #include <userver/chaotic/primitive.hpp>
 #include <userver/chaotic/ref.hpp>
-#include <userver/chaotic/validators.hpp>
-#include <userver/chaotic/validators_pattern.hpp>
+#include <userver/chaotic/validators/max_items.hpp>
+#include <userver/chaotic/validators/max_length.hpp>
+#include <userver/chaotic/validators/maximum.hpp>
+#include <userver/chaotic/validators/minimum.hpp>
+#include <userver/chaotic/validators/pattern.hpp>
 #include <userver/chaotic/with_type.hpp>
 #include <userver/formats/common/meta.hpp>
 #include <userver/formats/json/serialize_variant.hpp>

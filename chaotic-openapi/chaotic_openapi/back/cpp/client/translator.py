@@ -13,7 +13,6 @@ class Translator(BaseTranslator):
         *,
         cpp_namespace: str,
         dynamic_config: str,
-        split_validator_includes: bool = False,
         dynamic_config_schema_hash: str = '',
         include_dirs: list[str] | None,
         middleware_plugins: list[middleware.MiddlewarePlugin],
@@ -31,7 +30,6 @@ class Translator(BaseTranslator):
                 schemas={},
             ),
             include_dirs=include_dirs,
-            split_validator_includes=split_validator_includes,
         )
 
     def should_generate_operation(self, op: model.Operation) -> bool:

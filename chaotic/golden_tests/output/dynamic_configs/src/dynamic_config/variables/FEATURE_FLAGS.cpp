@@ -8,7 +8,7 @@
 #include <userver/chaotic/with_type.hpp>
 #include <userver/chaotic/primitive.hpp>
 #include <userver/chaotic/primitive.hpp>
-#include <userver/chaotic/validators.hpp>
+#include <userver/chaotic/validators/minimum.hpp>
 #include <userver/chaotic/with_type.hpp>
 
 #include "dynamic_config/variables/FEATURE_FLAGS.types.hpp"

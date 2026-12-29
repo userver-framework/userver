@@ -4,7 +4,6 @@
 
 #include <userver/chaotic/additional_properties.hpp>
 #include <userver/chaotic/primitive.hpp>
-#include <userver/chaotic/validators.hpp>
 #include <userver/chaotic/with_type.hpp>
 #include <userver/formats/common/merge.hpp>
 #include <userver/formats/parse/common_containers.hpp>

@@ -4,7 +4,6 @@
 #include <userver/chaotic/openapi/parameters_read.hpp>
 #include <userver/formats/json/value.hpp>
 #include <userver/chaotic/primitive.hpp>
-#include <userver/chaotic/validators.hpp>
 
 namespace handlers::test::testme::post {
 

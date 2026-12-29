@@ -16,3 +16,11 @@ definitions:
             right:
                 $ref: '#/definitions/TreeNode'
                 x-usrv-cpp-indirect: true
+            children:
+                $ref: '#/definitions/TreeNodes'
+                x-usrv-cpp-indirect: true
+
+    TreeNodes:
+        type: array
+        items:
+            $ref: '#/definitions/TreeNode'

@@ -96,7 +96,7 @@ def test_primitive_reference_preserves_indirection(indirect, cpp_primitive_type)
     ],
 )
 def test_primitive_validator_includes(simple_gen, schema, headers):
-    cpp_type = simple_gen(schema, split_validator_includes=True)['::type']
+    cpp_type = simple_gen(schema)['::type']
     assert set(cpp_type.definition_includes()) == {
         'userver/chaotic/primitive.hpp',
         *(f'userver/chaotic/validators/{header}.hpp' for header in headers),

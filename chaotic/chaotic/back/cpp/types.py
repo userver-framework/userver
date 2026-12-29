@@ -19,8 +19,6 @@ class CppType:
     nullable: bool  # TODO: maybe move into  field?
     user_cpp_type: str | None
 
-    split_validator_includes: bool = dataclasses.field(default=False, init=False, compare=False, repr=False)
-
     _only_json_reason = ''
 
     KNOWN_X_PROPERTIES = []  # type: ignore
@@ -87,6 +85,10 @@ class CppType:
 
     def definition_includes(self) -> list[str]:
         raise NotImplementedError()
+
+    def parser_includes(self) -> list[str]:
+        """Headers needed to embed parser_type(), without defining the parsed type."""
+        return self.definition_includes()
 
     def sax_parser_includes(self) -> list[str]:
         return ['userver/chaotic/sax_parser.hpp']
@@ -189,6 +191,12 @@ class CppType:
 
         includes.append('userver/chaotic/io/' + camel_to_snake_case(cpp_type.replace('::', '/')) + '.hpp')
 
+        return includes
+
+    def _primitive_parser_includes(self) -> list[str]:
+        includes = ['userver/chaotic/primitive.hpp']
+        if self.user_cpp_type:
+            includes.append('userver/chaotic/with_type.hpp')
         return includes
 
     def _primitive_parser_type(self) -> str:
@@ -348,28 +356,22 @@ class CppPrimitiveType(CppType):
 
     def definition_includes(self) -> list[str]:
         includes = ['userver/chaotic/primitive.hpp']
-        if not self.split_validator_includes:
-            if not self.validators.is_none():
-                includes.append('userver/chaotic/validators.hpp')
-            if self.validators.pattern:
-                includes.append('userver/chaotic/validators_pattern.hpp')
-        else:
-            if self.validators.min is not None:
-                includes.append('userver/chaotic/validators/minimum.hpp')
-            if self.validators.max is not None:
-                includes.append('userver/chaotic/validators/maximum.hpp')
-            if self.validators.exclusiveMin is not None:
-                includes.append('userver/chaotic/validators/exclusive_minimum.hpp')
-            if self.validators.exclusiveMax is not None:
-                includes.append('userver/chaotic/validators/exclusive_maximum.hpp')
-            if self.validators.pattern is not None:
-                includes.append('userver/chaotic/validators/pattern.hpp')
-            if self.validators.minLength is not None and self.validators.maxLength is not None:
-                includes.append('userver/chaotic/validators/min_max_length.hpp')
-            elif self.validators.minLength is not None:
-                includes.append('userver/chaotic/validators/min_length.hpp')
-            elif self.validators.maxLength is not None:
-                includes.append('userver/chaotic/validators/max_length.hpp')
+        if self.validators.min is not None:
+            includes.append('userver/chaotic/validators/minimum.hpp')
+        if self.validators.max is not None:
+            includes.append('userver/chaotic/validators/maximum.hpp')
+        if self.validators.exclusiveMin is not None:
+            includes.append('userver/chaotic/validators/exclusive_minimum.hpp')
+        if self.validators.exclusiveMax is not None:
+            includes.append('userver/chaotic/validators/exclusive_maximum.hpp')
+        if self.validators.pattern is not None:
+            includes.append('userver/chaotic/validators/pattern.hpp')
+        if self.validators.minLength is not None and self.validators.maxLength is not None:
+            includes.append('userver/chaotic/validators/min_max_length.hpp')
+        elif self.validators.minLength is not None:
+            includes.append('userver/chaotic/validators/min_length.hpp')
+        elif self.validators.maxLength is not None:
+            includes.append('userver/chaotic/validators/max_length.hpp')
         if self.user_cpp_type:
             includes.append('userver/chaotic/with_type.hpp')
         return includes
@@ -615,11 +617,14 @@ class CppRef(CppType):
 
     def definition_includes(self) -> list[str]:
         if self.indirect:
-            return ['userver/chaotic/ref.hpp']
+            return self.parser_includes()
         if self.self_ref:
             return []
-        else:
-            return self.orig_cpp_type.definition_includes()
+        return self.orig_cpp_type.definition_includes()
+
+    def parser_includes(self) -> list[str]:
+        includes = ['userver/chaotic/ref.hpp'] if self.indirect else []
+        return includes + self.orig_cpp_type.parser_includes()
 
     def sax_parser_includes(self) -> list[str]:
         includes = super().sax_parser_includes()
@@ -1083,6 +1088,10 @@ class CppStruct(CppType):
             includes.append('userver/utils/default_dict.hpp')
         return includes
 
+    def parser_includes(self) -> list[str]:
+        # A named object is parsed as Primitive<T>. Visiting its fields could revisit the same tree.
+        return self._primitive_parser_includes()
+
     def definition_includes(self) -> list[str]:
         includes = [
             'userver/formats/parse/common_containers.hpp',
@@ -1191,12 +1200,16 @@ class CppArray(CppType):
         return includes
 
     def definition_includes(self) -> list[str]:
+        return self._array_includes() + self.items.definition_includes()
+
+    def parser_includes(self) -> list[str]:
+        return self._array_includes() + self.items.parser_includes()
+
+    def _array_includes(self) -> list[str]:
         includes = [
             'userver/chaotic/array.hpp',
             'userver/chaotic/with_type.hpp',
-        ] + self.items.definition_includes()
-        if not self.split_validator_includes:
-            return includes
+        ]
         if self.validators.minItems is not None:
             includes.append('userver/chaotic/validators/min_items.hpp')
         if self.validators.maxItems is not None:
@@ -1236,6 +1249,9 @@ class CppStructAllOf(CppType):
             includes += self.get_includes_by_cpp_type(self.user_cpp_type)
         includes += flatten([item.declaration_includes() for item in self.parents])
         return includes
+
+    def parser_includes(self) -> list[str]:
+        return self._primitive_parser_includes()
 
     def definition_includes(self) -> list[str]:
         return [
@@ -1310,6 +1326,12 @@ class CppVariant(CppType):
             + flatten([item.declaration_includes() for item in self.variants])
         )
 
+    def parser_includes(self) -> list[str]:
+        includes = ['userver/chaotic/variant.hpp']
+        if self.user_cpp_type:
+            includes.append('userver/chaotic/with_type.hpp')
+        return includes + flatten([item.parser_includes() for item in self.variants])
+
     def definition_includes(self) -> list[str]:
         return [
             'userver/chaotic/primitive.hpp',
@@ -1355,6 +1377,12 @@ class CppVariantWithDiscriminator(CppType):
         if self.user_cpp_type:
             includes += self.get_includes_by_cpp_type(self.user_cpp_type)
         return includes + flatten([item.declaration_includes() for item in self.variants.values()])
+
+    def parser_includes(self) -> list[str]:
+        includes = ['userver/chaotic/oneof_with_discriminator.hpp']
+        if self.user_cpp_type:
+            includes.append('userver/chaotic/with_type.hpp')
+        return includes + flatten([item.parser_includes() for item in self.variants.values()])
 
     def definition_includes(self) -> list[str]:
         return [

@@ -5,7 +5,11 @@
 #include <userver/chaotic/additional_properties.hpp>
 #include <userver/chaotic/array.hpp>
 #include <userver/chaotic/primitive.hpp>
-#include <userver/chaotic/validators.hpp>
+#include <userver/chaotic/validators/max_items.hpp>
+#include <userver/chaotic/validators/maximum.hpp>
+#include <userver/chaotic/validators/min_items.hpp>
+#include <userver/chaotic/validators/minimum.hpp>
+#include <userver/chaotic/validators/unique_items.hpp>
 #include <userver/chaotic/with_type.hpp>
 #include <userver/formats/parse/common_containers.hpp>
 #include <userver/formats/serialize/common_containers.hpp>

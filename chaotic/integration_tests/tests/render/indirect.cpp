@@ -5,6 +5,7 @@
 #include <userver/formats/json/serialize.hpp>
 #include <userver/formats/json/value_builder.hpp>
 
+#include <schemas/external_ref.hpp>
 #include <schemas/indirect.hpp>
 #include <schemas/indirect_sax_parsers.hpp>
 
@@ -30,6 +31,33 @@ TEST(Simple, Indirect) {
     EXPECT_EQ(TestWriteToStream(obj), json);
 
     EXPECT_EQ(TestDomSerializer(obj), json);
+}
+
+TEST(Simple, IndirectArrayRefParsesTree) {
+    const auto json = formats::json::FromString(R"({"children":[{"children":[{"data":"leaf"}]}]})");
+    const auto root = json.As<ns::TreeNode>();
+    ASSERT_TRUE(root.children);
+    const auto& child = root.children.value()->at(0);
+    ASSERT_TRUE(child.children);
+    EXPECT_EQ(child.children.value()->at(0).data, "leaf");
+}
+
+TEST(Simple, IndirectExternalRefRejectsValueBelowMinimum) {
+    const auto json = formats::json::MakeObject("value", 0);
+    UEXPECT_THROW_MSG(
+        json.As<ns::ObjectWithIndirectScalarRef>(),
+        chaotic::Error<formats::json::Value>,
+        "Error at path 'value': Invalid value, minimum=1, given=0"
+    );
+}
+
+TEST(Simple, IndirectExternalArrayRefRejectsDuplicates) {
+    const auto json = formats::json::MakeObject("unique_values", formats::json::MakeArray(1, 2, 1));
+    UEXPECT_THROW_MSG(
+        json.As<ns::ObjectWithIndirectArrayRef>(),
+        chaotic::Error<formats::json::Value>,
+        "Error at path 'unique_values': Duplicate items are not allowed (1)"
+    );
 }
 
 TEST(Simple, IndirectRefValidatorMinLength) {

@@ -317,7 +317,7 @@ def test_array_validator_includes(simple_gen, validation, headers, nested):
     schema = {'type': 'array', 'items': {'type': 'integer'}, **validation}
     if nested:
         schema = {'type': 'array', 'items': schema}
-    cpp_type = simple_gen(schema, split_validator_includes=True)['::type']
+    cpp_type = simple_gen(schema)['::type']
     assert set(cpp_type.definition_includes()) == {
         'userver/chaotic/array.hpp',
         'userver/chaotic/with_type.hpp',

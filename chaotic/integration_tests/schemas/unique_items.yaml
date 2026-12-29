@@ -1,4 +1,9 @@
 definitions:
+    UniqueIntegers:
+        type: array
+        uniqueItems: true
+        items:
+            type: integer
     UniqueItemsObject:
         type: object
         additionalProperties: false

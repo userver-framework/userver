@@ -18,14 +18,13 @@ def cpp_name_func():
 
 @pytest.fixture
 def simple_gen(simple_parse, clean, cpp_name_func):
-    def func(input_: dict, *, split_validator_includes=False):
+    def func(input_: dict):
         schemas = simple_parse(input_, clear=False)
         gen = translator.Generator(
             config=translator.GeneratorConfig(
                 namespaces={'vfull': ''},
                 include_dirs=None,
                 infile_to_name_func=cpp_name_func,
-                split_validator_includes=split_validator_includes,
             ),
         )
         types = gen.generate_types(schemas)

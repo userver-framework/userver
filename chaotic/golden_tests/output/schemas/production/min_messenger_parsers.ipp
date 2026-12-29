@@ -6,7 +6,8 @@
 #include <userver/chaotic/array.hpp>
 #include <userver/chaotic/exception.hpp>
 #include <userver/chaotic/primitive.hpp>
-#include <userver/chaotic/validators.hpp>
+#include <userver/chaotic/validators/min_length.hpp>
+#include <userver/chaotic/validators/min_max_length.hpp>
 #include <userver/chaotic/with_type.hpp>
 #include <userver/formats/common/meta.hpp>
 #include <userver/formats/parse/common_containers.hpp>

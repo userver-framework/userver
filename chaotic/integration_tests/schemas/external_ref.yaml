@@ -5,3 +5,25 @@ definitions:
             empty:
                 $ref: 'object_empty.yaml#/definitions/ObjectEmpty'
         additionalProperties: false
+    ObjectWithIndirectScalarRef:
+        type: object
+        additionalProperties: false
+        properties:
+            value:
+                $ref: 'int_minmax.yaml#/definitions/IntegerMinMax'
+                x-usrv-cpp-indirect: true
+        required:
+          - value
+    ObjectWithIndirectArrayRef:
+        type: object
+        additionalProperties: false
+        properties:
+            values:
+                type: array
+                items:
+                    type: integer
+            unique_values:
+                $ref: 'unique_items.yaml#/definitions/UniqueIntegers'
+                x-usrv-cpp-indirect: true
+        required:
+          - unique_values
