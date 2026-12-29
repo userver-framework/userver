@@ -3,11 +3,11 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <thread>
 #include <vector>
 
-#include <boost/lockfree/queue.hpp>
-
+#include <userver/concurrent/mpsc_queue.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/engine/task/current_task.hpp>
@@ -90,7 +90,9 @@ UTEST_MT(SingleUseEvent, SimpleTaskQueue, 5) {
         engine::SingleUseEvent completion;
     };
 
-    boost::lockfree::queue<SimpleTask*> task_queue{1};
+    const auto task_queue = concurrent::MpscQueue<SimpleTask*>::Create();
+    const auto producer = task_queue->GetMultiProducer();
+    const auto consumer = task_queue->GetConsumer();
 
     std::atomic<bool> keep_running_server{true};
 
@@ -106,7 +108,7 @@ UTEST_MT(SingleUseEvent, SimpleTaskQueue, 5) {
 
             while (!test_deadline.IsReached()) {
                 SimpleTask task{request, {}, {}};
-                task_queue.push(&task);
+                ASSERT_TRUE(producer.PushNoblock(&task));
                 task.completion.WaitNonCancellable();
                 EXPECT_EQ(task.response, task.request * 2);
                 request += engine::current_task::GetWorkerCount();
@@ -118,7 +120,7 @@ UTEST_MT(SingleUseEvent, SimpleTaskQueue, 5) {
     auto server_task = utils::Async("server", [&] {
         while (keep_running_server) {
             SimpleTask* task{};
-            if (!task_queue.pop(task)) {
+            if (!consumer.PopNoblock(task)) {
                 // Avoid burning the worker forever while pinned client tasks are
                 // waiting for their own worker-local queues to make progress.
                 engine::Yield();
