@@ -12,6 +12,7 @@
 #include <userver/formats/json/inline.hpp>
 #include <userver/formats/yaml/serialize.hpp>
 #include <userver/utest/assert_macros.hpp>
+#include <userver/utils/box.hpp>
 #include <userver/utils/string_literal.hpp>
 
 #include "helper.hpp"
@@ -19,16 +20,16 @@
 USERVER_NAMESPACE_BEGIN
 
 TEST(OpenEnum, WireValueRoundTrip) {
-    using T = ns::Substrategy;
+    using T = utils::OpenEnum<ns::Substrategy>;
     static_assert(!std::is_convertible_v<T, T::Known>);
     EXPECT_EQ(T{T::Known::kOrder}.RawCopy(), "order");
 
     /// [open enum parse]
-    const auto shipment = formats::json::FromString(R"("shipment")").As<ns::Substrategy>();
-    EXPECT_EQ(shipment.TryKnown(), ns::Substrategy::Known::kShipment);
+    const auto shipment = formats::json::FromString(R"("shipment")").As<utils::OpenEnum<ns::Substrategy>>();
+    EXPECT_EQ(shipment.TryKnown(), ns::Substrategy::kShipment);
 
     const auto input = formats::json::FromString(R"("future_value")");
-    const auto future = input.As<ns::Substrategy>();
+    const auto future = input.As<utils::OpenEnum<ns::Substrategy>>();
     EXPECT_FALSE(future.TryKnown());
     EXPECT_EQ(future.RawView(), "future_value");
     EXPECT_EQ(formats::json::ValueBuilder(future).ExtractValue(), input);
@@ -61,8 +62,8 @@ TEST(OpenEnum, WireValueRoundTrip) {
 }
 
 TEST(OpenEnum, KnownEnumUsesTheOrdinaryEnumApi) {
-    using Known = ns::Substrategy_Known;
-    static_assert(std::is_same_v<ns::Substrategy::Known, Known>);
+    using Known = ns::Substrategy;
+    static_assert(std::is_enum_v<Known>);
     const auto json = formats::json::FromString(R"("order")");
     EXPECT_EQ(json.As<Known>(), Known::kOrder);
     EXPECT_EQ(CallSaxParser<Known>(R"("order")"), Known::kOrder);
@@ -78,14 +79,26 @@ TEST(OpenEnum, KnownEnumUsesTheOrdinaryEnumApi) {
 }
 
 TEST(OpenEnum, SchemaAlias) {
-    using Alias = ns::SubstrategyAlias;
-    static_assert(std::is_same_v<Alias, ns::Substrategy>);
+    static_assert(std::is_same_v<ns::SubstrategyAlias, ns::Substrategy>);
+    using Alias = utils::OpenEnum<ns::SubstrategyAlias>;
+    static_assert(std::is_same_v<ns::BoxedSubstrategy, utils::Box<Alias>>);
+    static_assert(std::is_same_v<ns::CustomSubstrategyAlias, my::CustomString>);
     EXPECT_EQ(formats::json::FromString(R"("order")").As<Alias>().TryKnown(), Alias::Known::kOrder);
     EXPECT_EQ(CallSaxParser<Alias>(R"("future")").RawCopy(), "future");
 }
 
+TEST(OpenEnum, ArrayDefaultPreservesKnownAndUnknownValues) {
+    constexpr auto raw = R"({"unique":[],"hashed":[]})";
+    const auto value = formats::json::FromString(raw).As<ns::OpenCollections>();
+    EXPECT_EQ(value, CallSaxParser<ns::OpenCollections>(raw));
+    ASSERT_EQ(value.defaulted.size(), 2);
+    EXPECT_EQ(value.defaulted[0].TryKnown(), ns::Substrategy::kOrder);
+    EXPECT_FALSE(value.defaulted[1].TryKnown());
+    EXPECT_EQ(value.defaulted[1].RawView(), "future");
+}
+
 TEST(OpenEnum, UniqueAndHashedArrayItems) {
-    using T = ns::Substrategy;
+    using T = utils::OpenEnum<ns::Substrategy>;
     const auto json = formats::json::FromString(
         R"({"unique":["order","future","future\u0000more"],"hashed":["future","future","order"]})"
     );
@@ -102,8 +115,9 @@ TEST(OpenEnum, UniqueAndHashedArrayItems) {
 }
 
 TEST(OpenEnum, RawStringOwnership) {
-    static_assert(std::is_nothrow_constructible_v<ns::Substrategy, std::string>);
-    ns::Substrategy value{std::string{"future_value"}};
+    using T = utils::OpenEnum<ns::Substrategy>;
+    static_assert(std::is_nothrow_constructible_v<T, std::string>);
+    T value{std::string{"future_value"}};
     static_assert(!noexcept(std::move(value).RawCopy()));
     const auto copy = value.RawCopy();
     EXPECT_EQ(value.RawView(), copy);
@@ -134,7 +148,7 @@ TEST(OpenEnum, ReferencedValuesInArray) {
     EXPECT_EQ(TestDomSerializer(event), formats::json::FromString(raw));
     EXPECT_EQ(event.value.RawView(), "future_value");
     ASSERT_TRUE(event.history);
-    EXPECT_EQ(event.history->at(0).TryKnown(), ns::Substrategy::Known::kOrder);
+    EXPECT_EQ(event.history->at(0).TryKnown(), ns::Substrategy::kOrder);
     EXPECT_FALSE(event.history->at(1).TryKnown());
 }
 
@@ -179,7 +193,7 @@ TEST(OpenEnum, RequiredRefMatchesClosedEnums) {
 
 TEST(OpenEnum, NullableDefaultAppliesOnlyToMissingField) {
     using T = ns::OpenNullableDefault;
-    using Kind = utils::OpenEnum<T::Kind_Known>;
+    using Kind = utils::OpenEnum<T::Kind>;
     const auto check = [](std::string_view raw, const std::optional<Kind>& expected) {
         SCOPED_TRACE(raw);
         EXPECT_EQ(formats::json::FromString(raw).As<T>().kind, expected);
@@ -218,7 +232,7 @@ TEST(OpenEnum, IndirectReference) {
 TEST(OpenEnum, FieldPresence) {
     using T = ns::OpenPresence;
     using namespace std::string_view_literals;
-    using Defaulted = utils::OpenEnum<T::Defaulted_Known>;
+    using Defaulted = utils::OpenEnum<T::Defaulted>;
     for (const auto raw : {"order\0part"sv, "\x01"sv}) {
         const auto json = formats::json::ValueBuilder(raw).ExtractValue();
         const auto declared = CallSaxParser<Defaulted>(ToString(json));

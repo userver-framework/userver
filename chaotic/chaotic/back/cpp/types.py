@@ -747,6 +747,9 @@ class CppOpenEnum(CppPrimitiveType):
     def subtypes(self) -> list[CppType]:
         return [self.known]
 
+    def need_using_type(self) -> bool:
+        return False
+
     def cpp_user_name(self) -> str:
         if self.user_cpp_type:
             return super().cpp_user_name()

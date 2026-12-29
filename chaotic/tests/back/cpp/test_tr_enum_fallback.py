@@ -136,20 +136,3 @@ def test_open_enum_with_custom_cpp_type(simple_gen, key):
     })['::type']
     assert isinstance(schema, cpp_types.CppOpenEnum)
     assert schema.cpp_user_name() == 'my::CustomString'
-
-
-@pytest.mark.parametrize('open_first', [True, False])
-def test_open_enum_known_name_collision(schema_parser, cpp_name_func, open_first):
-    schemas = [
-        ('Status', {'type': 'string', 'enum': ['order'], 'x-usrv-open-enum': True}),
-        ('Status_Known', {'type': 'object', 'properties': {}}),
-    ]
-    if not open_first:
-        schemas.reverse()
-    for name, schema in schemas:
-        schema_parser.parse_schema('/definitions/' + name, schema)
-    gen = translator.Generator(
-        translator.GeneratorConfig(namespaces={'vfull': ''}, include_dirs=None, infile_to_name_func=cpp_name_func),
-    )
-    with pytest.raises(translator.TranslatorError, match='Duplicate type name: ::Status_Known'):
-        gen.generate_types(schema_parser.parsed_schemas())

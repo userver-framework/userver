@@ -151,7 +151,6 @@ class Generator:
                 schema,
             )
 
-        self._validate_open_enum_names(external_schemas | self._state.types)
         self.fixup_refs()
         ParserRequirements(list(self._state.types.values())).propagate()
 
@@ -160,25 +159,6 @@ class Generator:
     @property
     def seen_includes(self) -> set[str]:
         return self._state.seen_includes
-
-    def _validate_open_enum_names(self, types_: dict[str, cpp_types.CppType]) -> None:
-        declared_names = set(types_)
-        known_enums: list[cpp_types.CppStringEnum] = []
-
-        def collect(child: cpp_types.CppType, parent: cpp_types.CppType) -> None:
-            if isinstance(parent, cpp_types.CppOpenEnum):
-                known_enums.append(parent.known)
-            elif child.needs_new_type():
-                declared_names.add(child.cpp_global_name())
-
-        for type_ in types_.values():
-            type_.visit_children(collect)
-
-        for enum in known_enums:
-            name = enum.cpp_global_name()
-            if name in declared_names:
-                self._raise(enum.json_schema, f'Duplicate type name: {name} generated for open enum')
-            declared_names.add(name)
 
     def _validate_type(self, type_: cpp_types.CppType) -> None:
         if not type_.user_cpp_type:
@@ -476,18 +456,15 @@ class Generator:
 
         if schema.enum:
             open_enum = schema.x_properties.get('x-usrv-open-enum', schema.x_properties.get('x-taxi-open-enum', False))
-            known_name = name.add_suffix('_Known') if open_enum else name
             default = None
             if not open_enum and schema.default:
-                default = cpp_types.EnumItemName(
-                    known_name.in_global_scope() + '::' + self._str_enum_name(schema.default)
-                )
+                default = cpp_types.EnumItemName(name.in_global_scope() + '::' + self._str_enum_name(schema.default))
             known = cpp_types.CppStringEnum(
                 json_schema=schema,
                 nullable=schema.nullable,
-                raw_cpp_type=known_name,
+                raw_cpp_type=name,
                 user_cpp_type=None,
-                name=known_name.in_global_scope(),
+                name=name.in_global_scope(),
                 enums=[
                     cpp_types.CppStringEnumItem(raw_name=item, cpp_name=self._str_enum_name(item))
                     for item in schema.enum

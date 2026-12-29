@@ -203,7 +203,11 @@ class Compiler:
             expr = self._one_of(schema, value, path)
         else:
             raise ValueError(path, f'unsupported default for {schema.cpp_global_name()}')
-        if schema.user_cpp_type or (isinstance(schema, types.CppStruct) and schema._is_default_dict()):
+        if (
+            schema.user_cpp_type
+            or isinstance(schema, types.CppOpenEnum)
+            or (isinstance(schema, types.CppStruct) and schema._is_default_dict())
+        ):
             return f'{_CHAOTIC}::ConvertTo<{schema.cpp_user_name()}>({expr})'
         return expr
 

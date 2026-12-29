@@ -9,6 +9,10 @@ definitions:
     SubstrategyAlias:
         $ref: '#/definitions/Substrategy'
 
+    BoxedSubstrategy:
+        $ref: '#/definitions/Substrategy'
+        x-usrv-cpp-indirect: true
+
     OpenEvent:
         type: object
         additionalProperties: false
@@ -29,6 +33,11 @@ definitions:
             unique:
                 type: array
                 uniqueItems: true
+                items:
+                    $ref: '#/definitions/Substrategy'
+            defaulted:
+                type: array
+                default: [order, future]
                 items:
                     $ref: '#/definitions/Substrategy'
             hashed:
@@ -116,16 +125,22 @@ definitions:
                 x-usrv-cpp-type: my::CustomString
                 nullable: true
 
+    CustomSubstrategy:
+        type: string
+        enum: [order, shipment]
+        x-usrv-open-enum: true
+        x-usrv-cpp-type: my::CustomString
+        default: order
+
+    CustomSubstrategyAlias:
+        $ref: '#/definitions/CustomSubstrategy'
+
     OpenCustomDefault:
         type: object
         additionalProperties: false
         properties:
             value:
-                type: string
-                enum: [order, shipment]
-                x-usrv-open-enum: true
-                x-usrv-cpp-type: my::CustomString
-                default: order
+                $ref: '#/definitions/CustomSubstrategyAlias'
 
     NumericStatus:
         type: integer

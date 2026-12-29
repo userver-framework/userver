@@ -244,11 +244,13 @@ back as `"future_value"`.
 
 @snippet chaotic/integration_tests/schemas/open_enum.yaml open enum schema
 
-The generated type owns the string. Use @ref utils::OpenEnum::TryKnown to
+Chaotic generates an ordinary `enum class Substrategy` for the declared values.
+Fields and array elements use `utils::OpenEnum<Substrategy>` directly.
+@ref utils::OpenEnum owns the string. Use @ref utils::OpenEnum::TryKnown to
 dispatch on a named enumerator. An empty optional means this reader does not
 recognize the value. Use @ref utils::OpenEnum::RawView to borrow the original string or
-@ref utils::OpenEnum::RawCopy to take an owning string. The generated
-`Substrategy_Known` enum also has the ordinary enum parsing and serialization API.
+@ref utils::OpenEnum::RawCopy to take an owning string. Parsing directly into
+`Substrategy` rejects unknown strings.
 
 @snippet chaotic/integration_tests/tests/render/open_enum.cpp open enum parse
 

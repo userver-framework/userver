@@ -65,7 +65,10 @@ def shortest_cpp_name(type_: cpp_types.CppType, blacklist: list[str] | None = No
     if blacklist is None:
         blacklist = []
 
-    if isinstance(type_.resolved(), cpp_types.CppOpenEnum):
+    resolved = type_.resolved()
+    if isinstance(resolved, cpp_types.CppOpenEnum):
+        if isinstance(type_, cpp_types.CppRef) and not type_.indirect and not resolved.user_cpp_type:
+            return resolved.known.cpp_global_name()
         return type_.cpp_user_name()
 
     if isinstance(type_, (cpp_types.CppRef, cpp_types.CppArray)):

@@ -29,10 +29,10 @@ constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__With_Fallback_Mapp
     ;
 };
 
-constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__Open_Value_Known_Mapping = [](auto selector) {
-    return selector().template Type<Enum::Open_Value_Known, USERVER_NAMESPACE::utils::StringLiteral>()
-        .Case(Enum::Open_Value_Known::kOrder, "order")
-        .Case(Enum::Open_Value_Known::kShipment, "shipment")
+constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__Open_Value_Mapping = [](auto selector) {
+    return selector().template Type<Enum::Open_Value, USERVER_NAMESPACE::utils::StringLiteral>()
+        .Case(Enum::Open_Value::kOrder, "order")
+        .Case(Enum::Open_Value::kShipment, "shipment")
     ;
 };
 
@@ -71,16 +71,16 @@ Enum::With_Fallback Parse(
 }
 
 template <USERVER_NAMESPACE::formats::common::IsFormatValue Value>
-Enum::Open_Value_Known Parse(
+Enum::Open_Value Parse(
     Value val,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value_Known>)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value>)
 {
     const auto value = val.template As<std::string>();
-    const auto result = k__ns__Enum__Open_Value_Known_Mapping.TryFindBySecond(value);
+    const auto result = k__ns__Enum__Open_Value_Mapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }
-    USERVER_NAMESPACE::chaotic::ThrowForValue(fmt::format("Invalid enum value ({}) for type ::ns::Enum::Open_Value_Known", value), val);
+    USERVER_NAMESPACE::chaotic::ThrowForValue(fmt::format("Invalid enum value ({}) for type ::ns::Enum::Open_Value", value), val);
 }
 
 template <USERVER_NAMESPACE::formats::common::IsFormatValue Value>
@@ -99,7 +99,7 @@ Enum Parse(
             std::optional<USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::With_Fallback>>
         >(),
         .open_value = value["open_value"].template As<
-            std::optional<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value_Known>>>
+            std::optional<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value>>>
         >(),
     };
 
