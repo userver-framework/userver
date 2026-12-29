@@ -2,9 +2,8 @@
 
 #include <fmt/format.h>
 
+#include <userver/compression/error.hpp>
 #include <userver/compression/gzip.hpp>
-#include <userver/compression/zstd.hpp>
-
 #include <userver/http/common_headers.hpp>
 #include <userver/server/handlers/exceptions.hpp>
 #include <userver/server/handlers/http_handler_base.hpp>
@@ -12,6 +11,8 @@
 #include <userver/tracing/scope_time.hpp>
 #include <userver/utils/fast_scope_guard.hpp>
 #include <userver/utils/scope_guard.hpp>
+
+#include <compression/zstd.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -54,7 +55,7 @@ bool Decompression::DecompressRequestBody(http::HttpRequest& request, request::R
         if (content_encoding == "gzip") {
             function_ptr = &compression::gzip::Decompress;
         } else if (content_encoding == "zstd") {
-            function_ptr = &compression::zstd::Decompress;
+            function_ptr = &compression::zstd::impl::DecompressForHttp;
         }
 
         if (function_ptr) {

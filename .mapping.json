@@ -6739,6 +6739,7 @@
   "universal/src/compiler/thread_local_test.cpp":"taxi/uservices/userver/universal/src/compiler/thread_local_test.cpp",
   "universal/src/compression/error.cpp":"taxi/uservices/userver/universal/src/compression/error.cpp",
   "universal/src/compression/zstd.cpp":"taxi/uservices/userver/universal/src/compression/zstd.cpp",
+  "universal/src/compression/zstd.hpp":"taxi/uservices/userver/universal/src/compression/zstd.hpp",
   "universal/src/compression/zstd_benchmark.cpp":"taxi/uservices/userver/universal/src/compression/zstd_benchmark.cpp",
   "universal/src/compression/zstd_test.cpp":"taxi/uservices/userver/universal/src/compression/zstd_test.cpp",
   "universal/src/concurrent/impl/interference_shield_test.cpp":"taxi/uservices/userver/universal/src/concurrent/impl/interference_shield_test.cpp",

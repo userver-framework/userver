@@ -1,8 +1,11 @@
 #include <userver/compression/zstd.hpp>
 
+#include <cstdint>
 #include <memory>
 
 #include <zstd.h>
+
+#include <compression/zstd.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -19,13 +22,18 @@ size_t CheckZstdResult(size_t result) {
     return result;
 }
 
-}  // namespace
+enum class WindowLimit : std::uint8_t { kDefault, kHttp };
 
-std::string Decompress(std::string_view compressed, size_t max_size) {
+std::string DecompressImpl(std::string_view compressed, size_t max_size, WindowLimit window_limit) {
     std::string decompressed;
     const std::unique_ptr<ZSTD_DCtx, decltype(&ZSTD_freeDCtx)> stream{ZSTD_createDCtx(), &ZSTD_freeDCtx};
     if (!stream) {
         throw std::runtime_error("Couldn't create ZSTD decompression stream");
+    }
+    if (window_limit == WindowLimit::kHttp) {
+        // RFC 9659 section 3 requires support for 8 MiB windows even for smaller bodies.
+        constexpr int kHttpWindowLogMax = 23;
+        CheckZstdResult(ZSTD_DCtx_setParameter(stream.get(), ZSTD_d_windowLogMax, kHttpWindowLogMax));
     }
 
     std::string buf;
@@ -63,6 +71,16 @@ std::string Decompress(std::string_view compressed, size_t max_size) {
     } while (!compressed.empty());
 
     return decompressed;
+}
+
+}  // namespace
+
+std::string Decompress(std::string_view compressed, size_t max_size) {
+    return DecompressImpl(compressed, max_size, WindowLimit::kDefault);
+}
+
+std::string impl::DecompressForHttp(std::string_view compressed, std::size_t max_size) {
+    return DecompressImpl(compressed, max_size, WindowLimit::kHttp);
 }
 
 std::string Compress(std::string_view data, int compression_level) {
