@@ -30,6 +30,10 @@ public:
         } else if (type == "json") {
             const formats::json::Value json = formats::json::FromString(req.RequestBody());
             return ToString(json);
+        } else if (type == "cookies") {
+            for (const auto& name : req.GetArgVector("cookie")) {
+                req.GetHttpResponse().SetCookie(server::http::Cookie{name, "1"});
+            }
         }
         return "";
     };
