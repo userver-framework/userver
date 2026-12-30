@@ -5,7 +5,6 @@
 
 #include <userver/chaotic/additional_properties.hpp>
 #include <userver/chaotic/primitive.hpp>
-#include <userver/chaotic/validators.hpp>
 #include <userver/chaotic/with_type.hpp>
 #include <userver/formats/parse/common_containers.hpp>
 #include <userver/formats/serialize/common_containers.hpp>
@@ -20,7 +19,7 @@ namespace golden {namespace shop {namespace items_id {namespace get {
 namespace golden {namespace shop {namespace items_id {namespace put {
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__golden__shop__items_id__put__Response200BodyApplicationJson_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("created")
     ;
 };

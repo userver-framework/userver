@@ -4,7 +4,6 @@
 
 #include <userver/chaotic/additional_properties.hpp>
 #include <userver/chaotic/primitive.hpp>
-#include <userver/chaotic/validators.hpp>
 #include <userver/chaotic/with_type.hpp>
 #include <userver/formats/parse/common_containers.hpp>
 #include <userver/formats/serialize/common_containers.hpp>
@@ -13,7 +12,7 @@
 namespace golden {namespace dto {
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__golden__dto__Item_PropertiesNames = [](auto selector) {
-    return selector().template Type<std::string_view>()
+    return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("id")
         .Case("title")
         .Case("last_error")

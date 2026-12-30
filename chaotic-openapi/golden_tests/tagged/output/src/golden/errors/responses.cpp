@@ -9,6 +9,24 @@
 
 namespace golden {namespace errors {
 
+bool MayParseAs(
+    const USERVER_NAMESPACE::formats::json::Value& value,
+    USERVER_NAMESPACE::formats::parse::To<ResponseConflictBodyApplicationJson>)
+{
+    if (!value.IsObject() && !value.IsNull()) {
+        return false;
+    }
+    if (!value.HasMember("version")) {
+        return false;
+    }
+    for (auto it = value.begin(), end = value.end(); it != end; ++it) {
+        if (!k__golden__errors__ResponseConflictBodyApplicationJson_PropertiesNames.Contains(it.GetName())) {
+            return false;
+        }
+    }
+    return true;
+}
+
 ResponseConflictBodyApplicationJson FromJsonString(
     std::string_view json,
     USERVER_NAMESPACE::formats::parse::To<ResponseConflictBodyApplicationJson>)
@@ -53,10 +71,7 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 {
     USERVER_NAMESPACE::formats::json::ValueBuilder vb
             = USERVER_NAMESPACE::formats::common::Type::kObject;
-    vb["version"] =
-        USERVER_NAMESPACE::chaotic::Primitive<int>{
-            value.version
-        };
+    vb.EmplaceNocheck("version", value.version);
 
     return vb.ExtractValue();
 }
