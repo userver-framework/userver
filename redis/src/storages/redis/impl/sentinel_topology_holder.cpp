@@ -171,6 +171,8 @@ void SentinelTopologyHolder::Stop() {
 
     update_topology_watch_.Stop();
     create_instances_and_update_topology_watch_.Stop();
+    sentinels_process_creation_watch_.Stop();
+    sentinels_process_state_update_watch_.Stop();
 
     update_topology_timer_.Stop();
     sentinels_process_creation_timer_.Stop();
