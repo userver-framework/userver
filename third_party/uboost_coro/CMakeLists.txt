@@ -103,5 +103,17 @@ endif()
 target_link_libraries(${PROJECT_NAME} PUBLIC userver-internal-compile-options)
 if(USERVER_CONAN)
     target_link_libraries(${PROJECT_NAME} PUBLIC Boost::headers)
+elseif(BOOST_CPM)
+    # Boost::headers can pull in Boost::context through Boost::coroutine2.
+    target_link_libraries(
+        ${PROJECT_NAME}
+        PUBLIC $<BUILD_INTERFACE:Boost::assert>
+               $<BUILD_INTERFACE:Boost::config>
+               $<BUILD_INTERFACE:Boost::core>
+               $<BUILD_INTERFACE:Boost::mp11>
+               $<BUILD_INTERFACE:Boost::pool>
+               $<BUILD_INTERFACE:Boost::predef>
+               $<BUILD_INTERFACE:Boost::smart_ptr>
+    )
 endif()
 _userver_install_targets(COMPONENT core TARGETS ${PROJECT_NAME})
