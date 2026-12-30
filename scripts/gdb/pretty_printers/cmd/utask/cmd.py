@@ -551,8 +551,13 @@ class UtaskTasks:
 
     def get_all(self) -> Iterator[TaskContext]:
         frame = gdb.selected_frame()
-        state_hash = hash(tuple(int(frame.read_register(reg)) for reg in frame.architecture().registers('general')))
-        if state_hash == self._cached_state_hash and self._successfully_cached:
+        try:
+            state_hash = hash(tuple(int(frame.read_register(reg)) for reg in frame.architecture().registers('general')))
+        except gdb.error:
+            # Some frames, including frames from core files, have unavailable registers.
+            state_hash = None
+
+        if state_hash is not None and state_hash == self._cached_state_hash and self._successfully_cached:
             yield from self._cached_tasks
             return
 
@@ -562,7 +567,7 @@ class UtaskTasks:
         for task in itertools.chain(self._get_all_suspended(), self._get_all_running()):
             self._cached_tasks.append(task)
             yield task
-        self._successfully_cached = True
+        self._successfully_cached = state_hash is not None
 
 
 class UtaskCmd(gdb.Command):

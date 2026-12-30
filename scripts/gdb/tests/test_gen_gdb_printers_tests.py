@@ -1,5 +1,7 @@
 import ast
+from collections.abc import Iterator
 import importlib.util
+import itertools
 import json
 from pathlib import Path
 import sys
@@ -134,6 +136,42 @@ def test_utask_skips_missing_context_frame(capsys):
     assert selected == [original]
     output = capsys.readouterr()
     assert output.out == output.err == ''
+
+
+def test_utask_lists_tasks_when_cache_register_is_unavailable():
+    class GdbError(Exception):
+        pass
+
+    class UnavailableRegister:
+        def __int__(self):
+            raise GdbError('value is not available')
+
+    frame = types.SimpleNamespace(
+        architecture=lambda: types.SimpleNamespace(registers=lambda group: ('unavailable',)),
+        read_register=lambda register: UnavailableRegister(),
+    )
+    gdb = types.SimpleNamespace(error=GdbError, selected_frame=lambda: frame)
+    source = get_source_path('scripts/gdb/pretty_printers/cmd/utask/cmd.py')
+    tasks_class = next(
+        node
+        for node in ast.parse(source.read_text()).body
+        if isinstance(node, ast.ClassDef) and node.name == 'UtaskTasks'
+    )
+    method = next(node for node in tasks_class.body if isinstance(node, ast.FunctionDef) and node.name == 'get_all')
+    namespace = {'gdb': gdb, 'Iterator': Iterator, 'TaskContext': object, 'itertools': itertools}
+    exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), 'exec'), namespace)
+
+    suspended_task = object()
+    running_task = object()
+    tasks = types.SimpleNamespace(
+        _cached_state_hash=None,
+        _cached_tasks=[],
+        _successfully_cached=False,
+        _get_all_suspended=lambda: iter((suspended_task,)),
+        _get_all_running=lambda: iter((running_task,)),
+    )
+
+    assert list(namespace['get_all'](tasks)) == [suspended_task, running_task]
 
 
 @pytest.mark.parametrize('namespace', ['', 'userver::', 'custom::v1::'])

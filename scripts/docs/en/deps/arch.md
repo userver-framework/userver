@@ -20,7 +20,6 @@ liburing
 libunwind
 libnghttp2
 librdkafka
-makepkg|cctz
 makepkg|clang-format-static-bin
 mariadb-libs
 mongo-c-driver
