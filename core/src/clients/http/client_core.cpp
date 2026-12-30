@@ -7,6 +7,7 @@
 #include <moodycamel/concurrentqueue.h>
 
 #include <userver/crypto/openssl.hpp>
+#include <userver/engine/task/current_task.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/tracing/manager.hpp>
 #include <userver/utils/algo.hpp>
@@ -57,14 +58,16 @@ ClientCore::ClientCore(utils::impl::InternalTag, ClientSettings settings, engine
       tracing_manager_(GetTracingManager(settings))
 {
     const auto io_threads = settings.io_threads;
-    const auto& thread_name_prefix = settings.thread_name_prefix;
-
-    engine::ev::ThreadPoolConfig ev_config;
-    ev_config.threads = io_threads;
-    ev_config.thread_name.assign(
-        thread_name_prefix.empty() ? std::string{kIoThreadName} : utils::StrCat(kIoThreadName, "-", thread_name_prefix)
-    );
-    thread_pool_ = std::make_unique<engine::ev::ThreadPool>(std::move(ev_config));
+    if (!settings.use_shared_event_loop) {
+        const auto& thread_name_prefix = settings.thread_name_prefix;
+        engine::ev::ThreadPoolConfig ev_config;
+        ev_config.threads = io_threads;
+        ev_config.thread_name.assign(
+            thread_name_prefix.empty() ? std::string{kIoThreadName}
+                                       : utils::StrCat(kIoThreadName, "-", thread_name_prefix)
+        );
+        thread_pool_ = std::make_unique<engine::ev::ThreadPool>(std::move(ev_config));
+    }
 
     ReinitEasy();
 
@@ -75,7 +78,8 @@ ClientCore::ClientCore(utils::impl::InternalTag, ClientSettings settings, engine
     // to a fs task processor.
     engine::AsyncNoTracing(fs_task_processor_, [this, io_threads] {
         for (std::size_t i = 0; i < io_threads; ++i) {
-            multis_.push_back(std::make_unique<curl::multi>(thread_pool_->NextThread(), connect_rate_limiter_));
+            auto& thread_control = thread_pool_ ? thread_pool_->NextThread() : engine::current_task::GetEventThread();
+            multis_.push_back(std::make_unique<curl::multi>(thread_control, connect_rate_limiter_));
         }
     }).Get();
 

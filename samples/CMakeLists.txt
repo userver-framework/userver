@@ -55,6 +55,9 @@ add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}-dns-resolver)
 add_subdirectory(http-client-perf)
 add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}-http-client-perf)
 
+add_subdirectory(http-client-event-loop)
+add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}-http-client-event-loop)
+
 add_subdirectory(hello_service)
 add_dependencies(${PROJECT_NAME} ${PROJECT_NAME}-hello_service)
 

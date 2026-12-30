@@ -1,0 +1,39 @@
+components_manager:
+    task_processors:
+        main-task-processor:
+            worker_threads: 4
+        fs-task-processor:
+            worker_threads: 1
+    default_task_processor: main-task-processor
+
+    event_thread_pool:
+        threads: 4
+
+    components:
+        server:
+            listener:
+                address: 127.0.0.1
+                port: 8090
+                task_processor: main-task-processor
+        logging:
+            fs-task-processor: fs-task-processor
+            loggers:
+                default:
+                    file_path: '@stderr'
+                    level: warning
+        testsuite-support: {}
+        dns-client:
+            fs-task-processor: fs-task-processor
+        http-client-core:
+            fs-task-processor: fs-task-processor
+            threads: 8
+            use-shared-event-loop: $shared-event-loop
+            use-shared-event-loop#fallback: false
+        handler-ping:
+            path: /ping
+            method: GET
+            task_processor: main-task-processor
+        handler-fetch:
+            path: /fetch
+            method: GET
+            task_processor: main-task-processor

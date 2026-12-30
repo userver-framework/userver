@@ -1,5 +1,8 @@
 #include <userver/utest/http_client.hpp>
 
+#include <cstdlib>
+#include <string_view>
+
 #include <userver/clients/http/client_core.hpp>
 #include <userver/clients/http/client_with_middlewares.hpp>
 #include <userver/clients/http/config.hpp>
@@ -18,6 +21,8 @@ std::shared_ptr<clients::http::ClientCore> CreateCore(
     clients::http::ClientSettings static_config;
     static_config.io_threads = 1;
     static_config.tracing_manager = &tracing_manager;
+    const auto* shared_event_loop = std::getenv("USERVER_UTEST_HTTP_SHARED_EVENT_LOOP");
+    static_config.use_shared_event_loop = shared_event_loop && std::string_view{shared_event_loop} == "1";
 
     return std::make_shared<
         clients::http::ClientCore>(utils::impl::InternalTag{}, std::move(static_config), fs_task_processor);

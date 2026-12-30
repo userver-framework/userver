@@ -1,12 +1,15 @@
 #include <userver/clients/http/client.hpp>
+#include <userver/clients/http/client_core.hpp>
 
 #include <chrono>
 
 #include <userver/engine/sleep.hpp>
+#include <userver/engine/task/current_task.hpp>
 #include <userver/engine/task/task_with_result.hpp>
 #include <userver/engine/wait_any.hpp>
 #include <userver/logging/log.hpp>
 #include <userver/utils/async.hpp>
+#include <userver/utils/impl/internal_tag.hpp>
 
 #include <userver/http/http_version.hpp>
 #include <userver/utest/http_client.hpp>
@@ -95,6 +98,21 @@ std::size_t ProcessReadyRequests(std::vector<clients::http::ResponseFuture>& req
 /// [HTTP Client - waitany]
 
 }  // namespace
+
+UTEST(HttpClient, PerformsRequestOnSharedEventLoop) {
+    const utest::SimpleServer server{&EchoSimpleCallback};
+    clients::http::ClientSettings settings;
+    settings.io_threads = 1;
+    settings.use_shared_event_loop = true;
+    clients::http::ClientCore client{
+        utils::impl::InternalTag{}, settings, engine::current_task::GetTaskProcessor()
+    };
+
+    const auto response = client.CreateRequest().post(server.GetBaseUrl(), kTestData).perform();
+
+    ASSERT_TRUE(response->IsOk());
+    EXPECT_EQ(response->body_view(), kTestData);
+}
 
 UTEST(HttpClient, WaitAnySingle) {
     auto http_client_ptr = utest::CreateHttpClient();

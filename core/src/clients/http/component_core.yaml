@@ -8,12 +8,18 @@ properties:
         default: false
     thread-name-prefix:
         type: string
-        description: set OS thread name to this value
+        description: suffix for the dedicated HTTP I/O thread names and the HTTP client metrics name
         default: ''
     threads:
         type: integer
-        description: number of threads to process low level HTTP related IO system calls
+        description: number of libcurl multi handles and, in dedicated mode, the number of HTTP I/O threads
         default: 8
+    use-shared-event-loop:
+        type: boolean
+        description: |
+            Experimental. Run libcurl on the runtime's event thread pool without allocating a dedicated HTTP I/O pool.
+            Blocking work inside libcurl can delay other I/O on the shared event loop.
+        default: false
     fs-task-processor:
         type: string
         description: |

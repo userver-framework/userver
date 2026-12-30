@@ -47,6 +47,7 @@ ClientSettings Parse(const yaml_config::YamlConfig& value, formats::parse::To<Cl
     ClientSettings result;
     result.thread_name_prefix = value["thread-name-prefix"].As<std::string>(result.thread_name_prefix);
     result.io_threads = value["threads"].As<size_t>(result.io_threads);
+    result.use_shared_event_loop = value["use-shared-event-loop"].As<bool>(result.use_shared_event_loop);
     result.deadline_propagation = ParseDeadlinePropagationConfig(value);
     return result;
 }
