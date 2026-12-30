@@ -37,7 +37,8 @@ public:
         Config config,
         const HandlerInfoIndex& handler_info_index,
         request::ResponseDataAccounter& data_accounter,
-        engine::io::Sockaddr remote_address
+        engine::io::Sockaddr remote_address,
+        engine::io::Sockaddr local_address
     );
 
     ~HttpRequestConstructor();

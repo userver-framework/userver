@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 #include <userver/components/component_context.hpp>
 #include <userver/dynamic_config/storage/component.hpp>
 #include <userver/engine/sleep.hpp>
@@ -32,6 +34,11 @@ public:
                 TESTPOINT("testpoint_cancel", {});
             }
             return kDefaultAnswer;
+        }
+
+        if (type == "local-address") {
+            const auto& local_address = request.GetLocalAddress();
+            return local_address.HasPort() ? std::to_string(local_address.Port()) : "no port";
         }
 
         UINVARIANT(false, "Unexpected request type");

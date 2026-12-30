@@ -130,6 +130,8 @@ const std::string& HttpRequest::GetHost() const {
 
 const engine::io::Sockaddr& HttpRequest::GetRemoteAddress() const { return pimpl_->remote_address; }
 
+const engine::io::Sockaddr& HttpRequest::GetLocalAddress() const { return pimpl_->local_address; }
+
 const std::string& HttpRequest::GetArg(std::string_view arg_name) const {
 #ifndef NDEBUG
     pimpl_->args_referenced = true;

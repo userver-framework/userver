@@ -46,6 +46,7 @@ inline server::http::HttpRequestParser CreateBenchmarkParser(server::http::HttpR
         std::move(cb),
         test_stats,
         test_accounter,
+        engine::io::Sockaddr{},
         engine::io::Sockaddr{}
     );
 }

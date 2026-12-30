@@ -30,9 +30,10 @@ Stream::Stream(
     const HandlerInfoIndex& handler_info_index,
     request::ResponseDataAccounter& data_accounter,
     engine::io::Sockaddr remote_address,
+    engine::io::Sockaddr local_address,
     Id id
 )
-    : constructor_(config, handler_info_index, data_accounter, remote_address),
+    : constructor_(config, handler_info_index, data_accounter, std::move(remote_address), std::move(local_address)),
       id_(id)
 {
     constructor_.SetHttpMajor(2);

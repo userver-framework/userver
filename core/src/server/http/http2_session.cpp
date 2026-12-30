@@ -43,6 +43,7 @@ Http2Session::Http2Session(
     net::ParserStats& stats,
     request::ResponseDataAccounter& data_accounter,
     engine::io::Sockaddr remote_address,
+    engine::io::Sockaddr local_address,
     engine::io::RwBase* socket
 )
     : config_(config),
@@ -53,6 +54,7 @@ Http2Session::Http2Session(
       data_accounter_(data_accounter),
       stats_(stats),
       remote_address_(remote_address),
+      local_address_(local_address),
       socket_(socket),
       streaming_queue_(impl::Http2StreamEventQueue::Create()),
       streaming_consumer_(streaming_queue_->GetConsumer())
@@ -303,6 +305,7 @@ void Http2Session::RegisterStream(Stream::Id id) {
         handler_info_index_,
         data_accounter_,
         remote_address_,
+        local_address_,
         id
     );
     guard_free.Release();
