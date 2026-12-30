@@ -262,9 +262,10 @@ void DoRun(
 
     utils::impl::UserverExperimentsScope experiments_scope;
     std::optional<formats::json::impl::SimdjsonParsingScope> simdjson_parsing_scope;
-    std::optional<impl::Manager> manager;
 
+    // Must outlive the manager, because the tasks read the flag.
     const utils::trx_tracker::impl::GlobalEnabler enabler{manager_config.enable_trx_tracker};
+    std::optional<impl::Manager> manager;
 
     try {
         experiments_scope.EnableOnly(manager_config.enabled_experiments);
