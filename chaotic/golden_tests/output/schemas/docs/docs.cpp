@@ -506,7 +506,7 @@ Status Convert(
       std::string_view value,
       USERVER_NAMESPACE::chaotic::convert::To<Status>)
 {
-    const auto result = k__ns__Status_Mapping.TryFindBySecond(value);
+    const auto result = kStatusMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }
@@ -517,7 +517,7 @@ std::optional<Status> TryConvert(
     std::string_view value,
     USERVER_NAMESPACE::chaotic::convert::To<Status>) noexcept
 {
-    return k__ns__Status_Mapping.TryFindBySecond(value);
+    return kStatusMapping.TryFindBySecond(value);
 }
 
 Status Parse(std::string_view value, USERVER_NAMESPACE::formats::parse::To<Status>)
@@ -535,7 +535,7 @@ void WriteToStream(
     [[maybe_unused]] const Status& value,
     USERVER_NAMESPACE::formats::json::StringBuilder& sw)
 {
-        const auto result = k__ns__Status_Mapping.TryFindByFirst(value);
+        const auto result = kStatusMapping.TryFindByFirst(value);
         if (result.has_value()) {
             WriteToStream(*result, sw);
         } else {
@@ -544,7 +544,7 @@ void WriteToStream(
 }
 
 USERVER_NAMESPACE::utils::StringLiteral ToStringView(Status value) {
-    const auto result = k__ns__Status_Mapping.TryFindByFirst(value);
+    const auto result = kStatusMapping.TryFindByFirst(value);
     if (result.has_value()) {
         return *result;
     }

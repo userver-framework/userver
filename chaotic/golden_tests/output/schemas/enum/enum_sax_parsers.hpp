@@ -15,10 +15,10 @@
 namespace ns {
 
 constexpr inline USERVER_NAMESPACE::utils::StringLiteral k_ns_EnumFieldNamefoo = "foo";
-constexpr inline USERVER_NAMESPACE::utils::StringLiteral k_ns_EnumFieldNamewith_fallback = "with_fallback";
-constexpr inline USERVER_NAMESPACE::utils::StringLiteral k_ns_EnumFieldNameopen_value = "open_value";
+constexpr inline USERVER_NAMESPACE::utils::StringLiteral k_ns_EnumFieldNamefallback = "fallback";
+constexpr inline USERVER_NAMESPACE::utils::StringLiteral k_ns_EnumFieldNameopen = "open";
 
-[[maybe_unused]] USERVER_NAMESPACE::chaotic::sax::Parser<USERVER_NAMESPACE::chaotic::Object<::ns::Enum, USERVER_NAMESPACE::chaotic::UnknownFields::Forbid, USERVER_NAMESPACE::chaotic::Field<::ns::Enum, USERVER_NAMESPACE::chaotic::Optional<USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Foo>>, &::ns::Enum::foo, k_ns_EnumFieldNamefoo>, USERVER_NAMESPACE::chaotic::Field<::ns::Enum, USERVER_NAMESPACE::chaotic::Optional<USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::With_Fallback>>, &::ns::Enum::with_fallback, k_ns_EnumFieldNamewith_fallback>, USERVER_NAMESPACE::chaotic::Field<::ns::Enum, USERVER_NAMESPACE::chaotic::Defaulted<std::optional<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value>>>, std::nullopt_t, std::nullopt>, &::ns::Enum::open_value, k_ns_EnumFieldNameopen_value>>>
+[[maybe_unused]] USERVER_NAMESPACE::chaotic::sax::Parser<USERVER_NAMESPACE::chaotic::Object<::ns::Enum, USERVER_NAMESPACE::chaotic::UnknownFields::Forbid, USERVER_NAMESPACE::chaotic::Field<::ns::Enum, USERVER_NAMESPACE::chaotic::Optional<USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Foo>>, &::ns::Enum::foo, k_ns_EnumFieldNamefoo>, USERVER_NAMESPACE::chaotic::Field<::ns::Enum, USERVER_NAMESPACE::chaotic::Optional<USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Fallback>>, &::ns::Enum::fallback, k_ns_EnumFieldNamefallback>, USERVER_NAMESPACE::chaotic::Field<::ns::Enum, USERVER_NAMESPACE::chaotic::Defaulted<std::optional<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open>>>, std::nullopt_t, std::nullopt>, &::ns::Enum::open, k_ns_EnumFieldNameopen>>>
     ParserOf(USERVER_NAMESPACE::chaotic::sax::Type<Enum>);
 
 }  // namespace ns

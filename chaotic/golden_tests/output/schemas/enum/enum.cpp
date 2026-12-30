@@ -18,17 +18,17 @@ bool MayParseAs(
 
 bool MayParseAs(
     const USERVER_NAMESPACE::formats::json::Value& value,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback>)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback>)
 {
     return value.IsString();
 }
 
 bool MayParseAs(
     const USERVER_NAMESPACE::formats::json::Value& value,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value>)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open>)
 {
     return value.IsString() &&
-        TryConvert(value.As<std::string>(), USERVER_NAMESPACE::chaotic::convert::To<Enum::Open_Value>{}).has_value();
+        TryConvert(value.As<std::string>(), USERVER_NAMESPACE::chaotic::convert::To<Enum::Open>{}).has_value();
 }
 
 bool MayParseAs(
@@ -43,14 +43,14 @@ bool MayParseAs(
         !USERVER_NAMESPACE::formats::parse::MayParseAs<::ns::Enum::Foo>(field_value)) {
         return false;
     }
-    if (const auto field_value = value["with_fallback"];
+    if (const auto field_value = value["fallback"];
         !field_value.IsMissing() && !field_value.IsNull() &&
-        !USERVER_NAMESPACE::formats::parse::MayParseAs<::ns::Enum::With_Fallback>(field_value)) {
+        !USERVER_NAMESPACE::formats::parse::MayParseAs<::ns::Enum::Fallback>(field_value)) {
         return false;
     }
-    if (const auto field_value = value["open_value"];
+    if (const auto field_value = value["open"];
         !field_value.IsMissing() && !field_value.IsNull() &&
-        !USERVER_NAMESPACE::formats::parse::MayParseAs<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value>>>(field_value)) {
+        !USERVER_NAMESPACE::formats::parse::MayParseAs<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open>>>(field_value)) {
         return false;
     }
     for (auto it = value.begin(), end = value.end(); it != end; ++it) {
@@ -82,8 +82,8 @@ std::string ToJsonString(const Enum& value) {
 bool operator==(const Enum & lhs,const Enum & rhs) {
     return true
         && lhs.foo == rhs.foo
-        && lhs.with_fallback == rhs.with_fallback
-        && lhs.open_value == rhs.open_value
+        && lhs.fallback == rhs.fallback
+        && lhs.open == rhs.open
     ;
 }
 
@@ -96,14 +96,14 @@ USERVER_NAMESPACE::logging::LogHelper& operator<<(
 
 USERVER_NAMESPACE::logging::LogHelper& operator<<(
     USERVER_NAMESPACE::logging::LogHelper& lh,
-    const Enum::With_Fallback& value)
+    const Enum::Fallback& value)
 {
     return lh << ToStringView(value);
 }
 
 USERVER_NAMESPACE::logging::LogHelper& operator<<(
     USERVER_NAMESPACE::logging::LogHelper& lh,
-    const Enum::Open_Value& value)
+    const Enum::Open& value)
 {
     return lh << ToStringView(value);
 }
@@ -122,16 +122,16 @@ Enum::Foo Parse(
     return Parse<USERVER_NAMESPACE::formats::json::Value>(json, to);
 }
 
-Enum::With_Fallback Parse(
+Enum::Fallback Parse(
     USERVER_NAMESPACE::formats::json::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback> to)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback> to)
 {
     return Parse<USERVER_NAMESPACE::formats::json::Value>(json, to);
 }
 
-Enum::Open_Value Parse(
+Enum::Open Parse(
     USERVER_NAMESPACE::formats::json::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value> to)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open> to)
 {
     return Parse<USERVER_NAMESPACE::formats::json::Value>(json, to);
 }
@@ -150,16 +150,16 @@ Enum::Foo Parse(
     return Parse<USERVER_NAMESPACE::formats::yaml::Value>(json, to);
 }
 
-Enum::With_Fallback Parse(
+Enum::Fallback Parse(
     USERVER_NAMESPACE::formats::yaml::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback> to)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback> to)
 {
     return Parse<USERVER_NAMESPACE::formats::yaml::Value>(json, to);
 }
 
-Enum::Open_Value Parse(
+Enum::Open Parse(
     USERVER_NAMESPACE::formats::yaml::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value> to)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open> to)
 {
     return Parse<USERVER_NAMESPACE::formats::yaml::Value>(json, to);
 }
@@ -178,16 +178,16 @@ Enum::Foo Parse(
     return Parse<USERVER_NAMESPACE::yaml_config::Value>(json, to);
 }
 
-Enum::With_Fallback Parse(
+Enum::Fallback Parse(
     USERVER_NAMESPACE::yaml_config::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback> to)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback> to)
 {
     return Parse<USERVER_NAMESPACE::yaml_config::Value>(json, to);
 }
 
-Enum::Open_Value Parse(
+Enum::Open Parse(
     USERVER_NAMESPACE::yaml_config::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value> to)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open> to)
 {
     return Parse<USERVER_NAMESPACE::yaml_config::Value>(json, to);
 }
@@ -203,7 +203,7 @@ Enum::Foo Convert(
       std::string_view value,
       USERVER_NAMESPACE::chaotic::convert::To<Enum::Foo>)
 {
-    const auto result = k__ns__Enum__Foo_Mapping.TryFindBySecond(value);
+    const auto result = kFooInEnumMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }
@@ -214,7 +214,7 @@ std::optional<Enum::Foo> TryConvert(
     std::string_view value,
     USERVER_NAMESPACE::chaotic::convert::To<Enum::Foo>) noexcept
 {
-    return k__ns__Enum__Foo_Mapping.TryFindBySecond(value);
+    return kFooInEnumMapping.TryFindBySecond(value);
 }
 
 Enum::Foo Parse(std::string_view value, USERVER_NAMESPACE::formats::parse::To<Enum::Foo>)
@@ -222,50 +222,50 @@ Enum::Foo Parse(std::string_view value, USERVER_NAMESPACE::formats::parse::To<En
     return Convert(value, USERVER_NAMESPACE::chaotic::convert::To<Enum::Foo>{});
 }
 
-Enum::With_Fallback Convert(
+Enum::Fallback Convert(
       std::string_view value,
-      USERVER_NAMESPACE::chaotic::convert::To<Enum::With_Fallback>)
+      USERVER_NAMESPACE::chaotic::convert::To<Enum::Fallback>)
 {
-    const auto result = k__ns__Enum__With_Fallback_Mapping.TryFindBySecond(value);
+    const auto result = kFallbackInEnumMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }
-    return Enum::With_Fallback::kUnknown;
+    return Enum::Fallback::kUnknown;
 }
 
-std::optional<Enum::With_Fallback> TryConvert(
+std::optional<Enum::Fallback> TryConvert(
     std::string_view value,
-    USERVER_NAMESPACE::chaotic::convert::To<Enum::With_Fallback>) noexcept
+    USERVER_NAMESPACE::chaotic::convert::To<Enum::Fallback>) noexcept
 {
-    return k__ns__Enum__With_Fallback_Mapping.TryFindBySecond(value);
+    return kFallbackInEnumMapping.TryFindBySecond(value);
 }
 
-Enum::With_Fallback Parse(std::string_view value, USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback>)
+Enum::Fallback Parse(std::string_view value, USERVER_NAMESPACE::formats::parse::To<Enum::Fallback>)
 {
-    return Convert(value, USERVER_NAMESPACE::chaotic::convert::To<Enum::With_Fallback>{});
+    return Convert(value, USERVER_NAMESPACE::chaotic::convert::To<Enum::Fallback>{});
 }
 
-Enum::Open_Value Convert(
+Enum::Open Convert(
       std::string_view value,
-      USERVER_NAMESPACE::chaotic::convert::To<Enum::Open_Value>)
+      USERVER_NAMESPACE::chaotic::convert::To<Enum::Open>)
 {
-    const auto result = k__ns__Enum__Open_Value_Mapping.TryFindBySecond(value);
+    const auto result = kOpenInEnumMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }
-    throw std::runtime_error(fmt::format("Invalid enum value ({}) for type ::ns::Enum::Open_Value", value));
+    throw std::runtime_error(fmt::format("Invalid enum value ({}) for type ::ns::Enum::Open", value));
 }
 
-std::optional<Enum::Open_Value> TryConvert(
+std::optional<Enum::Open> TryConvert(
     std::string_view value,
-    USERVER_NAMESPACE::chaotic::convert::To<Enum::Open_Value>) noexcept
+    USERVER_NAMESPACE::chaotic::convert::To<Enum::Open>) noexcept
 {
-    return k__ns__Enum__Open_Value_Mapping.TryFindBySecond(value);
+    return kOpenInEnumMapping.TryFindBySecond(value);
 }
 
-Enum::Open_Value Parse(std::string_view value, USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value>)
+Enum::Open Parse(std::string_view value, USERVER_NAMESPACE::formats::parse::To<Enum::Open>)
 {
-    return Convert(value, USERVER_NAMESPACE::chaotic::convert::To<Enum::Open_Value>{});
+    return Convert(value, USERVER_NAMESPACE::chaotic::convert::To<Enum::Open>{});
 }
 
 USERVER_NAMESPACE::formats::json::Value Serialize(
@@ -276,14 +276,14 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
 }
 
 USERVER_NAMESPACE::formats::json::Value Serialize(
-    const Enum::With_Fallback& value,
+    const Enum::Fallback& value,
     USERVER_NAMESPACE::formats::serialize::To<USERVER_NAMESPACE::formats::json::Value>)
 {
     return USERVER_NAMESPACE::formats::json::ValueBuilder(ToStringView(value)).ExtractValue();
 }
 
 USERVER_NAMESPACE::formats::json::Value Serialize(
-    const Enum::Open_Value& value,
+    const Enum::Open& value,
     USERVER_NAMESPACE::formats::serialize::To<USERVER_NAMESPACE::formats::json::Value>)
 {
     return USERVER_NAMESPACE::formats::json::ValueBuilder(ToStringView(value)).ExtractValue();
@@ -298,11 +298,11 @@ USERVER_NAMESPACE::formats::json::Value Serialize(
     if (value.foo) {
         vb["foo"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Foo>{ *value.foo };
     }
-    if (value.with_fallback) {
-        vb["with_fallback"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::With_Fallback>{ *value.with_fallback };
+    if (value.fallback) {
+        vb["fallback"] = USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Fallback>{ *value.fallback };
     }
-    if (value.open_value) {
-        vb["open_value"] = USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value>>{ *value.open_value };
+    if (value.open) {
+        vb["open"] = USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open>>{ *value.open };
     }
 
     return vb.ExtractValue();
@@ -311,7 +311,7 @@ void WriteToStream(
     [[maybe_unused]] const Enum::Foo& value,
     USERVER_NAMESPACE::formats::json::StringBuilder& sw)
 {
-        const auto result = k__ns__Enum__Foo_Mapping.TryFindByFirst(value);
+        const auto result = kFooInEnumMapping.TryFindByFirst(value);
         if (result.has_value()) {
             WriteToStream(*result, sw);
         } else {
@@ -320,10 +320,10 @@ void WriteToStream(
 }
 
 void WriteToStream(
-    [[maybe_unused]] const Enum::With_Fallback& value,
+    [[maybe_unused]] const Enum::Fallback& value,
     USERVER_NAMESPACE::formats::json::StringBuilder& sw)
 {
-        const auto result = k__ns__Enum__With_Fallback_Mapping.TryFindByFirst(value);
+        const auto result = kFallbackInEnumMapping.TryFindByFirst(value);
         if (result.has_value()) {
             WriteToStream(*result, sw);
         } else {
@@ -332,10 +332,10 @@ void WriteToStream(
 }
 
 void WriteToStream(
-    [[maybe_unused]] const Enum::Open_Value& value,
+    [[maybe_unused]] const Enum::Open& value,
     USERVER_NAMESPACE::formats::json::StringBuilder& sw)
 {
-        const auto result = k__ns__Enum__Open_Value_Mapping.TryFindByFirst(value);
+        const auto result = kOpenInEnumMapping.TryFindByFirst(value);
         if (result.has_value()) {
             WriteToStream(*result, sw);
         } else {
@@ -360,22 +360,22 @@ void WriteToStream(
             *value.foo
         }, sw);
     }
-    if (value.with_fallback && hide_field_name != "with_fallback") {
-        sw.Key("with_fallback");
-        WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::With_Fallback>{
-            *value.with_fallback
+    if (value.fallback && hide_field_name != "fallback") {
+        sw.Key("fallback");
+        WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Fallback>{
+            *value.fallback
         }, sw);
     }
-    if (value.open_value && hide_field_name != "open_value") {
-        sw.Key("open_value");
-        WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value>>{
-            *value.open_value
+    if (value.open && hide_field_name != "open") {
+        sw.Key("open");
+        WriteToStream(USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open>>{
+            *value.open
         }, sw);
     }
 }
 
 USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::Foo value) {
-    const auto result = k__ns__Enum__Foo_Mapping.TryFindByFirst(value);
+    const auto result = kFooInEnumMapping.TryFindByFirst(value);
     if (result.has_value()) {
         return *result;
     }
@@ -386,27 +386,27 @@ std::string ToString(Enum::Foo value) {
     return std::string{ToStringView(value)};
 }
 
-USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::With_Fallback value) {
-    const auto result = k__ns__Enum__With_Fallback_Mapping.TryFindByFirst(value);
+USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::Fallback value) {
+    const auto result = kFallbackInEnumMapping.TryFindByFirst(value);
     if (result.has_value()) {
         return *result;
     }
     throw std::runtime_error(fmt::format("Invalid enum value: {}", static_cast<int>(value)));
 }
 
-std::string ToString(Enum::With_Fallback value) {
+std::string ToString(Enum::Fallback value) {
     return std::string{ToStringView(value)};
 }
 
-USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::Open_Value value) {
-    const auto result = k__ns__Enum__Open_Value_Mapping.TryFindByFirst(value);
+USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::Open value) {
+    const auto result = kOpenInEnumMapping.TryFindByFirst(value);
     if (result.has_value()) {
         return *result;
     }
     throw std::runtime_error(fmt::format("Invalid enum value: {}", static_cast<int>(value)));
 }
 
-std::string ToString(Enum::Open_Value value) {
+std::string ToString(Enum::Open value) {
     return std::string{ToStringView(value)};
 }
 
@@ -416,11 +416,11 @@ fmt::format_context::iterator fmt::formatter<ns::Enum::Foo>::format(const ns::En
     return fmt::format_to(ctx.out(), "{}", ToStringView(value));
 }
 
-fmt::format_context::iterator fmt::formatter<ns::Enum::With_Fallback>::format(const ns::Enum::With_Fallback& value, fmt::format_context& ctx) const {
+fmt::format_context::iterator fmt::formatter<ns::Enum::Fallback>::format(const ns::Enum::Fallback& value, fmt::format_context& ctx) const {
     return fmt::format_to(ctx.out(), "{}", ToStringView(value));
 }
 
-fmt::format_context::iterator fmt::formatter<ns::Enum::Open_Value>::format(const ns::Enum::Open_Value& value, fmt::format_context& ctx) const {
+fmt::format_context::iterator fmt::formatter<ns::Enum::Open>::format(const ns::Enum::Open& value, fmt::format_context& ctx) const {
     return fmt::format_to(ctx.out(), "{}", ToStringView(value));
 }
 

@@ -8,3 +8,11 @@ definitions:
                 enum:
                   - '1'
                   - '!/-2'
+
+    # The StatusValues lookup table must not shadow the public kMapForStatusValues array.
+    MapForStatus:
+        type: string
+        enum: [pending, paid]
+    StatusValues:
+        type: string
+        enum: [approved, cancelled]

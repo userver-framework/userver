@@ -1805,7 +1805,7 @@ V1LikeTriggerRequest::Animation Convert(
       std::string_view value,
       USERVER_NAMESPACE::chaotic::convert::To<V1LikeTriggerRequest::Animation>)
 {
-    const auto result = k__ns__V1LikeTriggerRequest__Animation_Mapping.TryFindBySecond(value);
+    const auto result = kAnimationInV1LikeTriggerRequestMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }
@@ -1816,7 +1816,7 @@ std::optional<V1LikeTriggerRequest::Animation> TryConvert(
     std::string_view value,
     USERVER_NAMESPACE::chaotic::convert::To<V1LikeTriggerRequest::Animation>) noexcept
 {
-    return k__ns__V1LikeTriggerRequest__Animation_Mapping.TryFindBySecond(value);
+    return kAnimationInV1LikeTriggerRequestMapping.TryFindBySecond(value);
 }
 
 V1LikeTriggerRequest::Animation Parse(std::string_view value, USERVER_NAMESPACE::formats::parse::To<V1LikeTriggerRequest::Animation>)
@@ -1850,7 +1850,7 @@ void WriteToStream(
     [[maybe_unused]] const V1LikeTriggerRequest::Animation& value,
     USERVER_NAMESPACE::formats::json::StringBuilder& sw)
 {
-        const auto result = k__ns__V1LikeTriggerRequest__Animation_Mapping.TryFindByFirst(value);
+        const auto result = kAnimationInV1LikeTriggerRequestMapping.TryFindByFirst(value);
         if (result.has_value()) {
             WriteToStream(*result, sw);
         } else {
@@ -1902,7 +1902,7 @@ void WriteToStream(
 }
 
 USERVER_NAMESPACE::utils::StringLiteral ToStringView(V1LikeTriggerRequest::Animation value) {
-    const auto result = k__ns__V1LikeTriggerRequest__Animation_Mapping.TryFindByFirst(value);
+    const auto result = kAnimationInV1LikeTriggerRequestMapping.TryFindByFirst(value);
     if (result.has_value()) {
         return *result;
     }

@@ -490,7 +490,7 @@ V1FileNewResponse Parse(
     return res;
 }
 
-constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__V1LikeTriggerRequest__Animation_Mapping = [](auto selector) {
+constexpr USERVER_NAMESPACE::utils::TrivialBiMap kAnimationInV1LikeTriggerRequestMapping = [](auto selector) {
     return selector().template Type<V1LikeTriggerRequest::Animation, USERVER_NAMESPACE::utils::StringLiteral>()
         .Case(V1LikeTriggerRequest::Animation::kLike, "like")
         .Case(V1LikeTriggerRequest::Animation::kDislike, "dislike")
@@ -518,7 +518,7 @@ V1LikeTriggerRequest::Animation Parse(
     USERVER_NAMESPACE::formats::parse::To<V1LikeTriggerRequest::Animation>)
 {
     const auto value = val.template As<std::string>();
-    const auto result = k__ns__V1LikeTriggerRequest__Animation_Mapping.TryFindBySecond(value);
+    const auto result = kAnimationInV1LikeTriggerRequestMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }

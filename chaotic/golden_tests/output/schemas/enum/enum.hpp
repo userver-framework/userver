@@ -25,40 +25,40 @@ struct Enum {
         Foo::kThree,
     };
 
-    enum class With_Fallback {
+    enum class Fallback {
         kUnknown,
         kOne,
         kTwo,
     };
 
-    static constexpr With_Fallback kWith_FallbackValues [] = {
-        With_Fallback::kUnknown,
-        With_Fallback::kOne,
-        With_Fallback::kTwo,
+    static constexpr Fallback kFallbackValues [] = {
+        Fallback::kUnknown,
+        Fallback::kOne,
+        Fallback::kTwo,
     };
 
-    enum class Open_Value {
+    enum class Open {
         kOrder,
         kShipment,
     };
 
-    static constexpr Open_Value kOpen_ValueValues [] = {
-        Open_Value::kOrder,
-        Open_Value::kShipment,
+    static constexpr Open kOpenValues [] = {
+        Open::kOrder,
+        Open::kShipment,
     };
 
     std::optional<::ns::Enum::Foo> foo{};
-    std::optional<::ns::Enum::With_Fallback> with_fallback{};
-    std::optional<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value>> open_value{};
+    std::optional<::ns::Enum::Fallback> fallback{};
+    std::optional<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open>> open{};
 };
 
 bool operator==(const Enum & lhs,const Enum & rhs);
 
 USERVER_NAMESPACE::logging::LogHelper& operator<<(USERVER_NAMESPACE::logging::LogHelper& lh, const Enum::Foo& value);
 
-USERVER_NAMESPACE::logging::LogHelper& operator<<(USERVER_NAMESPACE::logging::LogHelper& lh, const Enum::With_Fallback& value);
+USERVER_NAMESPACE::logging::LogHelper& operator<<(USERVER_NAMESPACE::logging::LogHelper& lh, const Enum::Fallback& value);
 
-USERVER_NAMESPACE::logging::LogHelper& operator<<(USERVER_NAMESPACE::logging::LogHelper& lh, const Enum::Open_Value& value);
+USERVER_NAMESPACE::logging::LogHelper& operator<<(USERVER_NAMESPACE::logging::LogHelper& lh, const Enum::Open& value);
 
 USERVER_NAMESPACE::logging::LogHelper& operator<<(USERVER_NAMESPACE::logging::LogHelper& lh, const Enum& value);
 
@@ -66,13 +66,13 @@ Enum::Foo Parse(
     USERVER_NAMESPACE::formats::json::Value json,
     USERVER_NAMESPACE::formats::parse::To<Enum::Foo>);
 
-Enum::With_Fallback Parse(
+Enum::Fallback Parse(
     USERVER_NAMESPACE::formats::json::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback>);
 
-Enum::Open_Value Parse(
+Enum::Open Parse(
     USERVER_NAMESPACE::formats::json::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open>);
 
 Enum Parse(
     USERVER_NAMESPACE::formats::json::Value json,
@@ -82,13 +82,13 @@ Enum::Foo Parse(
     USERVER_NAMESPACE::formats::yaml::Value json,
     USERVER_NAMESPACE::formats::parse::To<Enum::Foo>);
 
-Enum::With_Fallback Parse(
+Enum::Fallback Parse(
     USERVER_NAMESPACE::formats::yaml::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback>);
 
-Enum::Open_Value Parse(
+Enum::Open Parse(
     USERVER_NAMESPACE::formats::yaml::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open>);
 
 Enum Parse(
     USERVER_NAMESPACE::formats::yaml::Value json,
@@ -98,13 +98,13 @@ Enum::Foo Parse(
     USERVER_NAMESPACE::yaml_config::Value json,
     USERVER_NAMESPACE::formats::parse::To<Enum::Foo>);
 
-Enum::With_Fallback Parse(
+Enum::Fallback Parse(
     USERVER_NAMESPACE::yaml_config::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback>);
 
-Enum::Open_Value Parse(
+Enum::Open Parse(
     USERVER_NAMESPACE::yaml_config::Value json,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open>);
 
 Enum Parse(
     USERVER_NAMESPACE::yaml_config::Value json,
@@ -116,11 +116,11 @@ bool MayParseAs(
 
 bool MayParseAs(
     const USERVER_NAMESPACE::formats::json::Value& value,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback>);
 
 bool MayParseAs(
     const USERVER_NAMESPACE::formats::json::Value& value,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open>);
 
 bool MayParseAs(
     const USERVER_NAMESPACE::formats::json::Value& value,
@@ -144,40 +144,40 @@ Enum::Foo Parse(
     std::string_view value,
     USERVER_NAMESPACE::formats::parse::To<Enum::Foo>);
 
-Enum::With_Fallback Convert(
+Enum::Fallback Convert(
     std::string_view value,
-    USERVER_NAMESPACE::chaotic::convert::To<Enum::With_Fallback>);
+    USERVER_NAMESPACE::chaotic::convert::To<Enum::Fallback>);
 
-std::optional<Enum::With_Fallback> TryConvert(
+std::optional<Enum::Fallback> TryConvert(
     std::string_view value,
-    USERVER_NAMESPACE::chaotic::convert::To<Enum::With_Fallback>) noexcept;
+    USERVER_NAMESPACE::chaotic::convert::To<Enum::Fallback>) noexcept;
 
-Enum::With_Fallback Parse(
+Enum::Fallback Parse(
     std::string_view value,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback>);
 
-Enum::Open_Value Convert(
+Enum::Open Convert(
     std::string_view value,
-    USERVER_NAMESPACE::chaotic::convert::To<Enum::Open_Value>);
+    USERVER_NAMESPACE::chaotic::convert::To<Enum::Open>);
 
-std::optional<Enum::Open_Value> TryConvert(
+std::optional<Enum::Open> TryConvert(
     std::string_view value,
-    USERVER_NAMESPACE::chaotic::convert::To<Enum::Open_Value>) noexcept;
+    USERVER_NAMESPACE::chaotic::convert::To<Enum::Open>) noexcept;
 
-Enum::Open_Value Parse(
+Enum::Open Parse(
     std::string_view value,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value>);
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open>);
 
 USERVER_NAMESPACE::formats::json::Value Serialize(
     const Enum::Foo& value,
     USERVER_NAMESPACE::formats::serialize::To<USERVER_NAMESPACE::formats::json::Value>);
 
 USERVER_NAMESPACE::formats::json::Value Serialize(
-    const Enum::With_Fallback& value,
+    const Enum::Fallback& value,
     USERVER_NAMESPACE::formats::serialize::To<USERVER_NAMESPACE::formats::json::Value>);
 
 USERVER_NAMESPACE::formats::json::Value Serialize(
-    const Enum::Open_Value& value,
+    const Enum::Open& value,
     USERVER_NAMESPACE::formats::serialize::To<USERVER_NAMESPACE::formats::json::Value>);
 
 USERVER_NAMESPACE::formats::json::Value Serialize(
@@ -189,11 +189,11 @@ void WriteToStream(
     USERVER_NAMESPACE::formats::json::StringBuilder& sw);
 
 void WriteToStream(
-    const Enum::With_Fallback& value,
+    const Enum::Fallback& value,
     USERVER_NAMESPACE::formats::json::StringBuilder& sw);
 
 void WriteToStream(
-    const Enum::Open_Value& value,
+    const Enum::Open& value,
     USERVER_NAMESPACE::formats::json::StringBuilder& sw);
 
 void WriteToStream(
@@ -205,11 +205,11 @@ void WriteToStream(
 std::string ToString(Enum::Foo value);
 USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::Foo value);
 
-std::string ToString(Enum::With_Fallback value);
-USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::With_Fallback value);
+std::string ToString(Enum::Fallback value);
+USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::Fallback value);
 
-std::string ToString(Enum::Open_Value value);
-USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::Open_Value value);
+std::string ToString(Enum::Open value);
+USERVER_NAMESPACE::utils::StringLiteral ToStringView(Enum::Open value);
 
 }  // namespace ns
 
@@ -223,8 +223,8 @@ struct fmt::formatter<ns::Enum::Foo> {
 };
 
 template<>
-struct fmt::formatter<ns::Enum::With_Fallback> {
-    fmt::format_context::iterator format(const ns::Enum::With_Fallback&, fmt::format_context&) const;
+struct fmt::formatter<ns::Enum::Fallback> {
+    fmt::format_context::iterator format(const ns::Enum::Fallback&, fmt::format_context&) const;
 
     constexpr fmt::format_parse_context::iterator parse(fmt::format_parse_context& ctx) {
         return ctx.begin();
@@ -232,8 +232,8 @@ struct fmt::formatter<ns::Enum::With_Fallback> {
 };
 
 template<>
-struct fmt::formatter<ns::Enum::Open_Value> {
-    fmt::format_context::iterator format(const ns::Enum::Open_Value&, fmt::format_context&) const;
+struct fmt::formatter<ns::Enum::Open> {
+    fmt::format_context::iterator format(const ns::Enum::Open&, fmt::format_context&) const;
 
     constexpr fmt::format_parse_context::iterator parse(fmt::format_parse_context& ctx) {
         return ctx.begin();

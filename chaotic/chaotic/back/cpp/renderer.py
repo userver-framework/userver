@@ -82,6 +82,12 @@ def shortest_cpp_name(type_: cpp_types.CppType, blacklist: list[str] | None = No
         return type_.cpp_global_name()
 
 
+def enum_map_name(type_: cpp_types.CppType) -> str:
+    # In separates scopes. Escape literal In and _ with digits, which cannot start a C++ identifier.
+    name = shortest_cpp_name(type_).removeprefix('::').replace('In', 'In0').replace('_', 'In1')
+    return 'k' + 'In'.join(reversed(name.split('::'))) + 'Mapping'
+
+
 def cpp_namespace(name: str) -> str:
     if '::' not in name:
         return ''
@@ -187,6 +193,7 @@ def make_env() -> jinja2.Environment:
     env.globals['close_namespace'] = close_namespace
     env.globals['get_current_namespace'] = get_current_namespace
     env.globals['shortest_cpp_name'] = shortest_cpp_name
+    env.globals['enum_map_name'] = enum_map_name
     env.globals['has_json_parse'] = has_json_parse
 
     return env

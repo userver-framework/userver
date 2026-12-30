@@ -24,7 +24,7 @@
         };
       {% endif %}
     {% elif type.get_py_type() == 'CppIntEnum' %}
-        constexpr {{ userver }}::utils::TrivialBiMap k{{ type.cpp_global_struct_field_name() }}_Mapping = [](auto selector) {
+        constexpr {{ userver }}::utils::TrivialBiMap {{ enum_map_name(type) }} = [](auto selector) {
             return selector().template Type<{{ shortest_cpp_name(type) }}, int>()
               {% for item in type.enums %}
                 .Case({{ shortest_cpp_name(type) }}::k{{ item.cpp_name }}, {{ item.value }})
@@ -32,7 +32,7 @@
             ;
         };
     {% elif type.get_py_type() == 'CppStringEnum' %}
-        constexpr {{ userver }}::utils::TrivialBiMap k{{ type.cpp_global_struct_field_name() }}_Mapping = [](auto selector) {
+        constexpr {{ userver }}::utils::TrivialBiMap {{ enum_map_name(type) }} = [](auto selector) {
             return selector().template Type<{{ shortest_cpp_name(type) }}, {{ userver }}::utils::StringLiteral>()
               {% for item in type.enums %}
                 .Case({{ shortest_cpp_name(type) }}::{{ item.cpp_name }}, {{ item.raw_name | cpp_string_literal }})
@@ -132,7 +132,7 @@
             {{ userver }}::formats::parse::To<{{ local_name }}>)
         {
             const auto value = val.template As<std::string>();
-            const auto result = k{{ type.cpp_global_struct_field_name() }}_Mapping.TryFindBySecond(value);
+            const auto result = {{ enum_map_name(type) }}.TryFindBySecond(value);
             if (result.has_value()) {
                 return *result;
             }

@@ -155,7 +155,7 @@
     {% if type.get_py_type() == 'CppIntEnum' %}
         {% set local_name = shortest_cpp_name(type) %}
         {{ local_name }} Convert(std::int64_t value, {{ userver }}::chaotic::convert::To<{{ local_name }}>) {
-            const auto result = k{{ type.cpp_global_struct_field_name() }}_Mapping.TryFindBySecond(value);
+            const auto result = {{ enum_map_name(type) }}.TryFindBySecond(value);
             if (result.has_value()) {
                 return *result;
             }
@@ -163,7 +163,7 @@
         }
 
         std::optional<{{ local_name }}> TryConvert(std::int64_t value, {{ userver }}::chaotic::convert::To<{{ local_name }}>) noexcept {
-            return k{{ type.cpp_global_struct_field_name() }}_Mapping.TryFindBySecond(value);
+            return {{ enum_map_name(type) }}.TryFindBySecond(value);
         }
     {% elif type.get_py_type() == 'CppStringEnum' %}
         {% set local_name = shortest_cpp_name(type) %}
@@ -171,7 +171,7 @@
               std::string_view value,
               {{userver}}::chaotic::convert::To<{{ local_name }}>)
         {
-            const auto result = k{{ type.cpp_global_struct_field_name() }}_Mapping.TryFindBySecond(value);
+            const auto result = {{ enum_map_name(type) }}.TryFindBySecond(value);
             if (result.has_value()) {
                 return *result;
             }
@@ -186,7 +186,7 @@
             std::string_view value,
             {{userver}}::chaotic::convert::To<{{ local_name }}>) noexcept
         {
-            return k{{ type.cpp_global_struct_field_name() }}_Mapping.TryFindBySecond(value);
+            return {{ enum_map_name(type) }}.TryFindBySecond(value);
         }
 
         {{ local_name }} Parse(std::string_view value, {{userver}}::formats::parse::To<{{ local_name }}>)
@@ -276,7 +276,7 @@
             const {{ local_name }}& value,
             {{ userver }}::formats::serialize::To<{{ userver }}::formats::json::Value> to)
         {
-            const auto result = k{{ type.cpp_global_struct_field_name() }}_Mapping.TryFindByFirst(value);
+            const auto result = {{ enum_map_name(type) }}.TryFindByFirst(value);
             if (result.has_value()) {
                 return Serialize(*result, to);
             }
@@ -328,7 +328,7 @@
               {% endfor %}
             }
           {% else %}
-            const auto result = k{{ type.cpp_global_struct_field_name() }}_Mapping.TryFindByFirst(value);
+            const auto result = {{ enum_map_name(type) }}.TryFindByFirst(value);
             if (result.has_value()) {
                 return *result;
             }

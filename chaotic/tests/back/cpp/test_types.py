@@ -1,5 +1,6 @@
 import pytest
 
+from chaotic.back.cpp import renderer
 from chaotic.back.cpp import type_name
 from chaotic.back.cpp import types
 from chaotic.front import types as front_types
@@ -21,6 +22,29 @@ def test_get_includes_by_cpp_type_smoke():
     assert types.CppType.get_includes_by_cpp_type(
         'userver::utils::StrongTypedef<xxx, std::string>',
     ) == ['userver/utils/strong_typedef.hpp', 'userver/chaotic/io/xxx.hpp']
+
+
+@pytest.mark.parametrize(
+    ('name', 'expected'),
+    [
+        ('Status', 'kStatusMapping'),
+        ('Order::Status', 'kStatusInOrderMapping'),
+        ('Payment::Status', 'kStatusInPaymentMapping'),
+        ('StatusInOrder', 'kStatusIn0OrderMapping'),
+        ('Status_Order', 'kStatusIn1OrderMapping'),
+        ('StatusIn1Order', 'kStatusIn01OrderMapping'),
+        ('Status__Order', 'kStatusIn1In1OrderMapping'),
+        ('Input', 'kIn0putMapping'),
+    ],
+)
+def test_enum_mapping_name(name, expected):
+    schema = types.CppType(
+        raw_cpp_type=type_name.TypeName(name),
+        json_schema=front_types.Schema(),
+        nullable=False,
+        user_cpp_type=None,
+    )
+    assert renderer.enum_map_name(schema) == expected
 
 
 def test_need_to_json_string():

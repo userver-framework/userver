@@ -147,7 +147,7 @@ Rectangle Parse(
     return res;
 }
 
-constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Status_Mapping = [](auto selector) {
+constexpr USERVER_NAMESPACE::utils::TrivialBiMap kStatusMapping = [](auto selector) {
     return selector().template Type<Status, USERVER_NAMESPACE::utils::StringLiteral>()
         .Case(Status::kPending, "pending")
         .Case(Status::kRunning, "running")
@@ -161,7 +161,7 @@ Status Parse(
     USERVER_NAMESPACE::formats::parse::To<Status>)
 {
     const auto value = val.template As<std::string>();
-    const auto result = k__ns__Status_Mapping.TryFindBySecond(value);
+    const auto result = kStatusMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }

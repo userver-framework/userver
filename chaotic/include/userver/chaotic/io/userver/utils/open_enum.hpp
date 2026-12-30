@@ -22,7 +22,7 @@ utils::OpenEnum<Known> Convert(std::string_view value, To<utils::OpenEnum<Known>
 
 template <typename Known>
 utils::OpenEnum<Known> Convert(std::same_as<std::string> auto&& value, To<utils::OpenEnum<Known>>) {
-    return utils::OpenEnum<Known>{std::move(value)};
+    return utils::OpenEnum<Known>{std::forward<decltype(value)>(value)};
 }
 
 template <typename Known>

@@ -1,0 +1,11 @@
+---
+InheritParentConfig: true
+HeaderFileExtensions: ["", h, hh, hpp, hxx, ipp]
+CheckOptions:
+  # Narrowing these enums changes the layout of generated models.
+  - key: performance-enum-size.EnumIgnoreList
+    value: '::ns::Enum::Fallback;::ns::Enum::Open'
+  # SAX field names are non-type template arguments and affect mangled names.
+  # Keep the parent exemptions and add only the fallback and open fields.
+  - key: readability-identifier-naming.ConstexprVariableIgnoredRegexp
+    value: '^[a-z0-9]+([_]?[a-z0-9]+)*$|^SimpleExceptionMessage$|^k_ns_EnumFieldName(fallback|open)$'

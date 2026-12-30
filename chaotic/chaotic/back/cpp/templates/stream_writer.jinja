@@ -112,7 +112,7 @@
             {% elif type.get_py_type() in ('CppPrimitiveType', 'CppStringWithFormat', 'CppArray', 'CppRef', 'CppVariant', 'CppVariantWithDiscriminator') %}
                 {# No new type #}
             {% elif type.get_py_type() in ('CppIntEnum', 'CppStringEnum') %}
-                const auto result = k{{ type.cpp_global_struct_field_name() }}_Mapping.TryFindByFirst(value);
+                const auto result = {{ enum_map_name(type) }}.TryFindByFirst(value);
                 if (result.has_value()) {
                     WriteToStream(*result, sw);
                 } else {

@@ -13,7 +13,7 @@
 
 namespace ns {
 
-constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__Foo_Mapping = [](auto selector) {
+constexpr USERVER_NAMESPACE::utils::TrivialBiMap kFooInEnumMapping = [](auto selector) {
     return selector().template Type<Enum::Foo, USERVER_NAMESPACE::utils::StringLiteral>()
         .Case(Enum::Foo::kOne, "one")
         .Case(Enum::Foo::kTwo, "two")
@@ -21,26 +21,26 @@ constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__Foo_Mapping = [](a
     ;
 };
 
-constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__With_Fallback_Mapping = [](auto selector) {
-    return selector().template Type<Enum::With_Fallback, USERVER_NAMESPACE::utils::StringLiteral>()
-        .Case(Enum::With_Fallback::kUnknown, "unknown")
-        .Case(Enum::With_Fallback::kOne, "one")
-        .Case(Enum::With_Fallback::kTwo, "two")
+constexpr USERVER_NAMESPACE::utils::TrivialBiMap kFallbackInEnumMapping = [](auto selector) {
+    return selector().template Type<Enum::Fallback, USERVER_NAMESPACE::utils::StringLiteral>()
+        .Case(Enum::Fallback::kUnknown, "unknown")
+        .Case(Enum::Fallback::kOne, "one")
+        .Case(Enum::Fallback::kTwo, "two")
     ;
 };
 
-constexpr USERVER_NAMESPACE::utils::TrivialBiMap k__ns__Enum__Open_Value_Mapping = [](auto selector) {
-    return selector().template Type<Enum::Open_Value, USERVER_NAMESPACE::utils::StringLiteral>()
-        .Case(Enum::Open_Value::kOrder, "order")
-        .Case(Enum::Open_Value::kShipment, "shipment")
+constexpr USERVER_NAMESPACE::utils::TrivialBiMap kOpenInEnumMapping = [](auto selector) {
+    return selector().template Type<Enum::Open, USERVER_NAMESPACE::utils::StringLiteral>()
+        .Case(Enum::Open::kOrder, "order")
+        .Case(Enum::Open::kShipment, "shipment")
     ;
 };
 
 constexpr USERVER_NAMESPACE::utils::TrivialSet k__ns__Enum_PropertiesNames = [](auto selector) {
     return selector().template Type<USERVER_NAMESPACE::utils::StringLiteral>()
         .Case("foo")
-        .Case("with_fallback")
-        .Case("open_value")
+        .Case("fallback")
+        .Case("open")
     ;
 };
 
@@ -50,7 +50,7 @@ Enum::Foo Parse(
     USERVER_NAMESPACE::formats::parse::To<Enum::Foo>)
 {
     const auto value = val.template As<std::string>();
-    const auto result = k__ns__Enum__Foo_Mapping.TryFindBySecond(value);
+    const auto result = kFooInEnumMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }
@@ -58,29 +58,29 @@ Enum::Foo Parse(
 }
 
 template <USERVER_NAMESPACE::formats::common::IsFormatValue Value>
-Enum::With_Fallback Parse(
+Enum::Fallback Parse(
     Value val,
-    USERVER_NAMESPACE::formats::parse::To<Enum::With_Fallback>)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Fallback>)
 {
     const auto value = val.template As<std::string>();
-    const auto result = k__ns__Enum__With_Fallback_Mapping.TryFindBySecond(value);
+    const auto result = kFallbackInEnumMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }
-    return Enum::With_Fallback::kUnknown;
+    return Enum::Fallback::kUnknown;
 }
 
 template <USERVER_NAMESPACE::formats::common::IsFormatValue Value>
-Enum::Open_Value Parse(
+Enum::Open Parse(
     Value val,
-    USERVER_NAMESPACE::formats::parse::To<Enum::Open_Value>)
+    USERVER_NAMESPACE::formats::parse::To<Enum::Open>)
 {
     const auto value = val.template As<std::string>();
-    const auto result = k__ns__Enum__Open_Value_Mapping.TryFindBySecond(value);
+    const auto result = kOpenInEnumMapping.TryFindBySecond(value);
     if (result.has_value()) {
         return *result;
     }
-    USERVER_NAMESPACE::chaotic::ThrowForValue(fmt::format("Invalid enum value ({}) for type ::ns::Enum::Open_Value", value), val);
+    USERVER_NAMESPACE::chaotic::ThrowForValue(fmt::format("Invalid enum value ({}) for type ::ns::Enum::Open", value), val);
 }
 
 template <USERVER_NAMESPACE::formats::common::IsFormatValue Value>
@@ -95,11 +95,11 @@ Enum Parse(
         .foo = value["foo"].template As<
             std::optional<USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Foo>>
         >(),
-        .with_fallback = value["with_fallback"].template As<
-            std::optional<USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::With_Fallback>>
+        .fallback = value["fallback"].template As<
+            std::optional<USERVER_NAMESPACE::chaotic::Primitive<::ns::Enum::Fallback>>
         >(),
-        .open_value = value["open_value"].template As<
-            std::optional<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open_Value>>>
+        .open = value["open"].template As<
+            std::optional<USERVER_NAMESPACE::chaotic::Primitive<USERVER_NAMESPACE::utils::OpenEnum<::ns::Enum::Open>>>
         >(),
     };
 

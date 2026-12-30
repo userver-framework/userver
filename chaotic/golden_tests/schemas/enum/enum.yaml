@@ -10,14 +10,14 @@ components:
                       - one
                       - two
                       - three
-                with_fallback:
+                fallback:
                     type: string
                     enum:
                       - unknown
                       - one
                       - two
                     x-usrv-with-fallback: true
-                open_value:
+                open:
                     type: string
                     enum: [order, shipment]
                     x-usrv-open-enum: true
