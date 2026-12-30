@@ -28,7 +28,8 @@ jobs:
                     conanflags: ''
                     tests-env: 'JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64'
                   - os: macos-15
-                    conanflags: ''
+                    # The Boost Conan recipe can fail when packaging Cobalt's optional SSL library.
+                    conanflags: "-o 'boost/*:without_cobalt=True'"
                     tests-env: ''
 
         steps:
