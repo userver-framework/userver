@@ -176,10 +176,13 @@ public:
     /// Call this before sharing the request with concurrent readers.
     ///
     /// The parsed fields borrow the body until request destruction. After a
-    /// successful multipart parse, repeated calls are a no-op and attempts to
+    /// multipart parse, repeated calls are a no-op and attempts to
     /// replace or extract the body trigger @ref UINVARIANT. Other content types
     /// yield an empty set of fields and leave the body mutable.
-    /// @throws server::handlers::RequestParseError for malformed multipart data.
+    ///
+    /// A malformed multipart body is not an error here: it is logged and yields an
+    /// empty set of fields, never a partially parsed one. Whether a missing form is
+    /// fatal is up to the handler, which answers with its own status.
     /// @throws server::handlers::ClientError if the multipart body is still encoded.
     void ParseMultipartFormData();
 

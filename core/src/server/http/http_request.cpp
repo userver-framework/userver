@@ -13,6 +13,7 @@
 #include <userver/http/parser/http_request_parse_args.hpp>
 #include <userver/logging/impl/access_tskv_log_extra_registry.hpp>
 #include <userver/logging/impl/logger_base.hpp>
+#include <userver/logging/log.hpp>
 #include <userver/logging/logger.hpp>
 #include <userver/server/handlers/exceptions.hpp>
 #include <userver/server/request/request_context.hpp>
@@ -21,6 +22,7 @@
 #include <userver/utils/datetime.hpp>
 #include <userver/utils/encoding/tskv.hpp>
 #include <userver/utils/str_icase.hpp>
+#include <userver/utils/string_literal.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -169,6 +171,11 @@ std::vector<std::string> HttpRequest::ArgNames() const {
 }
 
 void HttpRequest::ParseMultipartFormData() {
+    static constexpr utils::StringLiteral kMultipartParseFailureWarning =
+        "Failed to parse the multipart/form-data body of this request, the handler will see no form arguments. "
+        "Whether that is an error is up to the handler: check GetFormDataArg() and answer with a status that "
+        "describes the handler's own contract.";
+
     if (pimpl_->multipart_state != Impl::MultipartState::kNotParsed) {
         return;
     }
@@ -185,10 +192,11 @@ void HttpRequest::ParseMultipartFormData() {
     }
 
     FormDataArgs fields{impl::kZeroAllocationBucketCount, pimpl_->request_args.hash_function()};
-    if (!http::ParseMultipartFormData(content_type, RequestBody(), fields)) {
-        throw handlers::RequestParseError{handlers::ExternalBody{"invalid body of multipart/form-data request"}};
+    if (http::ParseMultipartFormData(content_type, RequestBody(), fields)) {
+        pimpl_->form_data_args = std::move(fields);
+    } else {
+        LOG_LIMITED_WARNING() << kMultipartParseFailureWarning;
     }
-    pimpl_->form_data_args = std::move(fields);
     pimpl_->multipart_state = Impl::MultipartState::kParsed;
 }
 
