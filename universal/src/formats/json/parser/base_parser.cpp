@@ -11,8 +11,8 @@ USERVER_IMPL_NODEBUG BaseParser::~BaseParser() = default;
 
 USERVER_IMPL_NODEBUG void BaseParser::Null() { Throw("null"); }
 USERVER_IMPL_NODEBUG void BaseParser::Bool(bool) { Throw("bool"); }
-USERVER_IMPL_NODEBUG void BaseParser::Int64(int64_t) { Throw("integer"); }
-USERVER_IMPL_NODEBUG void BaseParser::Uint64(uint64_t) { Throw("integer"); }
+USERVER_IMPL_NODEBUG void BaseParser::Int64(std::int64_t) { Throw("integer"); }
+USERVER_IMPL_NODEBUG void BaseParser::Uint64(std::uint64_t) { Throw("integer"); }
 USERVER_IMPL_NODEBUG void BaseParser::Double(double) { Throw("double"); }
 USERVER_IMPL_NODEBUG void BaseParser::String(std::string_view) { Throw("string"); }
 USERVER_IMPL_NODEBUG void BaseParser::StartObject() { Throw("object"); }

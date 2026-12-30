@@ -4,6 +4,8 @@
 /// @brief @copybrief formats::json::parser::BaseParser
 /// @ingroup userver_universal
 
+#include <cstdint>
+
 #include <userver/formats/json/parser/exception.hpp>
 #include <userver/formats/json/parser/parser_state.hpp>
 
@@ -25,8 +27,8 @@ public:
 
     virtual void Null();
     virtual void Bool(bool);
-    virtual void Int64(int64_t);
-    virtual void Uint64(uint64_t);
+    virtual void Int64(std::int64_t);
+    virtual void Uint64(std::uint64_t);
     virtual void Double(double);
     virtual void String(std::string_view);
     virtual void StartObject();
