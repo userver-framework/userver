@@ -30,6 +30,8 @@ components_manager:
         dns-client:
             fs-task-processor: fs-task-processor
 
+        congestion-control:
+
         server:
             listener:
                 port: 8080
