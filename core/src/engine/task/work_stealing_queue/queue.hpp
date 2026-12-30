@@ -32,8 +32,7 @@ public:
 
 private:
     friend class Worker;
-
-    void DoPush(impl::TaskContext* context);
+    friend class ExternalPushTest;
 
     static Worker* GetLocalWorker() noexcept;
 

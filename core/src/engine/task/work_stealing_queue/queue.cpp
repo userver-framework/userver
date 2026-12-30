@@ -1,5 +1,7 @@
 #include <engine/task/work_stealing_queue/queue.hpp>
 
+#include <utility>
+
 #include <userver/compiler/impl/tls.hpp>
 #include <userver/utils/assert.hpp>
 #include <userver/utils/fixed_array.hpp>
@@ -36,23 +38,17 @@ Worker* Queue::GetLocalWorker() noexcept {
 
 void Queue::Push(boost::intrusive_ptr<impl::TaskContext>&& context) {
     UASSERT(context);
-    DoPush(context.get());
-    context.detach();
-}
+    Worker* const worker = GetLocalWorker();
+    const bool is_local = (worker != nullptr) && (worker->GetOwner() == this);
 
-void Queue::DoPush(impl::TaskContext* const context) {
-    UASSERT(context);
-
-    if (context->IsBackground()) {
-        global_queue_.Push(boost::intrusive_ptr<impl::TaskContext>{context, /* add_ref= */ false});
+    // An external producer may resume the processor's last task. Keep its task counter token
+    // alive until notification completes. TaskProcessor joins its own workers before destruction.
+    const auto keep_alive = is_local ? nullptr : context->AcquireReferenceForScheduling();
+    if (is_local && !context->IsBackground()) {
+        worker->Push(context.get());
+        context.detach();
     } else {
-        Worker* const worker = GetLocalWorker();
-
-        if (worker != nullptr && worker->GetOwner() == this) {
-            worker->Push(context);
-        } else {
-            global_queue_.Push(boost::intrusive_ptr<impl::TaskContext>{context, /* add_ref= */ false});
-        }
+        global_queue_.Push(std::move(context));
     }
 
     coordinator_.NotifyNewTask();

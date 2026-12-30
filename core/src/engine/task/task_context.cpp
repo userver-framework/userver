@@ -572,6 +572,15 @@ boost::intrusive_ptr<TaskContext> TaskContext::AcquireLocalReference() noexcept 
     }
 }
 
+boost::intrusive_ptr<TaskContext> TaskContext::AcquireReferenceForScheduling() noexcept {
+    if (local_references_ != 0) [[likely]] {
+        return AcquireLocalReference();
+    }
+
+    // Cancellation can enqueue the task before Start() initializes the reserve.
+    return boost::intrusive_ptr{this};
+}
+
 void TaskContext::ReleaseLocalReference(boost::intrusive_ptr<TaskContext> self) noexcept {
     UASSERT(self);
     if constexpr (kUseLocalReferences) {

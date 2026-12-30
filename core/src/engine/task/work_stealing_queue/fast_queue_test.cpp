@@ -1,9 +1,14 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include <compiler/relax_cpu.hpp>
+#include <engine/impl/task_context_accessor.hpp>
 #include <engine/task/task_context.hpp>
 #include <engine/task/task_processor_config.hpp>
 #include <engine/task/work_stealing_queue/coordinator.hpp>
@@ -11,14 +16,106 @@
 #include <engine/task/work_stealing_queue/queue.hpp>
 #include <engine/task/work_stealing_queue/worker.hpp>
 #include <userver/engine/async.hpp>
+#include <userver/engine/deadline.hpp>
 #include <userver/engine/get_all.hpp>
+#include <userver/engine/impl/task_context_factory.hpp>
 #include <userver/engine/run_standalone.hpp>
+#include <userver/engine/single_use_event.hpp>
 #include <userver/engine/sleep.hpp>
 #include <userver/engine/task/current_task.hpp>
+#include <userver/engine/task/task.hpp>
 #include <userver/engine/task/task_processor_fwd.hpp>
 #include <userver/utest/utest.hpp>
+#include <userver/utils/fast_scope_guard.hpp>
 
 USERVER_NAMESPACE_BEGIN
+
+namespace engine::fast {
+
+class ExternalPushTest : public ::testing::Test {
+protected:
+    Queue& GetQueue() { return queue_; }
+
+    std::unique_lock<std::mutex> BlockWakeup() {
+        queue_.coordinator_.StepDownAsActiveWorker(queue_.workers_[0]);
+        return std::unique_lock{queue_.coordinator_.mutex_};
+    }
+
+    bool WaitAndReleaseTask() {
+        const auto deadline = Deadline::FromDuration(utest::kMaxTestWaitTime);
+        compiler::RelaxCpu relax;
+        while (!queue_.global_queue_.TryPop()) {
+            if (deadline.IsReached()) {
+                return false;
+            }
+            relax();
+        }
+        return true;
+    }
+
+    void TearDown() override {
+        queue_.StopProcessing();
+        // The producer may have published the task after the deadline.
+        queue_.global_queue_.TryPop();
+    }
+
+private:
+    Queue queue_{TaskProcessorConfig{.worker_threads = 2}};
+};
+
+UTEST_F(ExternalPushTest, KeepsTaskAliveThroughNotification) {
+    auto token = std::make_shared<int>();
+    const std::weak_ptr<int> payload{token};
+
+    // A wakeup before Start() can enqueue a task without a local reference reserve.
+    auto pending = impl::MakeTask({}, [token = std::move(token)] { return *token; }).Extract();
+
+    // Pause the producer between publishing the task and waking a worker.
+    auto lock = BlockWakeup();
+    std::thread producer{[this, &pending] { GetQueue().Push(std::move(pending)); }};
+    EXPECT_TRUE(WaitAndReleaseTask());
+    EXPECT_FALSE(payload.expired());
+
+    lock.unlock();
+    producer.join();
+    EXPECT_TRUE(payload.expired());
+}
+
+UTEST_F(ExternalPushTest, KeepsResultAliveAfterTaskFinishes) {
+    auto token = std::make_shared<int>();
+    const std::weak_ptr<int> payload{token};
+    SingleUseEvent started;
+    SingleUseEvent resume;
+    auto task = AsyncNoTracing([token = std::move(token), &started, &resume]() mutable {
+        started.Send();
+        resume.Wait();
+        return std::move(token);
+    });
+
+    // On a single worker the task has suspended by the time we get control back.
+    started.Wait();
+    ASSERT_EQ(task.GetState(), Task::State::kSuspended);
+    auto pending = impl::TaskContextAccessor::GetContext(task);
+    {
+        auto lock = BlockWakeup();
+        std::thread producer{[this, &pending] { GetQueue().Push(std::move(pending)); }};
+        const utils::FastScopeGuard cleanup{[&lock, &producer]() noexcept {
+            lock.unlock();
+            producer.join();
+        }};
+        ASSERT_TRUE(WaitAndReleaseTask());
+
+        // The fixture queue models the external push. Resume the task on its actual TaskProcessor
+        // and drop the last handle without extracting the result from the context.
+        resume.Send();
+        task.Wait();
+        impl::TaskContextAccessor::ExtractContext(std::move(task)).reset();
+        EXPECT_FALSE(payload.expired());
+    }
+    EXPECT_TRUE(payload.expired());
+}
+
+}  // namespace engine::fast
 
 TEST(FastWorkStealingQueue, Smoke) {
     engine::TaskProcessorPoolsConfig config{};

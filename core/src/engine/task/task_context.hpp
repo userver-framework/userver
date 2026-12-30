@@ -202,6 +202,9 @@ public:
     // Call only after Start() or PrepareTaskForFirstRun() initializes the reserve and before FinishTask() releases it.
     [[nodiscard]] boost::intrusive_ptr<TaskContext> AcquireLocalReference() noexcept;
 
+    // The caller must exclusively control the next run and take this reference before publishing the task.
+    [[nodiscard]] boost::intrusive_ptr<TaskContext> AcquireReferenceForScheduling() noexcept;
+
     // `self` must be non-null. The preconditions of AcquireLocalReference() apply to the referenced task.
     static void ReleaseLocalReference(boost::intrusive_ptr<TaskContext> self) noexcept;
 
@@ -318,7 +321,7 @@ private:
     std::optional<task_local::Storage> local_storage_{};
 
     // Unused strong references owned by the coroutine. Access only from the running coroutine or while exclusively
-    // controlling its next run, e.g. after a successful ClaimWakeup() and before Schedule().
+    // controlling its next run, e.g. after a successful ClaimWakeup() and before publishing the task.
     std::size_t local_references_{0};
 
     // refcounter for task abandoning (cancellation) in engine::SharedTask

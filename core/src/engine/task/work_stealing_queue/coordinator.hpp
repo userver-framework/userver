@@ -34,6 +34,8 @@ public:
     bool IsStopRequested() const noexcept;
 
 private:
+    friend class ExternalPushTest;
+
     struct StateView final {
         std::uint32_t idle;
         std::uint32_t spinning;
