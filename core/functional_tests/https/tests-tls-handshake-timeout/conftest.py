@@ -39,7 +39,8 @@ def service_client_session_factory(service_source_dir):
     def make_session(**kwargs):
         ssl_context = ssl.create_default_context()
         ssl_context.load_verify_locations(str(service_source_dir / 'cert.crt'))
-        kwargs['connector'] = aiohttp.TCPConnector(ssl=ssl_context)
+        # A pooled connection may expire while the test waits for the stalled handshake.
+        kwargs['connector'] = aiohttp.TCPConnector(ssl=ssl_context, force_close=True)
         return aiohttp.ClientSession(**kwargs)
 
     return make_session
