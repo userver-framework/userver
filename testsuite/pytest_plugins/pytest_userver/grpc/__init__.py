@@ -229,7 +229,7 @@ class Mockserver:
             mock.pop_handlers_for_token(self._token)
         self._installed_service_mocks.clear()
 
-    def __enter__(self) -> MockserverSession:
+    def __enter__(self) -> Mockserver:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
