@@ -8,14 +8,14 @@ paths:
         post:
             requestBody:
                 content:
-                    application/json:
+                    application/json: &json-body
                         schema:
                             type: object
                             properties:
                                 foo:
                                     type: string
                             additionalProperties: false
-                    multipart/form-data:
+                    multipart/form-data: &multipart-body
                         schema:
                             type: object
                             required:
@@ -26,7 +26,7 @@ paths:
                                 content:
                                     type: string
                             additionalProperties: false
-                    application/x-www-form-urlencoded:
+                    application/x-www-form-urlencoded: &form-body
                         schema:
                             type: object
                             required:
@@ -44,7 +44,7 @@ paths:
                                 is_smoking:
                                     type: boolean
                             additionalProperties: false
-                    application/octet-stream:
+                    application/octet-stream: &binary-body
                         schema:
                             type: string
             responses:
@@ -58,6 +58,89 @@ paths:
                                     bar:
                                         type: string
                                 additionalProperties: false
+                        application/octet-stream:
+                            schema:
+                                type: string
+
+    /single-json:
+        post:
+            operationId: SingleJson
+            requestBody:
+                required: true
+                content:
+                    application/json: *json-body
+            responses:
+                '200':
+                    description: OK
+                    content:
+                        application/json:
+                            schema:
+                                type: object
+                                properties:
+                                    foo:
+                                        type: string
+                                additionalProperties: false
+
+    /single-multipart:
+        post:
+            operationId: SingleMultipart
+            requestBody:
+                required: true
+                content:
+                    multipart/form-data: *multipart-body
+            responses:
+                '200':
+                    description: OK
+                    content:
+                        application/octet-stream:
+                            schema:
+                                type: string
+
+    /single-form:
+        post:
+            operationId: SingleForm
+            requestBody:
+                required: true
+                content:
+                    application/x-www-form-urlencoded: *form-body
+            responses:
+                '200':
+                    description: OK
+                    content:
+                        application/octet-stream:
+                            schema:
+                                type: string
+
+    /problem:
+        post:
+            operationId: Problem
+            requestBody:
+                required: true
+                content:
+                    application/problem+json: *json-body
+            responses:
+                '200':
+                    description: OK
+                    content:
+                        application/problem+json:
+                            schema:
+                                type: object
+                                properties:
+                                    foo:
+                                        type: string
+                                additionalProperties: false
+
+    /single-binary:
+        post:
+            operationId: SingleBinary
+            requestBody:
+                required: true
+                content:
+                    application/octet-stream: *binary-body
+            responses:
+                '200':
+                    description: OK
+                    content:
                         application/octet-stream:
                             schema:
                                 type: string

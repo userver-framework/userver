@@ -9,7 +9,7 @@ Response View::Handle(Request&& /*request*/, Deps&& /*deps*/, RequestContext& /*
 
 /*
 {% if op.request_bodies %}
-{% if op.request_bodies[0].content_type == 'application/json' %}
+{% if op.request_bodies[0].content_type == content_types.JSON %}
 std::string View::GetRequestBodyForLogging(const {{ userver }}::formats::json::Value& body) {
     (void)body;
     return {};

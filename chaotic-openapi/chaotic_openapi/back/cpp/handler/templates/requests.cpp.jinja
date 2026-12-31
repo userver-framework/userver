@@ -74,13 +74,13 @@ namespace {{ spec.cpp_namespace }}::{{ op.cpp_namespace() }} {
 {% endmacro %}
 
 {% macro _parse_body(body, prefix) %}
-    {% if body.content_type == 'application/json' %}
+    {% if body.content_type == content_types.JSON %}
         {{ _parse_json(body, prefix) }}
-    {% elif body.content_type == 'application/octet-stream' %}
+    {% elif body.content_type == content_types.OCTET_STREAM %}
         {{ _parse_octet_stream(prefix) }}
-    {% elif body.content_type == 'application/x-www-form-urlencoded' %}
+    {% elif body.content_type == content_types.FORM_URLENCODED %}
         {{ _parse_urlencoded(body, prefix) }}
-    {% elif body.content_type == 'multipart/form-data' %}
+    {% elif body.content_type == content_types.MULTIPART_FORM_DATA %}
         {{ _parse_multipart(body, prefix) }}
     {% else %}
         {{ NOT_IMPLEMENTED(body) }}

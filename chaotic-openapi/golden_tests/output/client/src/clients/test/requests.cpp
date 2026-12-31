@@ -14,7 +14,9 @@ namespace clients::test {
 
 namespace openapi = USERVER_NAMESPACE::chaotic::openapi;
 
-namespace testme::post {    static constexpr openapi::Name knumber = "number";
+namespace testme::post {
+
+static constexpr openapi::Name knumber = "number";
 static constexpr openapi::Name karray = "array";
 
 void SerializeRequest(const Request& request, const std::string& base_url, USERVER_NAMESPACE::clients::http::Request& http_request)
@@ -27,7 +29,11 @@ base_url + "/testme"
 openapi::WriteParameter<openapi::TrivialParameter<openapi::In::kQuery, knumber, std::string, std::string>>(request.number, sink);
 openapi::WriteParameter<openapi::ArrayParameter<openapi::In::kQuery, karray, ',', std::string, std::string>>(request.array, sink);
 
-http_request.data(ToString(USERVER_NAMESPACE::formats::json::ValueBuilder(request.body).ExtractValue()));
+    http_request.headers(USERVER_NAMESPACE::clients::http::Headers{
+    {USERVER_NAMESPACE::http::headers::kContentType, "application/json"}
+});
+
+  http_request.data(ToString(USERVER_NAMESPACE::formats::json::ValueBuilder(request.body).ExtractValue()));
 
 sink.Flush();
 

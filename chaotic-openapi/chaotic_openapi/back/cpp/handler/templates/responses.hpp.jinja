@@ -42,7 +42,7 @@ struct Response{{ response.status }} final {
     {% elif response.body | length == 1 %}
         {% set content_type = response.body.keys() | list | first %}
         {% set body_type = response.body.values() | list | first %}
-        {% if content_type == 'application/json' %}
+        {% if content_type == content_types.JSON %}
             {{ body_type.cpp_user_name() }} body;
         {% else %}
             std::string body;

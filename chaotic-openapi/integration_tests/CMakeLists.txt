@@ -6,6 +6,8 @@ add_google_tests(${PROJECT_NAME})
 
 target_link_libraries(${PROJECT_NAME} userver-chaotic-openapi userver-universal-utest userver-utest)
 
+target_sources(${PROJECT_NAME} PRIVATE clients/swagger/swagger.yaml)
+
 file(
     GLOB CLIENTS
     CONFIGURE_DEPENDS

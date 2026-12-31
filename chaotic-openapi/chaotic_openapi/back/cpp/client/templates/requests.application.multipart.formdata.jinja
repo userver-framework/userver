@@ -1,15 +1,15 @@
+{% import "templates/requests.form.jinja" as form_fields %}
+
 {% macro serialize(body, request, http_request) %}
-  const auto &data = {{ request }};
   USERVER_NAMESPACE::clients::http::Form form;
 
-  {% for field_name, field in body.schema.fields.items() %}
-      {% if field.required %}
-        form.AddContent("{{ field_name }}", USERVER_NAMESPACE::chaotic::openapi::PrimitiveToString(data.{{ field_name }}));
-      {% else %}
-        if (data.{{ field_name }})
-          form.AddContent("{{ field_name }}", USERVER_NAMESPACE::chaotic::openapi::PrimitiveToString(*data.{{ field_name }}));
-      {% endif %}
-  {% endfor %}
+  {% call(field, value) form_fields.serialize_fields(body, request) %}
+    {% if field.is_file %}
+      form.AddBuffer("{{ field.name }}", request.multipart_filenames.{{ field.cpp_name }}, std::make_shared<std::string>({{ value }}));
+    {% else %}
+      form.AddContent("{{ field.name }}", USERVER_NAMESPACE::chaotic::openapi::PrimitiveToString({{ value }}));
+    {% endif %}
+  {% endcall %}
 
   {{ http_request }}.form(std::move(form));
 {% endmacro %}

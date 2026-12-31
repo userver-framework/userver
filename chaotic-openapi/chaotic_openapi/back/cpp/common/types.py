@@ -5,6 +5,8 @@ from typing import Literal
 from chaotic import cpp_names
 from chaotic import error
 from chaotic.back.cpp import types as cpp_types
+from chaotic.front import types as schema_types
+from chaotic_openapi import content_types
 from chaotic_openapi.back.cpp.client import middleware
 
 
@@ -125,9 +127,44 @@ class Parameter:
 
 
 @dataclasses.dataclass
+class FormField:
+    name: str
+    cpp_name: str
+    optional: bool
+    is_file: bool = False
+
+
+@dataclasses.dataclass
 class Body:
     content_type: str
     schema: cpp_types.CppType | None
+
+    def form_fields(self) -> list[FormField]:
+        if self.content_type not in (content_types.MULTIPART_FORM_DATA, content_types.FORM_URLENCODED):
+            return []
+        schema = self.schema
+        while isinstance(schema, cpp_types.CppRef):
+            schema = schema.orig_cpp_type
+        if not isinstance(schema, cpp_types.CppStruct):
+            assert schema and schema.json_schema
+            location = schema.json_schema.source_location()
+            raise error.BaseError(
+                full_filepath=location.filepath,
+                infile_path=location.location,
+                schema_type='jsonschema',
+                msg=f'{self.content_type} requires an object schema',
+            )
+        return [
+            FormField(
+                name=name,
+                cpp_name=field.cpp_field_name(),
+                optional=field.is_optional(),
+                is_file=self.content_type == content_types.MULTIPART_FORM_DATA
+                and isinstance(field.schema.json_schema, schema_types.String)
+                and field.schema.json_schema.format == schema_types.StringFormat.BINARY,
+            )
+            for name, field in schema.fields.items()
+        ]
 
     def cpp_name(self) -> str:
         return 'RequestBody' + cpp_names.camel_case(
@@ -135,7 +172,7 @@ class Body:
         )
 
     def cpp_type(self) -> str:
-        if self.content_type == 'application/octet-stream':
+        if self.content_type == content_types.OCTET_STREAM:
             return self.cpp_name()
         assert self.schema is not None
         return self.schema.cpp_user_name()

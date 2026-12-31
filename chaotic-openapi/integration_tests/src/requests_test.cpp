@@ -10,6 +10,7 @@
 #include <userver/dump/operations_mock.hpp>
 #include <userver/formats/json/serialize.hpp>
 #include <userver/formats/json/value_builder.hpp>
+#include <userver/http/common_headers.hpp>
 #include <userver/http/content_type.hpp>
 #include <userver/utest/assert_macros.hpp>
 #include <userver/utest/http_client.hpp>
@@ -19,9 +20,11 @@
 #include <userver/utils/statistics/testing.hpp>
 #include <userver/utils/text_light.hpp>
 
+#include <clients/multiple_content_types/client_impl.hpp>
 #include <clients/multiple_content_types/requests.hpp>
 #include <clients/operation/client_impl.hpp>
 #include <clients/parameters/requests.hpp>
+#include <clients/swagger/client_impl.hpp>
 #include <clients/test_object/requests.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -287,6 +290,120 @@ UTEST(RequestsMultipleContentTypes, OctetStream) {
 
     auto response = request.perform();
     EXPECT_EQ(response->status_code(), 200);
+}
+
+UTEST(RequestsSingleContentType, UsesDeclaredCodecs) {
+    const std::string binary("raw\0bytes", 9);
+    const utest::HttpServerMock server([&](const utest::HttpServerMock::HttpRequest& request) {
+        const auto& content_type = request.headers.at(http::headers::kContentType);
+        if (request.path == "/single-json") {
+            EXPECT_EQ(content_type, "application/json");
+            EXPECT_EQ(formats::json::FromString(request.body)["foo"].As<std::string>(), "value");
+        } else if (request.path == "/problem") {
+            EXPECT_EQ(content_type, "application/problem+json");
+        } else if (request.path == "/single-binary") {
+            EXPECT_EQ(content_type, "application/octet-stream");
+            EXPECT_EQ(request.body, binary);
+        } else if (request.path == "/single-form") {
+            EXPECT_EQ(content_type, "application/x-www-form-urlencoded");
+            EXPECT_THAT(request.body, testing::HasSubstr("name=alice"));
+            EXPECT_THAT(request.body, testing::HasSubstr("age=42"));
+        } else {
+            EXPECT_EQ(request.path, "/single-multipart");
+            EXPECT_TRUE(content_type.starts_with("multipart/form-data;"));
+            EXPECT_THAT(request.body, testing::HasSubstr("name=\"filename\""));
+            EXPECT_THAT(request.body, testing::HasSubstr("example.txt"));
+        }
+        utest::HttpServerMock::HttpResponse response;
+        response.body = request.body;
+        return response;
+    });
+    auto http_client = utest::CreateHttpClient();
+    namespace generated = ::clients::multiple_content_types;
+    generated::ClientImpl client({server.GetBaseUrl()}, *http_client);
+
+    generated::singlejson::Request json;
+    json.body.foo = "value";
+    EXPECT_EQ(client.SingleJson(json).body.foo, "value");
+    generated::problem::Request problem;
+    problem.body.foo = "detail";
+    EXPECT_EQ(client.Problem(problem).body.foo, "detail");
+    EXPECT_EQ(client.SingleBinary({binary}).body, binary);
+    generated::singleform::Request form;
+    form.body.name = "alice";
+    form.body.age = 42;
+    EXPECT_THAT(client.SingleForm(form).body, testing::HasSubstr("name=alice"));
+    generated::singlemultipart::Request multipart;
+    multipart.body.filename = "example.txt";
+    EXPECT_THAT(client.SingleMultipart(multipart).body, testing::HasSubstr("example.txt"));
+}
+
+UTEST(RequestsSingleContentType, SwaggerGetWithBody) {
+    const utest::HttpServerMock server([](const utest::HttpServerMock::HttpRequest& request) {
+        EXPECT_EQ(request.method, clients::http::HttpMethod::kGet);
+        EXPECT_EQ(request.path, "/test1/body");
+        EXPECT_EQ(request.headers.at(http::headers::kContentType), "application/json");
+        EXPECT_EQ(request.body, R"("payload")");
+        return utest::HttpServerMock::HttpResponse{};
+    });
+    auto http_client = utest::CreateHttpClient();
+    ::clients::swagger::ClientImpl client({server.GetBaseUrl()}, *http_client);
+    client.Test1BodyGet({"payload"});
+}
+
+UTEST(RequestsSingleContentType, SwaggerFormField) {
+    bool called = false;
+    const utest::HttpServerMock server([&](const utest::HttpServerMock::HttpRequest& request) {
+        called = true;
+        EXPECT_EQ(request.path, "/test1/file");
+        EXPECT_THAT(request.headers.at(http::headers::kContentType), testing::HasSubstr("multipart/form-data;"));
+        EXPECT_THAT(request.body, testing::HasSubstr("name=\"file\"; filename=\"report.bin\""));
+        EXPECT_THAT(request.body, testing::HasSubstr("file-content"));
+        EXPECT_THAT(request.body, testing::Not(testing::HasSubstr("name=\"display-name\"")));
+        return utest::HttpServerMock::HttpResponse{};
+    });
+    auto http_client = utest::CreateHttpClient();
+    ::clients::swagger::ClientImpl client({server.GetBaseUrl()}, *http_client);
+    ::clients::swagger::test1_file::post::Request request;
+    request.body.file = "file-content";
+    request.multipart_filenames.file = "report.bin";
+    client.Test1FilePost(request);
+    EXPECT_TRUE(called);
+}
+
+UTEST(RequestsSwaggerForm, OptionalMultipartField) {
+    const utest::HttpServerMock server([](const utest::HttpServerMock::HttpRequest& request) {
+        EXPECT_EQ(request.path, "/test1/file");
+        EXPECT_THAT(request.body, testing::HasSubstr("name=\"file\"; filename=\"file\""));
+        EXPECT_THAT(request.body, testing::HasSubstr("file-content"));
+        EXPECT_THAT(request.body, testing::HasSubstr("name=\"display-name\""));
+        EXPECT_THAT(request.body, testing::HasSubstr("example.txt"));
+        return utest::HttpServerMock::HttpResponse{};
+    });
+    auto http_client = utest::CreateHttpClient();
+    ::clients::swagger::ClientImpl client({server.GetBaseUrl()}, *http_client);
+    ::clients::swagger::test1_file::post::Request request;
+    request.body.file = "file-content";
+    request.body.display_name = "example.txt";
+
+    client.Test1FilePost(request);
+}
+
+UTEST(RequestsSwaggerForm, UrlencodedObjectFields) {
+    const utest::HttpServerMock server([](const utest::HttpServerMock::HttpRequest& request) {
+        EXPECT_EQ(request.path, "/test1/form");
+        EXPECT_EQ(request.headers.at(http::headers::kContentType), "application/x-www-form-urlencoded");
+        EXPECT_THAT(request.body, testing::HasSubstr("display-name=alice"));
+        EXPECT_THAT(request.body, testing::Not(testing::HasSubstr("age=")));
+        EXPECT_THAT(request.body, testing::HasSubstr("enabled=false"));
+        return utest::HttpServerMock::HttpResponse{};
+    });
+    auto http_client = utest::CreateHttpClient();
+    ::clients::swagger::ClientImpl client({server.GetBaseUrl()}, *http_client);
+    ::clients::swagger::formpost::Request request;
+    request.body.display_name = "alice";
+
+    client.FormPost(request);
 }
 
 class RequestsQueryLogMode : public utest::LogCaptureFixture<> {};

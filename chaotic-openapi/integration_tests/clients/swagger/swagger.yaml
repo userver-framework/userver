@@ -54,6 +54,30 @@ paths:
                 name: file
                 required: true
                 type: file
+              - in: formData
+                name: display-name
+                type: string
+            responses:
+                '200':
+                    description: OK
+
+    /test1/form:
+        post:
+            operationId: FormPost
+            consumes:
+              - application/x-www-form-urlencoded
+            parameters:
+              - in: formData
+                name: display-name
+                type: string
+                required: true
+              - in: formData
+                name: age
+                type: integer
+              - in: formData
+                name: enabled
+                type: boolean
+                default: false
             responses:
                 '200':
                     description: OK

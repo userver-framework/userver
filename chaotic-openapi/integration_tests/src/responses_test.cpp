@@ -102,6 +102,38 @@ UTEST(Responses, Timeout) {
     UEXPECT_THROW(client.Test1Post({}, {}), ::clients::test_object::test1::post::TimeoutException);
 }
 
+UTEST(ResponsesSingleContentType, InvalidJson) {
+    const utest::HttpServerMock server([](const utest::HttpServerMock::HttpRequest&) {
+        utest::HttpServerMock::HttpResponse response;
+        response.body = "{";
+        return response;
+    });
+    auto http_client = utest::CreateHttpClient();
+    auto response = http_client->CreateRequest().get(server.GetBaseUrl()).perform();
+
+    namespace client = ::clients::multiple_content_types::singlejson;
+    try {
+        [[maybe_unused]] auto parsed = client::ParseResponse(*response);
+        FAIL();
+    } catch (const client::ExceptionWithStatusCode& exc) {
+        EXPECT_EQ(exc.GetStatusCode(), 200);
+    }
+}
+
+UTEST(ResponsesSingleContentType, IgnoresContentType) {
+    const utest::HttpServerMock server([](const utest::HttpServerMock::HttpRequest&) {
+        utest::HttpServerMock::HttpResponse response;
+        response.body = R"({"foo":"value"})";
+        response.headers[std::string{"Content-Type"}] = "application/octet-stream";
+        return response;
+    });
+    auto http_client = utest::CreateHttpClient();
+    auto response = http_client->CreateRequest().get(server.GetBaseUrl()).perform();
+
+    namespace client = ::clients::multiple_content_types::singlejson;
+    EXPECT_EQ(client::ParseResponse(*response).body.foo, "value");
+}
+
 UTEST(ResponsesMultipleContentType, ApplicationJson) {
     const utest::HttpServerMock http_server([](const utest::HttpServerMock::HttpRequest&) {
         utest::HttpServerMock::HttpResponse r;

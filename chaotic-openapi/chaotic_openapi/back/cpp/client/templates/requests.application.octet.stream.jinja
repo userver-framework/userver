@@ -1,5 +1,5 @@
 {% macro serialize(request, http_request) %}
-  {{ http_request }}.data({{ request }}.data);
+  {{ http_request }}.data({{ request }});
 {% endmacro %}
 
 

@@ -3,6 +3,7 @@ from typing import Any
 
 import pydantic
 
+from chaotic_openapi import content_types
 from chaotic_openapi.front import base_model
 from chaotic_openapi.front import errors
 
@@ -79,9 +80,9 @@ class Response(base_model.BaseModel):
     # TODO: links
 
     def model_post_init(self, context: Any, /) -> None:
-        if 'application/json' in self.content and not self.content['application/json'].schema_:
+        if content_types.JSON in self.content and not self.content[content_types.JSON].schema_:
             # empty application/json means the same "no body"
-            del self.content['application/json']
+            del self.content[content_types.JSON]
 
 
 class In(str, enum.Enum):

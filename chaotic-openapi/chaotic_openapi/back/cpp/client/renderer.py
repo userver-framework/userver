@@ -7,6 +7,7 @@ import jinja2
 from chaotic import cpp_format
 from chaotic import jinja_env
 from chaotic.back.cpp import renderer as cpp_renderer
+from chaotic_openapi import content_types
 from chaotic_openapi.back.cpp.client import types
 
 PARENT_DIR = os.path.dirname(__file__)
@@ -69,6 +70,7 @@ def make_env() -> jinja2.Environment:
         'chaotic-openapi/chaotic_openapi/back/cpp/client',
         os.path.join(PARENT_DIR),
     )
+    env.globals['content_types'] = content_types
     env.globals['list'] = list
     env.globals['enumerate'] = enumerate
     env.globals['str'] = str

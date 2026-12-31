@@ -24,7 +24,7 @@ namespace {{ spec.cpp_namespace }}::{{ op.cpp_namespace() }} {
 {% set operation = op %}
 
 {% for body in operation.request_bodies %}
-{% if body.content_type == 'application/octet-stream' %}
+{% if body.content_type == content_types.OCTET_STREAM %}
 struct {{ body.cpp_name() }} {
     std::string data;
 };

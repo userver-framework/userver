@@ -40,7 +40,7 @@ std::string SerializeSpecificResponse(const Response{{ response.status }}& r,
     {% endif %}
     {% if response.body | length == 1 %}
         {% set content_type = response.body.keys() | list | first %}
-        {% if content_type == 'application/json' %}
+        {% if content_type == content_types.JSON %}
             return {{ userver }}::formats::json::ToString(
                 {{ userver }}::formats::json::ValueBuilder(r.body).ExtractValue()
             );

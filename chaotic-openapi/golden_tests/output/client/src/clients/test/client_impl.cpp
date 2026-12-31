@@ -25,6 +25,7 @@ if (core_middlewares_) {
 }
 ApplyConfig(r, command_control, config_);        SerializeRequest(request, config_.base_url, r);
 EncodeRequest(r, command_control);
+  r.method(USERVER_NAMESPACE::clients::http::HttpMethod::kPost);
 
 middleware_manager_.ProcessRequest(r);
 

@@ -4,6 +4,7 @@ from chaotic import error
 from chaotic.front import types
 from chaotic_openapi.front import base_model
 from chaotic_openapi.front import model
+from chaotic_openapi.front import parser as front_parser
 
 
 def test_empty_swagger(simple_parser):
@@ -495,7 +496,7 @@ def test_swagger_parameters(simple_parser):
         name='test',
         description='',
         requestBodies={
-            '<inline>#/requestBodies/pamparam1': [
+            '<inline>#/parameters/pamparam1': [
                 model.RequestBody(
                     content_type='application/json',
                     required=True,
@@ -610,5 +611,247 @@ def test_swagger_file_in_body_wrong_consumes(simple_parser):
 
     assert (
         exc_info.value.msg
-        == '"consumes" must be either "multipart/form-data" or "application/x-www-form-urlencoded" for "type: file"'
+        == '"consumes" must be either "multipart/form-data" or "application/x-www-form-urlencoded" for form parameters'
     )
+
+
+@pytest.mark.parametrize('content_type', ['multipart/form-data', 'application/x-www-form-urlencoded'])
+def test_swagger_form_schema_matches_openapi(simple_parser, content_type):
+    swagger_body = (
+        simple_parser({
+            'swagger': '2.0',
+            'info': {},
+            'paths': {
+                '/upload': {
+                    'post': {
+                        'consumes': [content_type],
+                        'parameters': [
+                            {'in': 'formData', 'name': 'upload-file', 'type': 'file', 'required': True},
+                            {'in': 'formData', 'name': 'title', 'type': 'string', 'x-usrv-cpp-name': 'caption'},
+                            {'in': 'formData', 'name': 'count', 'type': 'integer', 'default': 7},
+                        ],
+                        'responses': {},
+                    }
+                }
+            },
+        })
+        .operations[0]
+        .requestBody
+    )
+    openapi_body = (
+        simple_parser({
+            'openapi': '3.0.0',
+            'info': {'title': '', 'version': '1.0'},
+            'paths': {
+                '/upload': {
+                    'post': {
+                        'requestBody': {
+                            'required': True,
+                            'content': {
+                                content_type: {
+                                    'schema': {
+                                        'type': 'object',
+                                        'required': ['upload-file'],
+                                        'properties': {
+                                            'upload-file': {'type': 'string', 'format': 'binary'},
+                                            'title': {'type': 'string', 'x-usrv-cpp-name': 'caption'},
+                                            'count': {'type': 'integer', 'default': 7},
+                                        },
+                                        'additionalProperties': False,
+                                    }
+                                }
+                            },
+                        },
+                        'responses': {},
+                    }
+                }
+            },
+        })
+        .operations[0]
+        .requestBody
+    )
+
+    assert swagger_body == openapi_body
+
+
+def test_swagger_form_parameters_merge_and_override(simple_parser):
+    service = simple_parser({
+        'swagger': '2.0',
+        'info': {},
+        'consumes': ['multipart/form-data', 'application/x-www-form-urlencoded'],
+        'parameters': {'Upload': {'in': 'formData', 'name': 'upload', 'type': 'file', 'required': True}},
+        'paths': {
+            '/upload': {
+                'parameters': [
+                    {'$ref': '#/parameters/Upload'},
+                    {'in': 'formData', 'name': 'note', 'type': 'string'},
+                    {'in': 'query', 'name': 'limit', 'type': 'integer'},
+                ],
+                'post': {
+                    'parameters': [
+                        {'in': 'formData', 'name': 'note', 'type': 'number', 'required': True},
+                        {'in': 'formData', 'name': 'tag', 'type': 'string'},
+                    ],
+                    'responses': {},
+                },
+                'put': {'consumes': ['multipart/form-data'], 'responses': {}},
+            }
+        },
+    })
+    post, put = service.operations
+
+    assert [body.content_type for body in post.requestBody] == [
+        'multipart/form-data',
+        'application/x-www-form-urlencoded',
+    ]
+    for body in post.requestBody:
+        assert set(body.schema.properties) == {'upload', 'note', 'tag'}
+        assert body.schema.required == ['upload', 'note']
+        assert isinstance(body.schema.properties['note'], types.Number)
+    assert [param.name for param in post.parameters] == ['limit']
+    assert len(put.requestBody) == 1
+    assert put.requestBody[0].schema.required == ['upload']
+    assert isinstance(put.requestBody[0].schema.properties['note'], types.String)
+    assert 'tag' not in put.requestBody[0].schema.properties
+
+
+@pytest.mark.parametrize('directory', ['', 'schemas/'])
+def test_swagger_form_external_parameter_reference(directory):
+    parser = front_parser.Parser('test')
+    parser.parse_schema(
+        {
+            'swagger': '2.0',
+            'parameters': {'Title': {'in': 'formData', 'name': 'title', 'type': 'string'}},
+        },
+        directory + 'common.yaml',
+        directory + 'common.yaml',
+    )
+    parser.parse_schema(
+        {
+            'swagger': '2.0',
+            'consumes': ['multipart/form-data'],
+            'paths': {
+                '/': {
+                    'post': {
+                        'parameters': [{'$ref': 'common.yaml#/parameters/Title'}],
+                        'responses': {},
+                    }
+                }
+            },
+        },
+        directory + 'main.yaml',
+        directory + 'main.yaml',
+    )
+    body = parser.service().operations[0].requestBody[0]
+
+    assert not body.required
+    assert set(body.schema.properties) == {'title'}
+    assert body.schema.source_location().filepath == directory + 'main.yaml'
+
+
+@pytest.mark.parametrize(
+    'other_parameter',
+    [
+        {'in': 'formData', 'name': 'field', 'type': 'string'},
+        {'in': 'body', 'name': 'second-body', 'schema': {'type': 'string'}},
+    ],
+)
+def test_swagger_rejects_conflicting_body_parameters(simple_parser, other_parameter):
+    with pytest.raises(error.BaseError, match='either form parameters or one body parameter'):
+        simple_parser({
+            'swagger': '2.0',
+            'consumes': ['multipart/form-data'],
+            'paths': {
+                '/': {
+                    'post': {
+                        'parameters': [
+                            {'in': 'body', 'name': 'body', 'schema': {'type': 'string'}},
+                            other_parameter,
+                        ],
+                        'responses': {},
+                    }
+                }
+            },
+        })
+
+
+def test_swagger_form_explicit_empty_consumes_overrides_global(simple_parser):
+    with pytest.raises(error.BaseError, match='for form parameters'):
+        simple_parser({
+            'swagger': '2.0',
+            'consumes': ['multipart/form-data'],
+            'paths': {
+                '/': {
+                    'post': {
+                        'consumes': [],
+                        'parameters': [{'in': 'formData', 'name': 'field', 'type': 'string'}],
+                        'responses': {},
+                    }
+                }
+            },
+        })
+
+
+def test_swagger_body_reference_uses_original_parameter_key(simple_parser):
+    service = simple_parser({
+        'swagger': '2.0',
+        'consumes': ['application/json'],
+        'parameters': {
+            'Payload': {'in': 'body', 'name': 'payload', 'schema': {'type': 'boolean'}},
+        },
+        'paths': {
+            '/': {
+                'post': {
+                    'parameters': [{'$ref': '#/parameters/Payload'}],
+                    'responses': {},
+                }
+            }
+        },
+    })
+
+    body_ref = service.operations[0].requestBody
+    assert body_ref == model.Ref('<inline>#/parameters/Payload')
+    assert set(service.requestBodies) == {body_ref.ref}
+    assert service.requestBodies[body_ref.ref] == [
+        model.RequestBody(content_type='application/json', required=True, schema=types.Boolean()),
+    ]
+
+
+@pytest.mark.parametrize('directory', ['', 'schemas/'])
+def test_swagger_body_external_parameter_reference(directory):
+    parser = front_parser.Parser('test')
+    parser.parse_schema(
+        {
+            'swagger': '2.0',
+            'consumes': ['application/json'],
+            'parameters': {
+                'Payload': {'in': 'body', 'name': 'payload', 'schema': {'type': 'boolean'}},
+            },
+        },
+        directory + 'common.yaml',
+        directory + 'common.yaml',
+    )
+    parser.parse_schema(
+        {
+            'swagger': '2.0',
+            'consumes': ['application/json'],
+            'paths': {
+                '/': {
+                    'post': {
+                        'parameters': [{'$ref': 'common.yaml#/parameters/Payload'}],
+                        'responses': {},
+                    }
+                }
+            },
+        },
+        directory + 'main.yaml',
+        directory + 'main.yaml',
+    )
+    service = parser.service()
+    body_ref = service.operations[0].requestBody
+
+    assert body_ref == model.Ref(directory + 'common.yaml#/parameters/Payload')
+    body = service.requestBodies[body_ref.ref][0]
+    assert body.content_type == 'application/json'
+    assert isinstance(body.schema, types.Boolean)
+    assert body.schema.source_location().filepath == directory + 'common.yaml'

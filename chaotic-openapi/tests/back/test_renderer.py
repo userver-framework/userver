@@ -6,6 +6,8 @@ import json
 import pathlib
 import re
 
+import pytest
+
 from chaotic_openapi.back.cpp.client import output as client_output
 from chaotic_openapi.back.cpp.client import renderer
 from chaotic_openapi.back.cpp.client import translator
@@ -222,3 +224,80 @@ def test_array_default_does_not_add_openapi_dependencies(tmp_path):
     ]
     assert client_output.extract_includes('test', root, tmp_path) == ['clients/test/z.hpp']
     assert client_output.external_libraries(str(tmp_path)) == client_output.External(libraries=[], userver_modules=[])
+
+
+@pytest.mark.parametrize('multiple', [False, True])
+def test_binary_request_representation(multiple):
+    content = {'application/octet-stream': {'schema': {'type': 'string'}}}
+    if multiple:
+        content['application/json'] = {'schema': {'type': 'boolean'}}
+    schema = {
+        'openapi': '3.0.0',
+        'info': {'title': '', 'version': '1.0'},
+        'paths': {
+            '/binary': {
+                'post': {
+                    'requestBody': {'required': True, 'content': content},
+                    'responses': {'200': {'description': 'OK'}},
+                },
+            },
+        },
+    }
+    outputs = renderer.render(_make_spec(schema), _make_context())
+    by_path = {output.rel_path: output.content for output in outputs}
+    header = by_path['include/clients/test_client/requests.hpp']
+    source = by_path['src/clients/test_client/requests.cpp']
+
+    if multiple:
+        assert 'struct RequestBodyApplicationOctetStream' in header
+        assert 'using RequestBodyApplicationJson = bool;' in header
+        assert 'http_request.data(std::get<0>(request.body).data);' in source
+    else:
+        assert 'using Body = std::string;' in header
+        assert 'http_request.data(request.body);' in source
+        assert 'request.body.data' not in source
+
+
+def test_empty_request_serialization():
+    outputs = renderer.render(_make_spec(EMPTY_SCHEMA), _make_context())
+    source = next(output.content for output in outputs if output.rel_path.endswith('/requests.cpp'))
+
+    assert source.count('void SerializeRequest(') == 1
+    assert 'const Request&,' in source
+    assert source.count('openapi::ParameterSinkHttpClient sink(') == 1
+    assert source.count('sink.Flush();') == 1
+    assert 'request.body' not in source
+
+
+@pytest.mark.parametrize(
+    'media_type, schema',
+    [
+        ('application/problem+json', {'type': 'string'}),
+        ('application/vnd.api+json', {'type': 'array', 'items': {'type': 'integer'}}),
+        ('application/custom', {'type': 'object', 'properties': {'foo': {'type': 'string'}}}),
+    ],
+)
+def test_single_json_response(media_type, schema):
+    response = {'description': 'OK', 'content': {media_type: {'schema': schema}}}
+    spec = _make_spec({
+        'openapi': '3.0.0',
+        'info': {'title': '', 'version': '1.0'},
+        'paths': {'/example': {'get': {'responses': {'200': response}}}},
+    })
+    outputs = renderer.render(spec, _make_context())
+    source = next(output.content for output in outputs if output.rel_path.endswith('/responses.cpp'))
+    assert 'r.body = json.As<' in source
+
+
+def test_multiple_json_response_types():
+    content = {mime: {'schema': {'type': 'string'}} for mime in ('application/json', 'application/problem+json')}
+    response = {'description': 'OK', 'content': content}
+    spec = _make_spec({
+        'openapi': '3.0.0',
+        'info': {'title': '', 'version': '1.0'},
+        'paths': {'/example': {'get': {'responses': {'200': response}}}},
+    })
+    outputs = renderer.render(spec, _make_context())
+    source = next(output.content for output in outputs if output.rel_path.endswith('/responses.cpp'))
+    assert 'r.body.emplace<0>(FromJsonString(' in source
+    assert 'r.body.emplace<1>(FromJsonString(' in source

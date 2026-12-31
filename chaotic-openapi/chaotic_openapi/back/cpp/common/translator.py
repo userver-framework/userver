@@ -9,6 +9,7 @@ from chaotic.back.cpp import translator as chaotic_translator
 from chaotic.back.cpp import types as cpp_types
 from chaotic.front import ref_resolver
 from chaotic.front import types as chaotic_types
+from chaotic_openapi import content_types
 from chaotic_openapi.back.cpp.common import types as common_types
 from chaotic_openapi.front import base_model
 from chaotic_openapi.front import model
@@ -24,7 +25,9 @@ _COMPONENTS_RESPONSE_HEADER_RE = re.compile(r'/components/responses/([-a-zA-Z_0-
 _PARAMETER_RE = re.compile(r'/paths/\[([^\]]*)\]/([a-zA-Z]*)/parameters/([0-9]*)(/schema)?')
 _RESPONSE_SCHEMA_RE = re.compile(r'/paths/\[([^\]]*)\]/([a-zA-Z]*)/responses/([0-9]*)/schema')
 _RESPONSE_CONTENT_RE = re.compile(r'/paths/\[([^\]]*)\]/([a-zA-Z]*)/responses/([0-9]*)/content/(.*)/schema')
-_REQUEST_BODIES_RE = re.compile(r'/components/requestBodies/([-a-zA-Z0-9_]*)/content/\[([^\]]*)\]/schema')
+_REQUEST_BODIES_RE = re.compile(
+    r'/(?:components/)?requestBodies/(?P<name>[-a-zA-Z0-9_]*)(?:/content/\[(?P<content_type>[^\]]*)\])?/schema',
+)
 _PARAMETERS_ROOT_RE = re.compile(r'/parameters/([-a-zA-Z0-9_]*)')
 _COMPONENTS_PARAMETER_RE = re.compile(r'/components/parameters/([-a-zA-Z0-9_]*)/schema')
 _COMPONENTS_HEADER_RE = re.compile(r'/components/headers/([-a-zA-Z0-9]*)/schema')
@@ -285,13 +288,14 @@ class BaseTranslator(abc.ABC):
 
         match = _REQUEST_BODIES_RE.fullmatch(name)
         if match:
-            return '{}::{}{}'.format(
-                self._spec.cpp_namespace,
-                cpp_names.cpp_identifier(match.group(1)),
-                cpp_names.camel_case(
-                    cpp_names.cpp_identifier(match.group(2)),
-                ),
-            )
+            namespace = self._spec.cpp_namespace
+            body_name = cpp_names.cpp_identifier(match.group('name'))
+            content_type = match.group('content_type')
+            if content_type:
+                suffix = cpp_names.camel_case(cpp_names.cpp_identifier(content_type))
+                return f'{namespace}::{body_name}{suffix}'
+            else:
+                return f'{namespace}::{body_name}'
 
         match = _PARAMETERS_ROOT_RE.fullmatch(name)
         if match:
@@ -377,7 +381,7 @@ class BaseTranslator(abc.ABC):
     def _translate_request_body(self, request_body: model.RequestBody) -> common_types.Body:
         cpp_type = self._translate_single_schema(request_body.schema)
 
-        if request_body.content_type == 'application/x-www-form-urlencoded':
+        if request_body.content_type == content_types.FORM_URLENCODED:
             self._validate_primitive_object(cpp_type)
 
         return common_types.Body(
@@ -386,6 +390,8 @@ class BaseTranslator(abc.ABC):
         )
 
     def _validate_primitive_object(self, schema: cpp_types.CppType) -> None:
+        while isinstance(schema, cpp_types.CppRef):
+            schema = schema.orig_cpp_type
         assert schema.json_schema
         source_location = schema.json_schema.source_location()
 
@@ -394,7 +400,7 @@ class BaseTranslator(abc.ABC):
                 full_filepath=source_location.filepath,
                 infile_path=source_location.location,
                 schema_type='jsonschema',
-                msg='"application/x-www-form-urlencoded" body allows only "type: object"',
+                msg=f'"{content_types.FORM_URLENCODED}" body allows only "type: object"',
             )
         for field in schema.fields.values():
             if not isinstance(field.schema, cpp_types.CppPrimitiveType):
@@ -402,7 +408,7 @@ class BaseTranslator(abc.ABC):
                     full_filepath=source_location.filepath,
                     infile_path=source_location.location,
                     schema_type='jsonschema',
-                    msg='"application/x-www-form-urlencoded" body must contain only bool/integer/number/string fields',
+                    msg=f'"{content_types.FORM_URLENCODED}" body must contain only bool/integer/number/string fields',
                 )
 
     def _translate_parameter(self, parameter: model.Parameter) -> common_types.Parameter:

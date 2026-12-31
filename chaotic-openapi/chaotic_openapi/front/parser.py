@@ -1,6 +1,5 @@
 from collections.abc import Callable
 import dataclasses
-import re
 import typing
 from typing import Any
 
@@ -10,6 +9,7 @@ from chaotic import error as chaotic_error
 from chaotic.front import parser as chaotic_parser
 from chaotic.front import ref
 from chaotic.front import types
+from chaotic_openapi import content_types
 from chaotic_openapi.front import base_model
 from chaotic_openapi.front import errors
 from chaotic_openapi.front import model
@@ -33,6 +33,8 @@ class Parser:
         name: str,
     ) -> None:
         self._state = ParserState(service=model.Service(name=name))
+        self._swagger_body_schemas: dict[str, types.Schema | types.Ref] = {}
+        self._swagger_parameters: dict[str, swagger.Parameter] = {}
 
     def parse_schema(self, schema: dict, full_filepath: str, full_vfilepath: str) -> None:
         self._state.full_filepath = full_filepath
@@ -106,13 +108,11 @@ class Parser:
             mt.examples['example'] = media_type.example
         return mt
 
-    RIGHT_SLASH_RE = re.compile('/[^/]*$')
-
     def _locate_ref(self, ref_: str) -> str:
         if not ref.Ref(ref_).file:
             return self._state.full_filepath + ref_
-        cur = re.sub(self.RIGHT_SLASH_RE, '/', self._state.full_filepath)
-        return chaotic_parser.SchemaParser._normalize_ref(cur + ref_)
+        directory, separator, _ = self._state.full_filepath.rpartition('/')
+        return chaotic_parser.SchemaParser._normalize_ref(directory + separator + ref_)
 
     def _convert_openapi_parameter(
         self,
@@ -142,67 +142,78 @@ class Parser:
         )
         return p
 
-    def _is_swagger_request_body(
-        self,
-        parameter: swagger.Parameter | swagger.Ref,
-        global_params: dict[str, model.Parameter | list[model.RequestBody]],
-    ) -> bool:
+    def _resolve_swagger_parameter(self, parameter: swagger.Parameter | swagger.Ref) -> swagger.Parameter:
         if isinstance(parameter, swagger.Ref):
-            return isinstance(global_params[self._locate_ref(parameter.ref)], list)
+            return self._swagger_parameters[self._locate_ref(parameter.ref)]
+        return parameter
 
-        return parameter.in_ in [swagger.In.body, swagger.In.formData]
+    def _is_swagger_request_body(self, parameter: swagger.Parameter | swagger.Ref) -> bool:
+        return self._resolve_swagger_parameter(parameter).in_ in (swagger.In.body, swagger.In.formData)
 
     def _convert_swagger_request_body(
         self,
         request_body: swagger.Parameter | swagger.Ref,
         infile_path: str,
-        consumes: list[str] = [],
+        consumes: list[str],
     ) -> list[model.RequestBody] | model.Ref:
         if isinstance(request_body, swagger.Ref):
-            ref_ = ref_resolver.normalize_ref(
-                self._state.full_filepath,
-                request_body.ref,
+            key = self._locate_ref(request_body.ref)
+            if consumes == [body.content_type for body in self._state.service.requestBodies[key]]:
+                return model.Ref(key)
+            schema = self._swagger_body_schemas[key]
+        else:
+            assert request_body.in_ == swagger.In.body
+            schema = self._parse_schema(request_body.schema_, infile_path + '/schema')
+        return [model.RequestBody(content_type=mime, schema=schema, required=True) for mime in consumes]
+
+    def _convert_swagger_form_body(
+        self,
+        parameters: list[swagger.Parameter],
+        infile_path: str,
+        consumes: list[str],
+    ) -> list[model.RequestBody]:
+        if not consumes or any(
+            mime not in (content_types.MULTIPART_FORM_DATA, content_types.FORM_URLENCODED) for mime in consumes
+        ):
+            raise chaotic_error.BaseError(
+                full_filepath=self._state.full_filepath,
+                infile_path=infile_path,
+                schema_type='swagger',
+                msg=(
+                    f'"consumes" must be either "{content_types.MULTIPART_FORM_DATA}" '
+                    f'or "{content_types.FORM_URLENCODED}" for form parameters'
+                ),
             )
-            return model.Ref(ref_)
 
-        if request_body.in_ == swagger.In.body:
-            return [
-                model.RequestBody(
-                    content_type=mime,
-                    schema=self._parse_schema(request_body.schema_, infile_path + '/schema'),
-                    required=True,
-                )
-                for mime in consumes
-            ]
-
-        assert request_body.in_ == swagger.In.formData
-
-        if request_body.type == 'file':
-            if 'multipart/form-data' not in consumes and 'application/x-www-form-urlencoded' not in consumes:
-                raise chaotic_error.BaseError(
-                    full_filepath=self._state.full_filepath,
-                    infile_path=infile_path,
-                    schema_type='swagger',
-                    msg='"consumes" must be either "multipart/form-data" or "application/x-www-form-urlencoded" for "type: file"',
-                )
-
-        schema = self._parse_schema(
-            request_body.model_dump(
+        properties = {}
+        required = []
+        for parameter in parameters:
+            schema = parameter.model_dump(
                 by_alias=True,
-                exclude={'name', 'in_', 'description', 'required', 'allowEmptyValue', 'collectionFormat'},
+                exclude={'name', 'in_', 'required', 'allowEmptyValue', 'collectionFormat', 'x_cpp_name'},
                 exclude_unset=True,
-            ),
-            infile_path,
-            allow_file=True,
-        )
-        return [
-            model.RequestBody(
-                content_type=mime,
-                schema=schema,
-                required=True,
             )
-            for mime in consumes
-        ]
+            if parameter.type == 'file':
+                schema.update(type='string', format='binary')
+            if parameter.x_cpp_name is not None:
+                schema['x-usrv-cpp-name'] = parameter.x_cpp_name
+            properties[parameter.name] = schema
+            if parameter.required:
+                required.append(parameter.name)
+
+        schema = {
+            'type': 'object',
+            'properties': properties,
+            'required': required,
+            'additionalProperties': False,
+        }
+        normalized_body = openapi.RequestBody(
+            required=bool(required),
+            content={mime: openapi.MediaType(schema=schema) for mime in consumes},
+        )
+        bodies = self._convert_openapi_request_body(normalized_body, infile_path)
+        assert isinstance(bodies, list)
+        return bodies
 
     def _convert_swagger_parameter(
         self,
@@ -547,19 +558,25 @@ class Parser:
             consumes = parsed.consumes
 
             # parameters
-            global_params: dict[str, model.Parameter | list[model.RequestBody]] = {}
+            self._swagger_parameters.update({
+                self._state.full_filepath + f'#/parameters/{name}': parameter
+                for name, parameter in parsed.parameters.items()
+            })
             for name, sw_parameter in parsed.parameters.items():
-                if self._is_swagger_request_body(sw_parameter, global_params):
+                if sw_parameter.in_ == swagger.In.formData:
+                    continue
+                if sw_parameter.in_ == swagger.In.body:
                     infile_path = '/requestBodies/' + name
-                    sw_bodies = self._convert_swagger_request_body(sw_parameter, infile_path, consumes)
-                    assert not isinstance(sw_bodies, model.Ref)
-                    self._state.service.requestBodies[self._state.full_filepath + '#' + infile_path] = sw_bodies
-                    global_params[self._state.full_filepath + f'#/parameters/{name}'] = sw_bodies
+                    key = self._state.full_filepath + f'#/parameters/{name}'
+                    schema = self._parse_schema(sw_parameter.schema_, infile_path + '/schema')
+                    self._swagger_body_schemas[key] = schema
+                    self._state.service.requestBodies[key] = [
+                        model.RequestBody(content_type=mime, schema=schema, required=True) for mime in consumes
+                    ]
                 else:
                     infile_path = '/parameters/' + name
                     sw_param = self._convert_swagger_parameter(sw_parameter, infile_path)
                     self._state.service.parameters[self._state.full_filepath + '#' + infile_path] = sw_param
-                    global_params[self._state.full_filepath + f'#/parameters/{name}'] = sw_param
 
             # produces
             produces = parsed.produces
@@ -599,35 +616,50 @@ class Parser:
             for sw_path, sw_path_item in parsed.paths.items():
                 infile_path = f'/paths/[{sw_path}]'
                 sw_path_params: dict[tuple[str, model.In], model.Parameter] = {}
-                sw_path_body: list[model.RequestBody] | model.Ref = []
+                sw_path_bodies: dict[tuple[str, swagger.In], swagger.Parameter | swagger.Ref] = {}
                 for i, sw_path_parameter in enumerate(sw_path_item.parameters):
-                    if self._is_swagger_request_body(sw_path_parameter, global_params):
-                        sw_path_body = self._convert_swagger_request_body(
-                            sw_path_parameter,
-                            infile_path + f'/requestBodies/{i}',
-                        )
+                    if self._is_swagger_request_body(sw_path_parameter):
+                        sw_body_parameter = self._resolve_swagger_parameter(sw_path_parameter)
+                        sw_path_bodies[(sw_body_parameter.name, sw_body_parameter.in_)] = sw_path_parameter
                     else:
                         sw_param = self._convert_swagger_parameter(sw_path_parameter, infile_path + f'/parameters/{i}')
                         sw_path_params[(sw_param.name, sw_param.in_)] = sw_param
 
                 def _convert_op_params(
-                    op_params: swagger.Parameters,
+                    operation: swagger.Operation,
                     infile_path: str,
-                    consumes: list[str],
                 ) -> tuple[list[model.Parameter], list[model.RequestBody] | model.Ref]:
+                    consumes = operation.consumes if 'consumes' in operation.model_fields_set else parsed.consumes
                     params = sw_path_params.copy()
-                    body = sw_path_body
-                    for i, sw_parameter in enumerate(op_params):
-                        if self._is_swagger_request_body(sw_parameter, global_params):
-                            body = self._convert_swagger_request_body(
-                                sw_parameter,
-                                infile_path + '/requestBody',
-                                consumes,
-                            )
+                    bodies = sw_path_bodies.copy()
+                    for i, sw_parameter in enumerate(operation.parameters):
+                        if self._is_swagger_request_body(sw_parameter):
+                            parameter = self._resolve_swagger_parameter(sw_parameter)
+                            bodies[(parameter.name, parameter.in_)] = sw_parameter
                         else:
                             param = self._convert_swagger_parameter(sw_parameter, infile_path + f'/parameters/{i}')
                             params[(param.name, param.in_)] = param
 
+                    form_parameters = [
+                        self._resolve_swagger_parameter(parameter)
+                        for (_, in_), parameter in bodies.items()
+                        if in_ == swagger.In.formData
+                    ]
+                    body_parameters = [parameter for (_, in_), parameter in bodies.items() if in_ == swagger.In.body]
+                    if body_parameters and (form_parameters or len(body_parameters) > 1):
+                        raise chaotic_error.BaseError(
+                            full_filepath=self._state.full_filepath,
+                            infile_path=infile_path + '/parameters',
+                            schema_type='swagger',
+                            msg='An operation must use either form parameters or one body parameter',
+                        )
+                    body: list[model.RequestBody] | model.Ref = []
+                    if form_parameters:
+                        body = self._convert_swagger_form_body(form_parameters, infile_path + '/requestBody', consumes)
+                    elif body_parameters:
+                        body = self._convert_swagger_request_body(
+                            body_parameters[0], infile_path + '/requestBody', consumes
+                        )
                     return list(params.values()), body
 
                 self._append_swagger_operation(
@@ -782,7 +814,7 @@ class Parser:
         operation: swagger.Operation | None,
         security_converter: Callable[[swagger.Security | None], model.SecurityOr],
         params_converter: Callable[
-            [swagger.Parameters, str, list[str]],
+            [swagger.Operation, str],
             tuple[list[model.Parameter], list[model.RequestBody] | model.Ref],
         ],
     ) -> None:
@@ -791,7 +823,7 @@ class Parser:
 
         infile_path = f'/paths/[{path}]/{method}'
 
-        params, body = params_converter(operation.parameters, infile_path, operation.consumes)
+        params, body = params_converter(operation, infile_path)
 
         self._state.service.operations.append(
             model.Operation(

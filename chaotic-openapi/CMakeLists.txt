@@ -15,6 +15,11 @@ userver_module(
     COMPONENT_DEPENDS core
 )
 
+target_sources(
+    userver-chaotic-openapi PRIVATE chaotic_openapi/back/cpp/client/templates/requests.form.jinja
+                                    chaotic_openapi/content_types.py
+)
+
 if(USERVER_BUILD_TESTS)
     userver_venv_setup(
         NAME userver-chaotic-tests

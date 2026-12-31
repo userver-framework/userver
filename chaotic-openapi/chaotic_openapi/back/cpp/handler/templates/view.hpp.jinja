@@ -5,7 +5,7 @@
 #include <userver/chaotic/openapi/server/dependencies.hpp>
 #include <userver/server/http/http_request.hpp>
 #include <userver/server/request/request_context.hpp>
-{% if op.request_bodies | selectattr('content_type', 'equalto', 'application/json') | list %}
+{% if op.request_bodies | selectattr('content_type', 'equalto', content_types.JSON) | list %}
 #include <userver/formats/json/value.hpp>
 {% endif %}
 #include <handlers/{{ spec.service_name }}/{{ make_op_relpath(op) }}/requests.hpp>
@@ -26,7 +26,7 @@ public:
      * E.g. you want to log several fields, but omit the others (secrets, etc.).
      *
 {% if op.request_bodies | length == 1 %}
-{% if op.request_bodies[0].content_type == 'application/json' %}
+{% if op.request_bodies[0].content_type == content_types.JSON %}
     static std::string GetRequestBodyForLogging(
         const {{ userver }}::formats::json::Value& body);
 

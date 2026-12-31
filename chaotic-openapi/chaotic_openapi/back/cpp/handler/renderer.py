@@ -8,6 +8,7 @@ import yaml
 from chaotic import cpp_format
 from chaotic import jinja_env
 from chaotic.back.cpp import renderer as cpp_renderer
+from chaotic_openapi import content_types
 from chaotic_openapi.back.cpp.client.renderer import Context
 from chaotic_openapi.back.cpp.client.renderer import CppOutput
 from chaotic_openapi.back.cpp.common.types import Operation
@@ -68,6 +69,7 @@ def make_env() -> jinja2.Environment:
         'chaotic-openapi/chaotic_openapi/back/cpp/handler',
         str(PARENT_DIR),
     )
+    env.globals['content_types'] = content_types
     env.globals['list'] = list
     env.globals['enumerate'] = enumerate
     env.globals['str'] = str

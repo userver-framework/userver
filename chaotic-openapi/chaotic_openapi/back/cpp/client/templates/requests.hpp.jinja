@@ -33,11 +33,11 @@ namespace {{ namespace }} {
         using Body = {{ op.request_bodies[0].schema.cpp_user_name() }};
       {% elif len(op.request_bodies) > 1 %}
         {%- for body in op.request_bodies -%}
-          {% if body.content_type == 'application/json' %}
+          {% if content_types.is_json(body.content_type) %}
             {{ application_json.define_body_cpp_name(body) }}
-          {% elif body.content_type == 'multipart/form-data' %}
+          {% elif body.content_type == content_types.MULTIPART_FORM_DATA %}
             {{ application_multipartformdata.define_body_cpp_name(body) }}
-          {% elif body.content_type == 'application/x-www-form-urlencoded' %}
+          {% elif body.content_type == content_types.FORM_URLENCODED %}
             {{ application_xwwwformurlencoded.define_body_cpp_name(body) }}
           {% else %}
             {{ application_octetstream.define_body_cpp_name(body) }}
@@ -69,6 +69,16 @@ namespace {{ namespace }} {
 
           {% if op.request_bodies %}
               Body body;
+              {% for body in op.request_bodies if body.content_type == content_types.MULTIPART_FORM_DATA %}
+                {% set files = body.form_fields() | selectattr('is_file') | list %}
+                {% if files %}
+                  struct {
+                    {% for field in files %}
+                      std::string {{ field.cpp_name }} = "{{ field.name }}";
+                    {% endfor %}
+                  } multipart_filenames{};
+                {% endif %}
+              {% endfor %}
           {% endif %}
 
         };

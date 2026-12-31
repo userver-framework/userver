@@ -54,6 +54,12 @@ ClientImpl::ClientImpl(
         {%- endif %}
         SerializeRequest(request, config_.base_url, r);
         EncodeRequest(r, command_control);
+        {% if op.method == 'GET' and op.request_bodies %}
+          {# Setting HTTPGET after serialization clears the body in libcurl. #}
+          r.set_custom_http_request_method("GET");
+        {% else %}
+          r.method(USERVER_NAMESPACE::clients::http::HttpMethod::k{{ op.method.title() }});
+        {% endif %}
 
         {% if op.uses_digest_security() %}
         // Apply digest auth credentials for scheme '{{ op.digest_scheme_name() }}'

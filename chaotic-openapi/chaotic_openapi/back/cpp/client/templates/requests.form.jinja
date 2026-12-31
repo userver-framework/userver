@@ -1,0 +1,19 @@
+{% macro serialize_fields(body, request) %}
+  {% for field in body.form_fields() %}
+    {% set member = '(' + request + ').' + field.cpp_name %}
+    {% if field.optional %}
+      {% set value = '*' + member %}
+    {% else %}
+      {% set value = member %}
+    {% endif %}
+
+    {% set statement = caller(field, value) %}
+    {% if field.optional %}
+      if ({{ member }}) {
+        {{ statement }}
+      }
+    {% else %}
+      {{ statement }}
+    {% endif %}
+  {% endfor %}
+{% endmacro %}
