@@ -7,8 +7,10 @@
 
 #include <array>
 #include <iterator>
+#include <ranges>
 #include <set>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <boost/pfr/core.hpp>
@@ -461,7 +463,7 @@ public:
     );
 
     using value_type = typename Container::value_type;
-    using const_iterator_type = typename Container::const_iterator;
+    using const_iterator_type = decltype(std::ranges::cbegin(std::declval<const Container&>()));
 
     ContainerChunk(const_iterator_type begin, std::size_t size)
         : begin_{begin},
@@ -503,10 +505,11 @@ public:
         using reference = value_type;
         using pointer = void;
 
-        using UnderlyingIterator = typename Container::const_iterator;
+        using UnderlyingIterator = typename value_type::const_iterator_type;
+
         ChunkIterator(const Container& container, UnderlyingIterator current, std::size_t chunk_elements)
             : chunk_size_{chunk_elements},
-              tail_size_{static_cast<size_t>(std::distance(current, container.end()))},
+              tail_size_{static_cast<size_t>(std::distance(current, std::ranges::cend(container)))},
               current_{current}
         {}
 
@@ -548,9 +551,9 @@ public:
     }
     bool empty() const { return container_.empty(); }
 
-    ChunkIterator begin() const { return {container_, container_.begin(), chunk_size_}; }
+    ChunkIterator begin() const { return {container_, std::ranges::cbegin(container_), chunk_size_}; }
 
-    ChunkIterator end() const { return {container_, container_.end(), chunk_size_}; }
+    ChunkIterator end() const { return {container_, std::ranges::cend(container_), chunk_size_}; }
 
     std::size_t ChunkSize() const { return chunk_size_; }
     const Container& GetContainer() const { return container_; }
