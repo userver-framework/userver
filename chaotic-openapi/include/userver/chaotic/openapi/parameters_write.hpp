@@ -72,6 +72,11 @@ private:
     fmt::dynamic_format_arg_store<fmt::format_context> path_vars_;
 };
 
+/// @brief Checks that @a value can be used as a single URL path segment.
+///
+/// Throws `std::runtime_error` for a value that contains `/` or `?` or that is the `.` or `..`
+/// dot segment. Other characters are percent-encoded by
+/// @ref chaotic::openapi::ParameterSinkHttpClient::SetPath.
 void ValidatePathVariableValue(std::string_view name, std::string_view value);
 
 template <In TIn, typename StrType>
