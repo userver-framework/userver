@@ -12,6 +12,7 @@ async def test_headers_propagator(service_client, grpc_mockserver):
         assert req_metadata.get('skipped-header') is None
         assert req_metadata['allowed-header'] == 'v2'
         assert req_metadata['x-upper-case-header'] == 'v3'
+        assert req_metadata.get('non-text-value-header') is None
 
         return greeter_protos.GreetingResponse()
 

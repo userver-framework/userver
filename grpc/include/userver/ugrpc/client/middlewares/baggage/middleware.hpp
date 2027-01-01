@@ -10,6 +10,8 @@ USERVER_NAMESPACE_BEGIN
 namespace ugrpc::client::middlewares::baggage {
 
 /// @brief middleware for gRPC client baggage
+///
+/// The baggage header is skipped with a warning if its value cannot be sent as gRPC metadata.
 class Middleware final : public MiddlewareBase {
 public:
     /// @ingroup userver_component_names

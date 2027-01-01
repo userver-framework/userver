@@ -184,6 +184,20 @@ UTEST_F(GrpcClientTestBaggage, TestGrpcClientNoBaggage) {
     ASSERT_EQ(in.name(), "null");
 }
 
+UTEST_F(GrpcClientTestBaggage, TestGrpcClientSkipsBaggageWithNonTextValue) {
+    sample::ugrpc::GreetingRequest request;
+
+    // gRPC only sends 0x20..0x7E in a text metadata value, while the baggage parser
+    // accepts any other byte that is neither a space nor a separator.
+    BaggageManager().SetBaggage("key1=value\x7f");
+
+    ugrpc::client::CallOptions call_options;
+
+    sample::ugrpc::GreetingResponse in;
+    UEXPECT_NO_THROW(in = GetClient().SayHello(request, std::move(call_options)));
+    ASSERT_EQ(in.name(), "null");
+}
+
 UTEST_F(GrpcClientTestBaggage, TestGrpcClientWrongKey) {
     sample::ugrpc::GreetingRequest request;
 

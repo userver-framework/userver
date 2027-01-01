@@ -31,6 +31,7 @@ public:
                 {"skipped-header", "v1"},
                 {"allowed-header", "v2"},
                 {"X-Upper-Case-Header", "v3"},
+                {"non-text-value-header", "v4\x7f"},
             };
             server::request::SetPropagatedHeaders(headers);
 
