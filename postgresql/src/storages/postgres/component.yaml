@@ -58,6 +58,24 @@ properties:
         enum:
           - getaddrinfo
           - async
+    dns-svcb:
+        type: boolean
+        description: |
+            Discover PostgreSQL hosts via _postgresql.<host> using one cluster hostname per shard
+            in dbconnection or dbalias. Startup requires at least two compatible SVCB targets.
+            Use sslmode=verify-full to authenticate the cluster name on every discovered host.
+            Requires dns_resolver=async and c-ares >= 1.28. Cannot be combined with dns-svcb-names.
+        default: false
+    dns-svcb-names:
+        type: array
+        description: |
+            Alternative to dns-svcb: explicit SVCB owner names, one per shard in shard order.
+            Requires at least two fallback hosts per shard, dns_resolver=async and c-ares >= 1.28.
+            See components::Postgres for the supported PostgreSQL binding and failure behavior.
+        default: []
+        items:
+            type: string
+            description: SVCB owner name for this shard
     persistent-prepared-statements:
         type: boolean
         description: cache prepared statements or not

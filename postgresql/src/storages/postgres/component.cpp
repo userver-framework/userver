@@ -5,6 +5,7 @@
 
 #include <storages/postgres/default_command_controls.hpp>
 #include <storages/postgres/detail/connection.hpp>
+#include <storages/postgres/detail/svcb_discovery.hpp>
 #include <storages/postgres/postgres_config.hpp>
 #include <storages/postgres/postgres_secdist.hpp>
 #include <userver/clients/dns/resolver_utils.hpp>
@@ -165,12 +166,39 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
     auto& testsuite_tasks = testsuite::GetTestsuiteTasks(context);
 
     auto* resolver = clients::dns::GetResolverPtr(config, context);
+    const auto svcb_from_dsn = config["dns-svcb"].As<bool>(false);
+    const auto svcb_names = config["dns-svcb-names"].As<std::vector<std::string>>({});
+    const bool use_svcb = svcb_from_dsn || !svcb_names.empty();
+    if (svcb_from_dsn && !svcb_names.empty()) {
+        throw clients::dns::InvalidConfigException{"Use either dns-svcb or dns-svcb-names, not both"};
+    }
+    if (use_svcb && !resolver) {
+        throw clients::dns::InvalidConfigException{"PostgreSQL SVCB discovery requires dns_resolver: async"};
+    }
+    if (!svcb_names.empty() && svcb_names.size() != cluster_desc.size()) {
+        throw clients::dns::InvalidConfigException{"dns-svcb-names requires one name per shard"};
+    }
     auto metrics = context.FindComponent<components::StatisticsStorage>().GetMetricsStorage();
 
     int shard_number = 0;
     for (auto& dsns : cluster_desc) {
+        std::unique_ptr<pg::detail::SvcbDiscovery> discovery;
+        auto initial_dsns = std::move(dsns);
+        if (use_svcb) {
+            std::optional<std::string> owner;
+            if (!svcb_from_dsn) {
+                owner = svcb_names[shard_number];
+            }
+            discovery = std::make_unique<pg::detail::SvcbDiscovery>(
+                std::move(owner),
+                std::move(initial_dsns),
+                *resolver,
+                pg::detail::SvcbDiscovery::Apply{}
+            );
+            initial_dsns = discovery->Prepare();
+        }
         auto cluster = std::make_shared<pg::Cluster>(
-            std::move(dsns),
+            std::move(initial_dsns),
             resolver,
             bg_task_processor,
             initial_settings_,
@@ -184,9 +212,20 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
             testsuite_tasks,
             config_source_,
             metrics,
-            shard_number++
+            shard_number++,
+            discovery ? discovery->GetAddressHints() : nullptr
         );
         database_->clusters_.push_back(cluster);
+        if (discovery) {
+            svcb_discovery_.push_back(std::move(discovery));
+        }
+    }
+    // No discovery callback may run while the cluster vector is being built.
+    for (std::size_t shard = 0; shard < svcb_discovery_.size(); ++shard) {
+        svcb_discovery_[shard]->Start(
+            name_ + "/svcb/" + std::to_string(shard),
+            [cluster = database_->clusters_[shard]](const pg::DsnList& updated) { cluster->SetDsnList(updated); }
+        );
     }
 
     config_source_.UpdateAndListen(context.Scopes(), this, "postgres", &Postgres::OnConfigUpdate);
@@ -248,7 +287,16 @@ void Postgres::OnConfigUpdate(const dynamic_config::Snapshot& cfg) {
 void Postgres::OnSecdistUpdate(const storages::secdist::SecdistConfig& secdist) {
     const auto& cluster_desc =
         secdist.Get<storages::postgres::secdist::PostgresSettings>().GetShardedClusterDescription(dbalias_);
-    database_->UpdateClusterDescription(cluster_desc);
+    if (svcb_discovery_.empty()) {
+        database_->UpdateClusterDescription(cluster_desc);
+    } else {
+        if (cluster_desc.size() != svcb_discovery_.size()) {
+            throw clients::dns::InvalidConfigException{"Cannot change the shard count with SVCB discovery enabled"};
+        }
+        for (const auto& [shard, dsns] : utils::enumerate(cluster_desc)) {
+            svcb_discovery_[shard]->UpdateBootstrap(dsns);
+        }
+    }
 
     auto snapshot = config_source_.GetSnapshot();
     OnConfigUpdate(snapshot);

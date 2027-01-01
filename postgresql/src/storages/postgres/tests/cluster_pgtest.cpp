@@ -1,17 +1,37 @@
 #include <storages/postgres/tests/util_pgtest.hpp>
 
+#include <ares_version.h>
+#include <libpq-fe.h>
+#include <netinet/in.h>
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
 #include <gtest/gtest.h>
 
+#include <userver/clients/dns/resolver.hpp>
+#include <userver/engine/single_consumer_event.hpp>
+#include <userver/utest/dns_server_mock.hpp>
 #include <userver/utest/utest.hpp>
 
 #include <storages/postgres/detail/connection.hpp>
+#include <storages/postgres/detail/dsn.hpp>
+#include <storages/postgres/detail/svcb_discovery.hpp>
 #include <storages/postgres/postgres_config.hpp>
 #include <userver/dynamic_config/test_helpers.hpp>
 #include <userver/storages/postgres/cluster.hpp>
 #include <userver/storages/postgres/dsn.hpp>
 #include <userver/storages/postgres/exceptions.hpp>
+#include <userver/storages/postgres/statistics.hpp>
 #include <userver/storages/postgres/utest/cluster_local.hpp>
 #include <userver/utils/statistics/metrics_storage.hpp>
+#include <userver/utils/text_light.hpp>
 #include <userver/utils/trx_tracker.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -51,7 +71,9 @@ pg::Cluster CreateCluster(
     engine::TaskProcessor& bg_task_processor,
     size_t max_size,
     testsuite::TestsuiteTasks& testsuite_tasks,
-    pg::ConnectionSettings conn_settings = kCachePreparedStatements
+    pg::ConnectionSettings conn_settings = kCachePreparedStatements,
+    clients::dns::Resolver* resolver = nullptr,
+    std::shared_ptr<pg::detail::DsnAddressHints> address_hints = {}
 ) {
     auto source = dynamic_config::GetDefaultSource();
     auto settings = pg::utest::MakeDefaultClusterSettings();
@@ -59,7 +81,7 @@ pg::Cluster CreateCluster(
     settings.conn_settings = conn_settings;
     return pg::Cluster(
         dsns,
-        nullptr,
+        resolver,
         bg_task_processor,
         settings,
         {kTestCmdCtl, {}, {}},
@@ -68,13 +90,242 @@ pg::Cluster CreateCluster(
         testsuite_tasks,
         source,
         std::make_shared<utils::statistics::MetricsStorage>(),
-        0
+        0,
+        std::move(address_hints)
     );
 }
 
 }  // namespace
 
 class PostgreCluster : public PostgreSQLBase {};
+
+#if ARES_VERSION >= 0x011c00
+class PostgreSvcbCluster : public PostgreSQLBase {
+protected:
+    enum class AddressSource { kAdditional, kHints, kNamesOnly };
+
+    clients::dns::AddrVector ResolveBackend(const pg::Dsn& dsn, clients::dns::Resolver& resolver) {
+        const auto resolved = pg::ResolveDsnHostaddrs(dsn, resolver, MakeDeadline());
+        char* error = nullptr;
+        const std::unique_ptr<PQconninfoOption, decltype(&PQconninfoFree)>
+            options{PQconninfoParse(resolved.GetUnderlying().c_str(), &error), &PQconninfoFree};
+        const std::unique_ptr<char, decltype(&PQfreemem)> error_holder{error, &PQfreemem};
+        if (!options) {
+            throw std::runtime_error{"Cannot parse the PostgreSQL test DSN"};
+        }
+        clients::dns::AddrVector result;
+        for (auto* opt = options.get(); opt->keyword; ++opt) {
+            if (std::string_view{opt->keyword} == "hostaddr" && opt->val) {
+                for (const auto& address : utils::text::Split(opt->val, ",")) {
+                    result.push_back(engine::io::Sockaddr::MakeIPSocketAddress(address));
+                }
+            }
+        }
+        return result;
+    }
+
+    void CheckDiscovery(AddressSource source) {
+        using Mock = utest::DnsServerMock;
+        auto backends = GetDsnListFromEnv();
+        if (backends.size() == 1) {
+            backends.push_back(backends.front());
+        }
+        Mock::DnsAnswerVector answers;
+        clients::dns::Resolver bootstrap_resolver{GetTaskProcessor(), ::userver::static_config::DnsClient{}};
+        std::map<std::string, clients::dns::AddrVector> targets;
+        for (std::size_t i = 0; i < backends.size(); ++i) {
+            const auto target = "node-" + std::to_string(i) + ".svcb.test";
+            const auto host = pg::OptionsFromDsn(backends[i]).host;
+            if (host.starts_with('/') || host.starts_with('@')) {
+                GTEST_SKIP() << "SVCB DNS tests require a TCP PostgreSQL test DSN";
+            }
+            const auto addresses = ResolveBackend(backends[i], bootstrap_resolver);
+            if (addresses.empty()) {
+                GTEST_SKIP() << "The PostgreSQL test DSN has no TCP addresses";
+            }
+            targets.emplace(target, addresses);
+            const auto port_string = pg::OptionsFromDsn(backends[i]).port;
+            const auto port = static_cast<std::uint16_t>(port_string.empty() ? 5432 : std::stoi(port_string));
+            clients::dns::SvcbRecord record{static_cast<std::uint16_t>(i == 1 ? 1 : 2), target, {}};
+            record.params[3] = {static_cast<char>(port >> 8), static_cast<char>(port)};
+            for (const auto& address : addresses) {
+                const auto ipv4 = address.Domain() == engine::io::AddrDomain::kInet;
+                if (source == AddressSource::kHints) {
+                    if (ipv4) {
+                        const auto& raw = address.As<sockaddr_in>()->sin_addr;
+                        record.params[4].append(reinterpret_cast<const char*>(&raw), sizeof(raw));
+                    } else {
+                        const auto& raw = address.As<sockaddr_in6>()->sin6_addr;
+                        record.params[6].append(reinterpret_cast<const char*>(&raw), sizeof(raw));
+                    }
+                }
+                if (source == AddressSource::kAdditional) {
+                    answers.push_back(
+                        {ipv4 ? Mock::RecordType::kA : Mock::RecordType::kAAAA,
+                         address,
+                         60,
+                         target,
+                         Mock::DnsAnswer::Section::kAdditional}
+                    );
+                }
+            }
+            answers.push_back(Mock::MakeSvcbAnswer(record, 60));
+        }
+        engine::SingleConsumerEvent address_query;
+        std::atomic<bool> addresses_ready{source == AddressSource::kNamesOnly};
+        Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
+            if (query.type == Mock::RecordType::kSvcb) {
+                return answers;
+            }
+            address_query.Send();
+            if (!addresses_ready) {
+                throw std::runtime_error{"Address queries are unavailable"};
+            }
+            Mock::DnsAnswerVector result;
+            for (const auto& address : targets.at(query.name)) {
+                const auto type =
+                    address.Domain() == engine::io::AddrDomain::kInet ? Mock::RecordType::kA : Mock::RecordType::kAAAA;
+                if (query.type == type) {
+                    result.push_back({type, address, 60});
+                }
+            }
+            return result;
+        }};
+        ::userver::static_config::DnsClient config;
+        config.hosts_file_path = "/dev/null";
+        config.network_custom_servers = {mock.GetServerAddress()};
+        config.network_attempts = 1;
+        clients::dns::Resolver resolver{GetTaskProcessor(), config};
+        pg::DsnList discovered;
+        pg::Cluster* running_cluster = nullptr;
+        int updates = 0;
+        pg::detail::SvcbDiscovery
+            discovery{"_postgresql.svcb.test", backends, resolver, [&](const pg::DsnList& dsns) {
+                          discovered = dsns;
+                          ++updates;
+                          if (running_cluster) {
+                              running_cluster->SetDsnList(dsns);
+                          }
+                      }};
+        discovery.Refresh();
+        testsuite::TestsuiteTasks testsuite_tasks{true};
+        auto cluster = CreateCluster(
+            discovered,
+            GetTaskProcessor(),
+            1,
+            testsuite_tasks,
+            kCachePreparedStatements,
+            &resolver,
+            discovery.GetAddressHints()
+        );
+        running_cluster = &cluster;
+
+        const auto result = cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_is_in_recovery()");
+
+        EXPECT_FALSE(result.AsSingleRow<bool>());
+        EXPECT_EQ(pg::OptionsFromDsn(discovered.front()).host, "node-0.svcb.test");
+        EXPECT_TRUE(address_query.WaitForEventFor(utest::kMaxTestWaitTime));
+
+        // A single test server has two DNS aliases. Round-robin can use both one-connection pools.
+        const auto backend_pids = [&] {
+            std::set<int> pids;
+            for (std::size_t i = 0; i < discovered.size(); ++i) {
+                pids.insert(cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_backend_pid()")
+                                .AsSingleRow<int>());
+            }
+            return pids;
+        };
+        const auto before = backend_pids();
+        addresses_ready = true;
+        resolver.FlushNetworkCache();
+        for (const auto& [target, addresses] : targets) {
+            static_cast<void>(addresses);
+            resolver.Resolve(target, MakeDeadline());
+        }
+        discovery.Refresh();
+
+        EXPECT_EQ(updates, 1);
+        EXPECT_EQ(backend_pids(), before);
+    }
+};
+
+UTEST_F(PostgreSvcbCluster, ConnectUsingAdditionalWhenAddressQueriesFail) {
+    CheckDiscovery(AddressSource::kAdditional);
+}
+
+UTEST_F(PostgreSvcbCluster, ConnectUsingHintsWhenAddressQueriesFail) { CheckDiscovery(AddressSource::kHints); }
+
+UTEST_F(PostgreSvcbCluster, ConnectUsingNormalResolutionWhenAddressesAreMissing) {
+    CheckDiscovery(AddressSource::kNamesOnly);
+}
+
+UTEST_F(PostgreSvcbCluster, ServiceDsnFollowsMembershipChanges) {
+    using Mock = utest::DnsServerMock;
+    const auto backend = GetDsnFromEnv();
+    const auto options = pg::OptionsFromDsn(backend);
+    if (options.host.starts_with('/') || options.host.starts_with('@')) {
+        GTEST_SKIP() << "SVCB DNS tests require a TCP PostgreSQL test DSN";
+    }
+    clients::dns::Resolver bootstrap_resolver{GetTaskProcessor(), ::userver::static_config::DnsClient{}};
+    const auto addresses = ResolveBackend(backend, bootstrap_resolver);
+    ASSERT_FALSE(addresses.empty());
+    // pg2 is unavailable. Once pg1 leaves the RRset only pg3 can serve a query.
+    const auto first = Mock::MakeSvcbAnswer({1, "pg1.cluster.test", {}}, 0);
+    const auto second = Mock::MakeSvcbAnswer({2, "pg2.cluster.test", {}}, 0);
+    const auto third = Mock::MakeSvcbAnswer({2, "pg3.cluster.test", {}}, 0);
+    Mock::DnsAnswerVector members{first, second};
+    Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
+        if (query.type == Mock::RecordType::kSvcb) {
+            return members;
+        }
+        if (query.name != "pg1.cluster.test" && query.name != "pg3.cluster.test") {
+            return {};
+        }
+        Mock::DnsAnswerVector result;
+        for (const auto& address : addresses) {
+            const auto type =
+                address.Domain() == engine::io::AddrDomain::kInet ? Mock::RecordType::kA : Mock::RecordType::kAAAA;
+            if (query.type == type) {
+                result.push_back({type, address, 60});
+            }
+        }
+        return result;
+    }};
+    ::userver::static_config::DnsClient config;
+    config.hosts_file_path = "/dev/null";
+    config.network_custom_servers = {mock.GetServerAddress()};
+    clients::dns::Resolver resolver{GetTaskProcessor(), config};
+    const auto port = options.port.empty() ? "5432" : options.port;
+    const auto service = pg::detail::WithEndpoint(backend, "cluster.test", port);
+    pg::DsnList active;
+    pg::detail::SvcbDiscovery
+        discovery{std::nullopt, {service}, resolver, [&](const pg::DsnList& dsns) { active = dsns; }};
+    active = discovery.Prepare();
+    ASSERT_EQ(active.size(), 2);
+    testsuite::TestsuiteTasks tasks{true};
+    auto cluster = CreateCluster(
+        active,
+        GetTaskProcessor(),
+        1,
+        tasks,
+        kCachePreparedStatements,
+        &resolver,
+        discovery.GetAddressHints()
+    );
+    EXPECT_EQ(cluster.GetStatistics()->master.host_port, "pg1.cluster.test:" + port);
+
+    members.push_back(third);
+    discovery.Refresh();
+    ASSERT_EQ(active.size(), 3);
+    cluster.SetDsnList(active);
+    members = {second, third};
+    discovery.Refresh();
+    ASSERT_EQ(active.size(), 2);
+    cluster.SetDsnList(active);
+    EXPECT_EQ(cluster.GetStatistics()->master.host_port, "pg3.cluster.test:" + port);
+    EXPECT_EQ(cluster.Execute(pg::ClusterHostType::kMaster, "SELECT 1").AsSingleRow<int>(), 1);
+}
+#endif
 
 UTEST_F(PostgreCluster, ClusterEmptyPool) {
     testsuite::TestsuiteTasks testsuite_tasks{true};

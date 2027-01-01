@@ -2,6 +2,7 @@
 
 #include <netinet/in.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
@@ -96,7 +97,9 @@ public:
     }
 
     DnsMessageWriter& operator<<(const DnsServerMock::DnsAnswer& answer) {
-        if (cname_.empty() || answer.type == DnsServerMock::RecordType::kCname) {
+        if (!answer.name.empty()) {
+            *this << answer.name;
+        } else if (cname_.empty() || answer.type == DnsServerMock::RecordType::kCname) {
             *this << kNameBackref;
         } else {
             *this << cname_;
@@ -128,10 +131,37 @@ public:
                 const uint16_t rdlength = alias.size() + 2;
                 *this << rdlength << alias;
             } break;
+            case DnsServerMock::RecordType::kSvcb: {
+                const auto& raw = std::get<std::string>(answer.data);
+                *this << static_cast<std::uint16_t>(raw.size());
+                CheckSpace(raw.size());
+                std::memcpy(pos_, raw.data(), raw.size());
+                pos_ += raw.size();
+            } break;
             default:
                 UASSERT_MSG(false, "Invalid answer type");
         }
         return *this;
+    }
+
+    void WriteSvcb(const clients::dns::SvcbRecord& record) {
+        *this << record.priority;
+        auto target = record.target;
+        if (!target.empty() && target.back() == '.') {
+            target.pop_back();
+        }
+        if (target.empty()) {
+            CheckSpace(1);
+            Push(0);
+        } else {
+            *this << target;
+        }
+        for (const auto& [key, value] : record.params) {
+            *this << key << static_cast<std::uint16_t>(value.size());
+            CheckSpace(value.size());
+            std::memcpy(pos_, value.data(), value.size());
+            pos_ += value.size();
+        }
     }
 
 private:
@@ -181,8 +211,9 @@ auto ParseMessage(const char* data, size_t size) noexcept {
     query.type = static_cast<DnsServerMock::RecordType>(GetNetworkUint16(pos));
     pos += 2;
     UASSERT_MSG(
-        query.type == DnsServerMock::RecordType::kA || query.type == DnsServerMock::RecordType::kAAAA,
-        "Only A and AAAA queries are supported"
+        query.type == DnsServerMock::RecordType::kA || query.type == DnsServerMock::RecordType::kAAAA ||
+            query.type == DnsServerMock::RecordType::kSvcb,
+        "Only A, AAAA and SVCB queries are supported"
     );
 
     auto qclass = GetNetworkUint16(pos);
@@ -210,11 +241,22 @@ size_t UpdateForAnswer(
     writer.Skip(2);  // txn id
     writer << static_cast<uint16_t>(GetNetworkUint16(data + 2) | kResponseFlag);
     writer.Skip(2);  // queries count
-    writer << static_cast<uint16_t>(answers.size());
-    writer.Skip(original_size - 8);
+    const auto additional_count = std::count_if(answers.begin(), answers.end(), [](const auto& answer) {
+        return answer.section == DnsServerMock::DnsAnswer::Section::kAdditional;
+    });
+    writer << static_cast<uint16_t>(answers.size() - additional_count);
+    writer << uint16_t{0};  // authority count
+    writer << static_cast<uint16_t>(additional_count);
+    writer.Skip(original_size - 12);
 
-    for (const auto& answer : answers) {
-        writer << answer;
+    for (const auto section :
+         {DnsServerMock::DnsAnswer::Section::kAnswer, DnsServerMock::DnsAnswer::Section::kAdditional})
+    {
+        for (const auto& answer : answers) {
+            if (answer.section == section) {
+                writer << answer;
+            }
+        }
     }
     return writer.CurrentPosition();
 }
@@ -236,6 +278,13 @@ DnsServerMock::DnsServerMock(DnsHandler handler)
 {}
 
 std::string DnsServerMock::GetServerAddress() const { return fmt::to_string(listener_->addr); }
+
+DnsServerMock::DnsAnswer DnsServerMock::MakeSvcbAnswer(const clients::dns::SvcbRecord& record, int ttl) {
+    std::vector<char> buffer(kMaxMessageSize);
+    DnsMessageWriter writer{buffer.data(), buffer.size()};
+    writer.WriteSvcb(record);
+    return {RecordType::kSvcb, std::string{buffer.data(), writer.CurrentPosition()}, ttl};
+}
 
 void DnsServerMock::ProcessRequests() {
     // Too big for stack, keep it in dynamic memory

@@ -42,7 +42,8 @@ public:
         testsuite::TestsuiteTasks& testsuite_tasks,
         dynamic_config::Source config_source,
         USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
-        int shard_number
+        int shard_number,
+        std::shared_ptr<DsnAddressHints> address_hints = {}
     );
 
     ~ClusterImpl();
@@ -112,6 +113,7 @@ private:
     rcu::Variable<ExtendedClusterSettings> cluster_settings_;
     concurrent::Variable<TopologyData, engine::SharedMutex> topology_data_;
     clients::dns::Resolver* resolver_{};
+    const std::shared_ptr<DsnAddressHints> address_hints_;
     engine::TaskProcessor& bg_task_processor_;
     dynamic_config::Source config_source_;
     DefaultCommandControls default_cmd_ctls_;

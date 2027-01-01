@@ -159,6 +159,8 @@ public:
     AddrVector QueryFileCache(const std::string& name);
     NetCacheResult QueryNetCache(const std::string& name);
 
+    SvcbResponse ResolveSvcb(const std::string& name, engine::Deadline deadline);
+
     auto GetUpdateMutex(const std::string& name);
     void AccountNetUpdateFailure();
 
@@ -457,6 +459,31 @@ AddrVector Resolver::Resolve(const std::string& name, engine::Deadline deadline)
 
 const Resolver::LookupSourceCounters& Resolver::GetLookupSourceCounters() const {
     return impl_->GetLookupSourceCounters();
+}
+
+SvcbResponse Resolver::Impl::ResolveSvcb(const std::string& name, engine::Deadline deadline) {
+    auto future = net_resolver_.ResolveSvcb(name);
+    try {
+        if (future.wait_until(deadline) != engine::FutureStatus::kReady) {
+            throw NotResolvedException{"SVCB lookup timed out or was cancelled"};
+        }
+        auto response = future.get();
+        ++source_counters_.network;
+        return response;
+    } catch (const ResolverException&) {
+        ++source_counters_.network_failure;
+        throw;
+    }
+}
+
+SvcbResponse Resolver::ResolveSvcb(const std::string& name, engine::Deadline deadline) {
+    if (name.empty() ||
+        name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.") !=
+            std::string::npos)
+    {
+        throw NotResolvedException{"Invalid SVCB owner name"};
+    }
+    return impl_->ResolveSvcb(name, deadline);
 }
 
 void Resolver::ReloadHosts() { impl_->ReloadHosts(); }

@@ -22,11 +22,13 @@ TopologyBase::TopologyBase(
     const DefaultCommandControls& default_cmd_ctls,
     const testsuite::PostgresControl& testsuite_pg_ctl,
     error_injection::Settings ei_settings,
-    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+    USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+    std::shared_ptr<DsnAddressHints> address_hints
 )
     : bg_task_processor_(bg_task_processor),
       dsns_(std::move(dsns)),
       resolver_{resolver},
+      address_hints_{std::move(address_hints)},
       topology_settings_(topology_settings),
       conn_settings_(conn_settings),
       default_cmd_ctls_(default_cmd_ctls),
@@ -56,7 +58,8 @@ std::unique_ptr<Connection> TopologyBase::MakeTopologyConnection(DsnIndex idx) {
         testsuite_pg_ctl_,
         ei_settings_,
         engine::SemaphoreLock{},
-        metrics_
+        metrics_,
+        address_hints_.get()
     );
 }
 

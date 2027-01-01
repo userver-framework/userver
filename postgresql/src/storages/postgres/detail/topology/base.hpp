@@ -51,7 +51,8 @@ public:
         const DefaultCommandControls& default_cmd_ctls,
         const testsuite::PostgresControl& testsuite_pg_ctl,
         error_injection::Settings ei_settings,
-        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics
+        USERVER_NAMESPACE::utils::statistics::MetricsStoragePtr metrics,
+        std::shared_ptr<DsnAddressHints> address_hints = {}
     );
 
     virtual ~TopologyBase() = default;
@@ -78,6 +79,7 @@ private:
     concurrent::BackgroundTaskStorageCore bg_task_storage_;
     const DsnList dsns_;
     clients::dns::Resolver* resolver_;
+    const std::shared_ptr<DsnAddressHints> address_hints_;
     TopologySettings topology_settings_;
     const ConnectionSettings conn_settings_;
     const DefaultCommandControls default_cmd_ctls_;

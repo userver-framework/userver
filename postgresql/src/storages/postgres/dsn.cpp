@@ -7,10 +7,13 @@
 #include <memory>
 #include <sstream>
 #include <string_view>
+#include <utility>
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
 #include <libpq-fe.h>
+
+#include <storages/postgres/detail/dsn.hpp>
 
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/logging/log.hpp>
@@ -123,6 +126,79 @@ Dsn MakeDsn(const T& values) {
 }
 
 }  // namespace
+
+Dsn detail::WithEndpoint(
+    const Dsn& dsn,
+    const std::string& host,
+    const std::string& port,
+    const clients::dns::AddrVector& addresses
+) {
+    std::map<std::string, std::string> options;
+    ParseDSNOptions(dsn, [&options](PQconninfoOption* opt) {
+        if (std::strcmp(opt->keyword, "hostaddr") != 0 && std::strcmp(opt->keyword, "target_session_attrs") != 0) {
+            options.emplace(opt->keyword, opt->val);
+        }
+    });
+    options["host"] = host;
+    options["port"] = port;
+    if (!addresses.empty()) {
+        std::vector<std::string> addrs;
+        for (const auto& addr : addresses) {
+            addrs.push_back(addr.PrimaryAddressString());
+        }
+        options["host"] = JoinDsnValues(std::vector<std::string>(addrs.size(), host));
+        options["hostaddr"] = JoinDsnValues(addrs);
+    }
+    std::string result;
+    for (const auto& [key, value] : options) {
+        if (!result.empty()) {
+            result += ' ';
+        }
+        // Always quote: explicit empty values and whitespace in credentials must
+        // survive rebuilding the DSN. Leave the existing DSN builders unchanged.
+        result += key + "='";
+        for (const char c : value) {
+            if (c == '\\' || c == '\'') {
+                result += '\\';
+            }
+            result += c;
+        }
+        result += '\'';
+    }
+    return Dsn{std::move(result)};
+}
+
+void detail::DsnAddressHints::Update(Entries entries) { entries_.Assign(std::move(entries)); }
+
+Dsn detail::DsnAddressHints::Resolve(
+    const Dsn& dsn,
+    clients::dns::Resolver& resolver,
+    engine::Deadline deadline
+) const {
+    const auto entries = entries_.Read();
+    if (!entries->has_value()) {
+        // Explicit bootstrap hosts are configured by the user, not discovered.
+        return ResolveDsnHostaddrs(dsn, resolver, deadline);
+    }
+    const auto options = OptionsFromDsn(dsn);
+    const auto it = entries->value().find({options.host, options.port});
+    const bool has_hint = it != entries->value().end() && !it->second.expires.IsReached();
+    clients::dns::AddrVector addresses;
+    try {
+        // With a hint we can use a cached answer or start a lookup without waiting.
+        addresses = resolver.Resolve(options.host, has_hint ? engine::Deadline::Passed() : deadline);
+    } catch (const clients::dns::NotResolvedException&) {
+        if (!has_hint) {
+            throw;
+        }
+        addresses = it->second.addresses;
+    }
+    if (addresses.empty()) {
+        throw clients::dns::NotResolvedException{"SVCB target has no addresses"};
+    }
+    // Keep the target in pool keys. Only libpq sees the service identity and the target's IPs.
+    return detail::WithEndpoint(dsn, cluster_host_, options.port, addresses);
+}
 
 DsnList SplitByHost(const Dsn& dsn) {
     std::ostringstream options;
