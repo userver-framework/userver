@@ -4,6 +4,7 @@
 #include <array>
 
 #include <userver/logging/log.hpp>
+#include <userver/utils/encoding/hex.hpp>
 #include <utils/impl/internal_tag.hpp>
 
 #include <fmt/args.h>
@@ -437,12 +438,8 @@ std::string UrlDecode(utils::impl::InternalTag, std::string_view range) {
                 result.append(1, ' ');
                 break;
             case '%':
-                if (std::distance(i, end) > 2) {
-                    const char f = *(i + 1);
-                    const char s = *(i + 2);
-                    int digit = (f >= 'A' ? ((f & 0xDF) - 'A') + 10 : (f - '0')) * 16;
-                    digit += (s >= 'A') ? ((s & 0xDF) - 'A') + 10 : (s - '0');
-                    result.append(1, static_cast<char>(digit));
+                // Both characters have to be hex digits, otherwise '%' does not start an escape and is kept as is.
+                if (std::distance(i, end) > 2 && utils::encoding::FromHex(std::string_view{i + 1, 2}, result) == 2) {
                     i += 2;
                 } else {
                     result.append(1, '%');

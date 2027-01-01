@@ -157,8 +157,17 @@ TEST(UrlDecode, Truncated2) {
 }
 
 TEST(UrlDecode, Invalid) {
-    constexpr std::string_view str = "%%111";
-    EXPECT_EQ("Q11", UrlDecode(str));
+    constexpr std::string_view str = "%%41";
+    EXPECT_EQ("%A", UrlDecode(str));
+}
+
+TEST(UrlDecode, NonHexEscape) {
+    EXPECT_EQ("\r\n", UrlDecode("%0D%0A"));
+    EXPECT_EQ("%GD%GA", UrlDecode("%GD%GA"));
+    EXPECT_EQ("%G0", UrlDecode("%G0"));
+    EXPECT_EQ("%ZZ", UrlDecode("%ZZ"));
+    EXPECT_EQ("%zd", UrlDecode("%zd"));
+    EXPECT_EQ("%\x80\x80", UrlDecode("%\x80\x80"));
 }
 
 TEST(MakeQuery, MultiArgs) {
