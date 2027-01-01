@@ -5,7 +5,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 
 #include <storages/postgres/detail/dsn.hpp>
 #include <userver/clients/dns/resolver_fwd.hpp>
@@ -23,7 +22,6 @@ namespace storages::postgres::detail {
 DsnList MakeSvcbDsnList(
     const Dsn& bootstrap,
     const clients::dns::SvcbResponse& response,
-    const std::vector<std::string>& target_suffixes = {},
     DsnAddressHints::Entries* address_hints = nullptr,
     std::chrono::steady_clock::time_point received_at = std::chrono::steady_clock::now()
 );
@@ -32,13 +30,8 @@ class SvcbDiscovery final {
 public:
     using Apply = std::function<void(const DsnList&)>;
 
-    SvcbDiscovery(
-        std::string owner,
-        DsnList bootstrap,
-        clients::dns::Resolver& resolver,
-        Apply apply,
-        std::vector<std::string> target_suffixes = {}
-    );
+    // Without an explicit owner the only DSN names a service, never a fallback server.
+    SvcbDiscovery(std::optional<std::string> owner, DsnList bootstrap, clients::dns::Resolver& resolver, Apply apply);
     ~SvcbDiscovery();
 
     // Bind the constructed cluster before starting its background refreshes.
@@ -68,8 +61,8 @@ private:
     // Requires mutex_.
     std::chrono::milliseconds GetRefreshPeriod() const;
 
+    const bool owner_from_dsn_;
     const std::string owner_;
-    std::vector<std::string> target_suffixes_;
     clients::dns::Resolver& resolver_;
     Apply apply_;
     engine::Mutex mutex_;
@@ -77,7 +70,7 @@ private:
     DsnList applied_;
     std::optional<clients::dns::SvcbResponse> last_response_;
     std::chrono::steady_clock::time_point last_response_time_{};
-    const std::shared_ptr<DsnAddressHints> address_hints_{std::make_shared<DsnAddressHints>()};
+    const std::shared_ptr<DsnAddressHints> address_hints_;
     bool prepared_{false};
     USERVER_NAMESPACE::utils::PeriodicTask task_;
 };

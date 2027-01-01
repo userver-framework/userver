@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -27,6 +28,8 @@ Dsn WithEndpoint(
 // DSNs used to identify pools. Shared with topology probes and pool connections.
 class DsnAddressHints final {
 public:
+    explicit DsnAddressHints(std::string cluster_host) : cluster_host_(std::move(cluster_host)) {}
+
     struct Entry {
         clients::dns::AddrVector addresses;
         engine::Deadline expires;
@@ -38,7 +41,9 @@ public:
     Dsn Resolve(const Dsn& dsn, clients::dns::Resolver& resolver, engine::Deadline deadline) const;
 
 private:
-    rcu::Variable<Entries> entries_;
+    const std::string cluster_host_;
+    // Disengaged until the first usable SVCB response. An empty map still means discovery succeeded.
+    rcu::Variable<std::optional<Entries>> entries_;
 };
 
 }  // namespace storages::postgres::detail

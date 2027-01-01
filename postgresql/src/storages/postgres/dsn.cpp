@@ -175,21 +175,29 @@ Dsn detail::DsnAddressHints::Resolve(
     clients::dns::Resolver& resolver,
     engine::Deadline deadline
 ) const {
-    const auto options = OptionsFromDsn(dsn);
     const auto entries = entries_.Read();
-    const auto it = entries->find({options.host, options.port});
-    if (it == entries->end() || it->second.expires.IsReached()) {
+    if (!entries->has_value()) {
+        // Explicit bootstrap hosts are configured by the user, not discovered.
         return ResolveDsnHostaddrs(dsn, resolver, deadline);
     }
+    const auto options = OptionsFromDsn(dsn);
+    const auto it = entries->value().find({options.host, options.port});
+    const bool has_hint = it != entries->value().end() && !it->second.expires.IsReached();
     clients::dns::AddrVector addresses;
     try {
-        // A cache miss starts an ordinary background lookup. Suggestions are
-        // private to this discovery and only bridge the wait for that answer.
-        addresses = resolver.Resolve(options.host, engine::Deadline::Passed());
+        // With a hint we can use a cached answer or start a lookup without waiting.
+        addresses = resolver.Resolve(options.host, has_hint ? engine::Deadline::Passed() : deadline);
     } catch (const clients::dns::NotResolvedException&) {
+        if (!has_hint) {
+            throw;
+        }
         addresses = it->second.addresses;
     }
-    return detail::WithEndpoint(dsn, options.host, options.port, addresses);
+    if (addresses.empty()) {
+        throw clients::dns::NotResolvedException{"SVCB target has no addresses"};
+    }
+    // Keep the target in pool keys. Only libpq sees the service identity and the target's IPs.
+    return detail::WithEndpoint(dsn, cluster_host_, options.port, addresses);
 }
 
 DsnList SplitByHost(const Dsn& dsn) {

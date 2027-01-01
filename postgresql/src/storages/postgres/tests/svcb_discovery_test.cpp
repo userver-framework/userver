@@ -6,6 +6,7 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -15,8 +16,11 @@
 #include <storages/postgres/detail/svcb_discovery.hpp>
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/engine/async.hpp>
+#include <userver/formats/yaml/serialize.hpp>
+#include <userver/storages/postgres/component.hpp>
 #include <userver/utest/dns_server_mock.hpp>
 #include <userver/utest/utest.hpp>
+#include <userver/yaml_config/impl/validate_static_config.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -236,6 +240,9 @@ protected:
                   }
                   return {};
               }
+              if (!expected_owner_.empty() && query.name != expected_owner_) {
+                  return {};
+              }
               for (const auto& record : response_.records) {
                   result.push_back(Mock::MakeSvcbAnswer(record, wire_ttl_));
               }
@@ -275,6 +282,7 @@ protected:
     std::atomic<bool> addresses_ready_{false};
     std::atomic<int> wire_ttl_{0};
     Response response_{Membership()};
+    std::string expected_owner_;
     Mock mock_;
     clients::dns::Resolver resolver_;
     pg::DsnList applied_;
@@ -360,6 +368,68 @@ UTEST_F(PostgresSvcbDiscovery, InitialFailureKeepsBootstrapWithoutApplying) {
 
     EXPECT_EQ(initial, Bootstrap());
     EXPECT_EQ(updates_, 0);
+
+    fail_ = false;
+    addresses_ready_ = true;
+    const auto fallback =
+        discovery_.GetAddressHints()
+            ->Resolve(initial.front(), resolver_, engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
+    EXPECT_EQ(ReadOptions(fallback).at("host"), "bootstrap.example");
+}
+
+UTEST_F(PostgresSvcbDiscovery, ServiceDsnDiscoversMembersBeforeConnecting) {
+    const auto config = formats::yaml::FromString(R"(
+# /// [PostgreSQL SVCB discovery config]
+dbconnection: 'postgresql://app@cluster.example.com/app?sslmode=verify-full'
+dns-svcb: true
+# /// [PostgreSQL SVCB discovery config]
+)");
+    yaml_config::impl::Validate(yaml_config::YamlConfig(config, {}), components::Postgres::GetStaticConfigSchema());
+    const pg::Dsn service{config["dbconnection"].As<std::string>()};
+    expected_owner_ = "_postgresql.cluster.example.com";
+    response_.records = {{1, "pg1.cluster.example.com", {}}, {2, "pg2.cluster.example.com", {}}};
+    pg::detail::SvcbDiscovery discovery{std::nullopt, pg::SplitByHost(service), resolver_, {}};
+
+    const auto members = discovery.Prepare();
+
+    ASSERT_EQ(members.size(), 2);
+    EXPECT_EQ(pg::GetHostPort(members.front()), "pg1.cluster.example.com:5432");
+    EXPECT_EQ(pg::GetHostPort(members.back()), "pg2.cluster.example.com:5432");
+    EXPECT_EQ(ReadOptions(members.front()).at("sslmode"), "verify-full");
+}
+
+UTEST_F(PostgresSvcbDiscovery, ServiceDsnDoesNotFallBackToStandalone) {
+    fail_ = true;
+    pg::detail::SvcbDiscovery discovery{std::nullopt, {kBootstrap}, resolver_, {}};
+
+    UEXPECT_THROW(discovery.Prepare(), clients::dns::NotResolvedException);
+}
+
+UTEST_F(PostgresSvcbDiscovery, ServiceDsnRequiresOneClusterName) {
+    using Error = clients::dns::InvalidConfigException;
+    UEXPECT_THROW((pg::detail::SvcbDiscovery{std::nullopt, Bootstrap(), resolver_, {}}), Error);
+    UEXPECT_THROW((pg::detail::SvcbDiscovery{std::nullopt, {pg::Dsn{"dbname=app"}}, resolver_, {}}), Error);
+    UEXPECT_THROW((pg::detail::SvcbDiscovery{std::nullopt, {pg::Dsn{"host=127.0.0.1"}}, resolver_, {}}), Error);
+}
+
+UTEST_F(PostgresSvcbDiscovery, ServiceDsnRotatesCredentialsOnlyForTheOriginalService) {
+    const pg::Dsn service{"host=cluster.example user=app"};
+    response_.records = {{1, "pg1.cluster.example", {}}, {2, "pg2.cluster.example", {}}};
+    pg::detail::SvcbDiscovery
+        discovery{std::nullopt, {service}, resolver_, [this](const pg::DsnList& dsns) {
+                      applied_ = dsns;
+                      ++updates_;
+                  }};
+    discovery.Prepare();
+    discovery.UpdateBootstrap({pg::Dsn{"host=CLUSTER.example. user=app password=rotated"}});
+    ASSERT_EQ(applied_.size(), 2);
+    EXPECT_EQ(ReadOptions(applied_.front()).at("password"), "rotated");
+
+    UEXPECT_THROW(
+        discovery.UpdateBootstrap({pg::Dsn{"host=other.example user=other"}}),
+        clients::dns::InvalidConfigException
+    );
+    EXPECT_EQ(updates_, 1);
 }
 
 UTEST_F(PostgresSvcbDiscovery, SingleBootstrapIsRejectedBeforeClusterConstruction) {
@@ -378,15 +448,29 @@ UTEST_F(PostgresSvcbDiscovery, SingleBootstrapUpdateKeepsLastGoodMembership) {
     EXPECT_EQ(applied_, before);
 }
 
-UTEST_F(PostgresSvcbDiscovery, OutsideTargetKeepsLastGoodMembership) {
-    discovery_.Refresh();
-    const auto before = applied_;
-    response_.records.push_back({2, "outside.example.evil", {}});
+UTEST_F(PostgresSvcbDiscovery, ServiceDsnUsesClusterIdentityForSiblingTargets) {
+    const pg::Dsn service{"postgresql://app@c-example.db.test/app?sslmode=verify-full"};
+    expected_owner_ = "_postgresql.c-example.db.test";
+    response_.records = {{1, "a.db.test", {}}, {2, "b.db.test", {}}};
+    response_.additional["a.db.test"] = {
+        {engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.2"),
+         engine::io::Sockaddr::MakeIPSocketAddress("192.0.2.3")},
+        std::chrono::seconds{60}
+    };
+    pg::detail::SvcbDiscovery discovery{std::nullopt, {service}, resolver_, {}};
+    const auto members = discovery.Prepare();
+    ASSERT_EQ(members.size(), 2);
+    EXPECT_EQ(pg::GetHostPort(members.front()), "a.db.test:5432");
+    const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+    const auto resolved = ReadOptions(discovery.GetAddressHints()->Resolve(members.front(), resolver_, deadline));
+    EXPECT_EQ(resolved.at("host"), "c-example.db.test,c-example.db.test");
+    EXPECT_EQ(resolved.at("hostaddr"), "192.0.2.2,192.0.2.3");
+    EXPECT_EQ(resolved.at("sslmode"), "verify-full");
 
-    UEXPECT_THROW(discovery_.Refresh(), clients::dns::NotResolvedException);
-
-    EXPECT_EQ(applied_, before);
-    EXPECT_EQ(updates_, 1);
+    addresses_ready_ = true;
+    const auto ordinary = ReadOptions(discovery.GetAddressHints()->Resolve(members.back(), resolver_, deadline));
+    EXPECT_EQ(ordinary.at("host"), "c-example.db.test");
+    EXPECT_EQ(ordinary.at("hostaddr"), "192.0.2.1");
 }
 
 UTEST_F(PostgresSvcbDiscovery, AddressHintsBelongOnlyToDiscoveryConnections) {
@@ -399,19 +483,19 @@ UTEST_F(PostgresSvcbDiscovery, AddressHintsBelongOnlyToDiscoveryConnections) {
         discovery_.GetAddressHints()
             ->Resolve(applied_.front(), resolver_, engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
     EXPECT_EQ(ReadOptions(resolved).at("hostaddr"), "192.0.2.1");
-    EXPECT_EQ(ReadOptions(resolved).at("host"), "primary.example");
+    EXPECT_EQ(ReadOptions(resolved).at("host"), "example");
     UEXPECT_THROW(
         resolver_.Resolve("primary.example", engine::Deadline::FromDuration(utest::kMaxTestWaitTime)),
         clients::dns::NotResolvedException
     );
 }
 
-TEST(PostgresSvcb, PrivateHintsPreserveTlsHostAndDeduplicateAddresses) {
+TEST(PostgresSvcb, PrivateHintsPreservePoolHostAndDeduplicateAddresses) {
     auto response = Membership();
     response.records.back().params[4] = std::string{"\xc0\0\2\1\xc0\0\2\1\xc0\0\2\2", 12};
 
     pg::detail::DsnAddressHints::Entries hints;
-    const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response, {}, &hints);
+    const auto dsns = pg::detail::MakeSvcbDsnList(kBootstrap, response, &hints);
 
     EXPECT_EQ(ReadOptions(dsns.front()).at("host"), "primary.example");
     EXPECT_EQ(ReadOptions(dsns.front()).count("hostaddr"), 0);
@@ -429,43 +513,32 @@ TEST(PostgresSvcb, PrivateHintsKeepOriginalResponseExpiry) {
     const auto received_at = std::chrono::steady_clock::now() - std::chrono::hours{1};
     pg::detail::DsnAddressHints::Entries hints;
 
-    pg::detail::MakeSvcbDsnList(kBootstrap, response, {}, &hints, received_at);
+    pg::detail::MakeSvcbDsnList(kBootstrap, response, &hints, received_at);
 
     EXPECT_EQ(hints.at({"primary.example", "6432"}).expires.GetTimePoint(), received_at + response.ttl);
     EXPECT_EQ(hints.at({"replica.example", "5433"}).expires.GetTimePoint(), received_at + std::chrono::seconds{2});
 }
 
-TEST(PostgresSvcb, SuffixMatchingRespectsLabelBoundaries) {
-    auto response = Membership();
-    response.records.push_back({2, "badexample", {}});
-
-    EXPECT_THROW(pg::detail::MakeSvcbDsnList(kBootstrap, response, {"example"}), clients::dns::NotResolvedException);
+UTEST_F(PostgresSvcbDiscovery, OwnerMustIncludeAClusterHostname) {
+    UEXPECT_THROW(
+        (pg::detail::SvcbDiscovery{"_5432._postgresql", Bootstrap(), resolver_, {}}),
+        clients::dns::InvalidConfigException
+    );
 }
 
-UTEST_F(PostgresSvcbDiscovery, ExplicitSuffixAllowsConfiguredTargetNamespace) {
-    pg::DsnList applied;
-    pg::detail::SvcbDiscovery discovery{
-        "_postgresql.cluster.test",
-        Bootstrap(),
-        resolver_,
-        [&](const pg::DsnList& dsns) { applied = dsns; },
-        {"EXAMPLE."}
-    };
-
-    discovery.Refresh();
-
-    EXPECT_EQ(applied, pg::detail::MakeSvcbDsnList(kBootstrap, Membership()));
-}
-
-UTEST_F(PostgresSvcbDiscovery, DefaultSuffixSkipsAllLeadingServiceLabels) {
+UTEST_F(PostgresSvcbDiscovery, ClusterIdentitySkipsAllLeadingServiceLabels) {
     pg::DsnList applied;
     pg::detail::SvcbDiscovery discovery{
         "_5432._postgresql.example", Bootstrap(), resolver_, [&](const pg::DsnList& dsns) { applied = dsns; }
     };
 
+    addresses_ready_ = true;
     discovery.Refresh();
 
-    EXPECT_EQ(applied, pg::detail::MakeSvcbDsnList(kBootstrap, Membership()));
+    const auto resolved =
+        discovery.GetAddressHints()
+            ->Resolve(applied.front(), resolver_, engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
+    EXPECT_EQ(ReadOptions(resolved).at("host"), "example");
 }
 
 UTEST_F(PostgresSvcbDiscovery, EmptyAnswerKeepsLastGoodMembership) {
@@ -519,6 +592,7 @@ UTEST_F(PostgresSvcbDiscovery, NormalAddressesTakePrecedenceOverHints) {
             ->Resolve(applied_.front(), resolver_, engine::Deadline::FromDuration(utest::kMaxTestWaitTime));
 
     EXPECT_EQ(ReadOptions(resolved).at("hostaddr"), "192.0.2.1");
+    EXPECT_EQ(ReadOptions(resolved).at("host"), "example");
 }
 
 UTEST_F_MT(PostgresSvcbDiscovery, StartAlongsideSecretsUpdates, 2) {

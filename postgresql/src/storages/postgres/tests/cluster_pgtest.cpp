@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -19,12 +21,14 @@
 #include <userver/utest/utest.hpp>
 
 #include <storages/postgres/detail/connection.hpp>
+#include <storages/postgres/detail/dsn.hpp>
 #include <storages/postgres/detail/svcb_discovery.hpp>
 #include <storages/postgres/postgres_config.hpp>
 #include <userver/dynamic_config/test_helpers.hpp>
 #include <userver/storages/postgres/cluster.hpp>
 #include <userver/storages/postgres/dsn.hpp>
 #include <userver/storages/postgres/exceptions.hpp>
+#include <userver/storages/postgres/statistics.hpp>
 #include <userver/storages/postgres/utest/cluster_local.hpp>
 #include <userver/utils/statistics/metrics_storage.hpp>
 #include <userver/utils/text_light.hpp>
@@ -222,7 +226,16 @@ protected:
         EXPECT_EQ(pg::OptionsFromDsn(discovered.front()).host, "node-0.svcb.test");
         EXPECT_TRUE(address_query.WaitForEventFor(utest::kMaxTestWaitTime));
 
-        const auto pid = cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_backend_pid()").AsSingleRow<int>();
+        // A single test server has two DNS aliases. Round-robin can use both one-connection pools.
+        const auto backend_pids = [&] {
+            std::set<int> pids;
+            for (std::size_t i = 0; i < discovered.size(); ++i) {
+                pids.insert(cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_backend_pid()")
+                                .AsSingleRow<int>());
+            }
+            return pids;
+        };
+        const auto before = backend_pids();
         addresses_ready = true;
         resolver.FlushNetworkCache();
         for (const auto& [target, addresses] : targets) {
@@ -232,7 +245,7 @@ protected:
         discovery.Refresh();
 
         EXPECT_EQ(updates, 1);
-        EXPECT_EQ(cluster.Execute(pg::ClusterHostType::kMaster, "SELECT pg_backend_pid()").AsSingleRow<int>(), pid);
+        EXPECT_EQ(backend_pids(), before);
     }
 };
 
@@ -244,6 +257,73 @@ UTEST_F(PostgreSvcbCluster, ConnectUsingHintsWhenAddressQueriesFail) { CheckDisc
 
 UTEST_F(PostgreSvcbCluster, ConnectUsingNormalResolutionWhenAddressesAreMissing) {
     CheckDiscovery(AddressSource::kNamesOnly);
+}
+
+UTEST_F(PostgreSvcbCluster, ServiceDsnFollowsMembershipChanges) {
+    using Mock = utest::DnsServerMock;
+    const auto backend = GetDsnFromEnv();
+    const auto options = pg::OptionsFromDsn(backend);
+    if (options.host.starts_with('/') || options.host.starts_with('@')) {
+        GTEST_SKIP() << "SVCB DNS tests require a TCP PostgreSQL test DSN";
+    }
+    clients::dns::Resolver bootstrap_resolver{GetTaskProcessor(), ::userver::static_config::DnsClient{}};
+    const auto addresses = ResolveBackend(backend, bootstrap_resolver);
+    ASSERT_FALSE(addresses.empty());
+    // pg2 is unavailable. Once pg1 leaves the RRset only pg3 can serve a query.
+    const auto first = Mock::MakeSvcbAnswer({1, "pg1.cluster.test", {}}, 0);
+    const auto second = Mock::MakeSvcbAnswer({2, "pg2.cluster.test", {}}, 0);
+    const auto third = Mock::MakeSvcbAnswer({2, "pg3.cluster.test", {}}, 0);
+    Mock::DnsAnswerVector members{first, second};
+    Mock mock{[&](const Mock::DnsQuery& query) -> Mock::DnsAnswerVector {
+        if (query.type == Mock::RecordType::kSvcb) {
+            return members;
+        }
+        if (query.name != "pg1.cluster.test" && query.name != "pg3.cluster.test") {
+            return {};
+        }
+        Mock::DnsAnswerVector result;
+        for (const auto& address : addresses) {
+            const auto type =
+                address.Domain() == engine::io::AddrDomain::kInet ? Mock::RecordType::kA : Mock::RecordType::kAAAA;
+            if (query.type == type) {
+                result.push_back({type, address, 60});
+            }
+        }
+        return result;
+    }};
+    ::userver::static_config::DnsClient config;
+    config.hosts_file_path = "/dev/null";
+    config.network_custom_servers = {mock.GetServerAddress()};
+    clients::dns::Resolver resolver{GetTaskProcessor(), config};
+    const auto port = options.port.empty() ? "5432" : options.port;
+    const auto service = pg::detail::WithEndpoint(backend, "cluster.test", port);
+    pg::DsnList active;
+    pg::detail::SvcbDiscovery
+        discovery{std::nullopt, {service}, resolver, [&](const pg::DsnList& dsns) { active = dsns; }};
+    active = discovery.Prepare();
+    ASSERT_EQ(active.size(), 2);
+    testsuite::TestsuiteTasks tasks{true};
+    auto cluster = CreateCluster(
+        active,
+        GetTaskProcessor(),
+        1,
+        tasks,
+        kCachePreparedStatements,
+        &resolver,
+        discovery.GetAddressHints()
+    );
+    EXPECT_EQ(cluster.GetStatistics()->master.host_port, "pg1.cluster.test:" + port);
+
+    members.push_back(third);
+    discovery.Refresh();
+    ASSERT_EQ(active.size(), 3);
+    cluster.SetDsnList(active);
+    members = {second, third};
+    discovery.Refresh();
+    ASSERT_EQ(active.size(), 2);
+    cluster.SetDsnList(active);
+    EXPECT_EQ(cluster.GetStatistics()->master.host_port, "pg3.cluster.test:" + port);
+    EXPECT_EQ(cluster.Execute(pg::ClusterHostType::kMaster, "SELECT 1").AsSingleRow<int>(), 1);
 }
 #endif
 

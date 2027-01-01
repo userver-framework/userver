@@ -9,10 +9,14 @@
 #include <mutex>
 #include <string_view>
 #include <utility>
+#include <vector>
+
+#include <fmt/format.h>
 
 #include <storages/postgres/detail/dsn.hpp>
 #include <userver/clients/dns/resolver.hpp>
 #include <userver/logging/log.hpp>
+#include <userver/utils/ip.hpp>
 
 USERVER_NAMESPACE_BEGIN
 
@@ -148,6 +152,32 @@ std::optional<std::string> NormalizeHost(std::string host) {
     return host;
 }
 
+std::string ServiceOwner(const DsnList& dsns) {
+    if (dsns.size() != 1) {
+        throw clients::dns::InvalidConfigException{"dns-svcb requires exactly one service DSN per shard"};
+    }
+    const auto host = NormalizeHost(OptionsFromDsn(dsns.front()).host);
+    if (!host || host->find('.') == std::string::npos || USERVER_NAMESPACE::utils::ip::IsIpAddress(*host)) {
+        throw clients::dns::InvalidConfigException{"dns-svcb requires a fully qualified cluster hostname in the DSN"};
+    }
+    return fmt::format("_postgresql.{}", *host);
+}
+
+std::string ClusterHost(std::string_view owner) {
+    while (owner.starts_with('_')) {
+        const auto dot = owner.find('.');
+        if (dot == std::string_view::npos) {
+            break;
+        }
+        owner.remove_prefix(dot + 1);
+    }
+    auto host = NormalizeHost(std::string{owner});
+    if (!host || USERVER_NAMESPACE::utils::ip::IsIpAddress(*host)) {
+        throw clients::dns::InvalidConfigException{"SVCB owner must contain a cluster hostname"};
+    }
+    return std::move(*host);
+}
+
 void ValidateBootstrap(const DsnList& bootstrap) {
     if (bootstrap.size() < 2) {
         throw clients::dns::InvalidConfigException{
@@ -167,7 +197,6 @@ void ValidateBootstrap(const DsnList& bootstrap) {
 DsnList MakeSvcbDsnList(
     const Dsn& bootstrap,
     const clients::dns::SvcbResponse& response,
-    const std::vector<std::string>& target_suffixes,
     DsnAddressHints::Entries* address_hints,
     std::chrono::steady_clock::time_point received_at
 ) {
@@ -189,15 +218,6 @@ DsnList MakeSvcbDsnList(
         auto host = NormalizeHost(record.target);
         if (!host) {
             continue;
-        }
-        if (!target_suffixes.empty() &&
-            std::none_of(
-                target_suffixes.begin(),
-                target_suffixes.end(),
-                [&](const auto& suffix) { return *host == suffix || host->ends_with('.' + suffix); }
-            ))
-        {
-            throw clients::dns::NotResolvedException{"SVCB target is outside dns-svcb-target-suffixes"};
         }
         auto port = default_port;
         if (const auto it = record.params.find(kPort); it != record.params.end()) {
@@ -255,41 +275,20 @@ DsnList MakeSvcbDsnList(
 }
 
 SvcbDiscovery::SvcbDiscovery(
-    std::string owner,
+    std::optional<std::string> owner,
     DsnList bootstrap,
     clients::dns::Resolver& resolver,
-    Apply apply,
-    std::vector<std::string> target_suffixes
+    Apply apply
 )
-    : owner_(std::move(owner)),
-      target_suffixes_(std::move(target_suffixes)),
+    : owner_from_dsn_(!owner),
+      owner_(owner ? std::move(*owner) : ServiceOwner(bootstrap)),
       resolver_(resolver),
       apply_(std::move(apply)),
       bootstrap_(std::move(bootstrap)),
-      applied_(bootstrap_) {
-    if (owner_.empty()) {
-        throw clients::dns::InvalidConfigException{"dns-svcb-names entries must not be empty"};
-    }
-    ValidateBootstrap(bootstrap_);
-    if (target_suffixes_.empty()) {
-        std::string_view suffix{owner_};
-        do {
-            const auto dot = suffix.find('.');
-            if (dot == std::string_view::npos) {
-                throw clients::dns::InvalidConfigException{
-                    "SVCB owner needs a parent domain or dns-svcb-target-suffixes"
-                };
-            }
-            suffix.remove_prefix(dot + 1);
-        } while (suffix.starts_with('_'));
-        target_suffixes_.emplace_back(suffix);
-    }
-    for (auto& suffix : target_suffixes_) {
-        auto normalized = NormalizeHost(suffix);
-        if (!normalized) {
-            throw clients::dns::InvalidConfigException{"Invalid dns-svcb-target-suffixes entry"};
-        }
-        suffix = std::move(*normalized);
+      address_hints_(std::make_shared<DsnAddressHints>(ClusterHost(owner_))) {
+    if (!owner_from_dsn_) {
+        ValidateBootstrap(bootstrap_);
+        applied_ = bootstrap_;
     }
 }
 
@@ -306,6 +305,10 @@ DsnList SvcbDiscovery::Prepare() {
     } catch (const clients::dns::InvalidConfigException&) {
         throw;
     } catch (const std::exception& ex) {
+        if (owner_from_dsn_) {
+            // Passing the service name to Cluster would select Standalone and assume a primary.
+            throw;
+        }
         LOG_LIMITED_WARNING() << "Initial PostgreSQL SVCB discovery failed; keeping bootstrap hosts: " << ex;
     }
     prepared_ = true;
@@ -356,7 +359,7 @@ std::chrono::milliseconds SvcbDiscovery::Refresh(Phase phase) {
     const auto received_at = std::chrono::steady_clock::now();
     std::lock_guard lock{mutex_};
     DsnAddressHints::Entries suggestions;
-    auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response, target_suffixes_, &suggestions, received_at);
+    auto dsns = detail::MakeSvcbDsnList(bootstrap_.front(), response, &suggestions, received_at);
     address_hints_->Update(std::move(suggestions));
     if (dsns != applied_) {
         if (phase == Phase::kRunning) {
@@ -390,18 +393,22 @@ std::chrono::milliseconds SvcbDiscovery::GetRefreshPeriod() const {
 }
 
 void SvcbDiscovery::UpdateBootstrap(DsnList bootstrap) {
-    ValidateBootstrap(bootstrap);
+    if (owner_from_dsn_) {
+        if (ServiceOwner(bootstrap) != owner_) {
+            throw clients::dns::InvalidConfigException{"Restart the service to change the dns-svcb cluster name"};
+        }
+    } else {
+        ValidateBootstrap(bootstrap);
+    }
     std::lock_guard lock{mutex_};
+    if (owner_from_dsn_ && !last_response_) {
+        bootstrap_ = std::move(bootstrap);
+        return;
+    }
     DsnAddressHints::Entries suggestions;
     auto dsns =
         last_response_
-            ? detail::MakeSvcbDsnList(
-                  bootstrap.front(),
-                  *last_response_,
-                  target_suffixes_,
-                  &suggestions,
-                  last_response_time_
-              )
+            ? detail::MakeSvcbDsnList(bootstrap.front(), *last_response_, &suggestions, last_response_time_)
             : bootstrap;
     if (last_response_) {
         // Re-key addresses before apply opens connections; a secrets update

@@ -166,28 +166,34 @@ Postgres::Postgres(const ComponentConfig& config, const ComponentContext& contex
     auto& testsuite_tasks = testsuite::GetTestsuiteTasks(context);
 
     auto* resolver = clients::dns::GetResolverPtr(config, context);
+    const auto svcb_from_dsn = config["dns-svcb"].As<bool>(false);
     const auto svcb_names = config["dns-svcb-names"].As<std::vector<std::string>>({});
-    if (!svcb_names.empty()) {
-        if (!resolver || svcb_names.size() != cluster_desc.size()) {
-            throw clients::dns::InvalidConfigException{
-                "dns-svcb-names requires the async DNS resolver and one name per shard"
-            };
-        }
+    const bool use_svcb = svcb_from_dsn || !svcb_names.empty();
+    if (svcb_from_dsn && !svcb_names.empty()) {
+        throw clients::dns::InvalidConfigException{"Use either dns-svcb or dns-svcb-names, not both"};
+    }
+    if (use_svcb && !resolver) {
+        throw clients::dns::InvalidConfigException{"PostgreSQL SVCB discovery requires dns_resolver: async"};
+    }
+    if (!svcb_names.empty() && svcb_names.size() != cluster_desc.size()) {
+        throw clients::dns::InvalidConfigException{"dns-svcb-names requires one name per shard"};
     }
     auto metrics = context.FindComponent<components::StatisticsStorage>().GetMetricsStorage();
 
     int shard_number = 0;
     for (auto& dsns : cluster_desc) {
         std::unique_ptr<pg::detail::SvcbDiscovery> discovery;
-        auto initial_dsns = svcb_names.empty() ? std::move(dsns) : dsns;
-        if (!svcb_names.empty()) {
-            const auto shard = shard_number;
+        auto initial_dsns = std::move(dsns);
+        if (use_svcb) {
+            std::optional<std::string> owner;
+            if (!svcb_from_dsn) {
+                owner = svcb_names[shard_number];
+            }
             discovery = std::make_unique<pg::detail::SvcbDiscovery>(
-                svcb_names[shard],
-                std::move(dsns),
+                std::move(owner),
+                std::move(initial_dsns),
                 *resolver,
-                pg::detail::SvcbDiscovery::Apply{},
-                config["dns-svcb-target-suffixes"].As<std::vector<std::string>>({})
+                pg::detail::SvcbDiscovery::Apply{}
             );
             initial_dsns = discovery->Prepare();
         }
@@ -285,7 +291,7 @@ void Postgres::OnSecdistUpdate(const storages::secdist::SecdistConfig& secdist) 
         database_->UpdateClusterDescription(cluster_desc);
     } else {
         if (cluster_desc.size() != svcb_discovery_.size()) {
-            throw clients::dns::InvalidConfigException{"Cannot change the shard count with dns-svcb-names enabled"};
+            throw clients::dns::InvalidConfigException{"Cannot change the shard count with SVCB discovery enabled"};
         }
         for (const auto& [shard, dsns] : utils::enumerate(cluster_desc)) {
             svcb_discovery_[shard]->UpdateBootstrap(dsns);
