@@ -8,6 +8,7 @@
 #include <userver/logging/log.hpp>
 #include <userver/server/handlers/auth/digest/directives.hpp>
 #include <userver/server/handlers/auth/digest/exception.hpp>
+#include <userver/utils/text_light.hpp>
 #include <userver/utils/trivial_map.hpp>
 
 USERVER_NAMESPACE_BEGIN
@@ -74,10 +75,18 @@ ContextFromClient Parser::ParseAuthInfo(std::string_view auth_header_value) {
     std::string token;
     std::string value;
 
-    UASSERT_MSG(
-        auth_header_value.substr(0, kDigestWord.size()) == kDigestWord,
-        fmt::format("Result is: '{}'", auth_header_value.substr(0, kDigestWord.size()))
-    );
+    // RFC 7235, 2.1: the credentials start with a case insensitive auth-scheme
+    // token followed by whitespace. The header is attacker controlled, so a value
+    // holding another scheme, or one too short for the scheme and the separator,
+    // is rejected here: the substr below would otherwise throw std::out_of_range,
+    // which is not a digest Exception and escapes the auth checker.
+    if (auth_header_value.size() <= kDigestWord.size() ||
+        !utils::text::ICaseStartsWith(auth_header_value, kDigestWord) ||
+        !std::isspace(static_cast<unsigned char>(auth_header_value[kDigestWord.size()])))
+    {
+        throw ParseException("Invalid authentication scheme");
+    }
+
     auto directives_str = auth_header_value.substr(kDigestWord.size() + 1);
     // delimiter must be unsigned: std::isalnum/std::isspace have undefined
     // behavior when passed a negative value, and directives_str is attacker

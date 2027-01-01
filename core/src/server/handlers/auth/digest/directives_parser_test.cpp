@@ -135,6 +135,43 @@ auth-param="fictional parameter"
     );
 }
 
+TEST(DirectivesParser, CaseInsensitiveAuthScheme) {
+    // RFC 7235, 2.1: the auth-scheme token is case insensitive.
+    const std::string_view directives_str = R"(digest
+username="Mufasa",
+realm="testrealm@host.com",
+nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093",
+uri="/dir/index.html",
+response="6629fae49393a05397450978507c4ef1"
+)";
+    Parser parser;
+    ContextFromClient auth_context;
+    EXPECT_NO_THROW(auth_context = parser.ParseAuthInfo(directives_str));
+
+    EXPECT_EQ(auth_context.username, "Mufasa");
+}
+
+TEST(DirectivesParser, UnsupportedAuthScheme) {
+    // Credentials of another auth-scheme must not be read as Digest directives.
+    const std::string_view directives_str = R"(Bearer
+username="Mufasa",
+realm="testrealm@host.com",
+nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093",
+uri="/dir/index.html",
+response="6629fae49393a05397450978507c4ef1"
+)";
+    Parser parser;
+    EXPECT_THROW(parser.ParseAuthInfo(directives_str), ParseException);
+}
+
+TEST(DirectivesParser, AuthSchemeWithoutDirectives) {
+    // The header is too short to hold the scheme and the separator that follows
+    // it, so stripping them must not read past the end of the value.
+    const std::string_view directives_str = "Digest";
+    Parser parser;
+    EXPECT_THROW(parser.ParseAuthInfo(directives_str), ParseException);
+}
+
 TEST(DirectivesParser, InvalidHeader) {
     const std::string_view directives_str = R"(Digest
 username=="Mufasa",
