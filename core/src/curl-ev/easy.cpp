@@ -594,7 +594,7 @@ void easy::add_resolve(const std::string& host, const std::string& port, const s
                 // host_port_addr, of which we hold a string_view, might be moved in
                 // ReplaceFirstIf, but it's guaranteed that this
                 // lambda is not called after that.
-                return std::string_view{entry}.substr(host_port_view.size()) == host_port_view;
+                return std::string_view{entry}.starts_with(host_port_view);
             },
             std::move(host_port_addr)
         ))
