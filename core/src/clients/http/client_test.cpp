@@ -887,6 +887,43 @@ UTEST(HttpClient, CancellationPolicyIgnoreOnWaitCancel) {
     EXPECT_EQ(completed.load(), 1u);
 }
 
+// The cURL thread starts the next attempt while the task cancels the request.
+UTEST(HttpClient, CancelWhileRetrying) {
+    struct RetriesCounter final : clients::http::MiddlewareBase {
+        bool HookOnRetry(clients::http::MiddlewareRequest&) override {
+            // Synchronization with the test would hide the race from ThreadSanitizer.
+            retries.fetch_add(1, std::memory_order_relaxed);
+            return true;
+        }
+
+        std::atomic<unsigned> retries{0};
+    } middleware;
+
+    // Nobody listens on this port. A server in this process could hide the race too, because ThreadSanitizer treats all
+    // the sockets as a single synchronization object.
+    const std::string unavailable_url = "http://127.0.0.1:1";
+    constexpr unsigned kMinRetries = 2;  // The second call of the hook means that the first retry has already started
+    auto http_client_ptr = utest::CreateHttpClientWithMiddleware(middleware);
+
+    for (unsigned i = 0; i < kFewRepetitions; ++i) {
+        middleware.retries.store(0, std::memory_order_relaxed);
+        auto future =
+            http_client_ptr->CreateRequest()
+                .post(unavailable_url, kTestData)
+                .retry(100)
+                .timeout(kTimeout)
+                .async_perform();
+
+        const auto deadline = engine::Deadline::FromDuration(utest::kMaxTestWaitTime);
+        while (middleware.retries.load(std::memory_order_relaxed) < kMinRetries && !deadline.IsReached()) {
+            engine::Yield();
+        }
+        ASSERT_GE(middleware.retries.load(std::memory_order_relaxed), kMinRetries);
+        EXPECT_FALSE(future.IsReady());
+        future.Cancel();
+    }
+}
+
 UTEST(HttpClient, CancelRetries) {
     using std::chrono::duration_cast;
     using std::chrono::milliseconds;

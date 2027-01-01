@@ -495,11 +495,15 @@ void RequestState::OnCompleted(std::shared_ptr<RequestState> holder, std::error_
         holder->response()->SetStatusCode(Status::kInternalServerError);
     }
 
+    const auto status_code = static_cast<Status>(easy.get_response_code());
+
     // TODO don't swallow errors, report them to StreamedResponse
     auto* stream_data = std::get_if<StreamData>(&holder->data_);
     if (stream_data && !stream_data->headers_promise_set.exchange(true)) {
         LOG_DEBUG() << "Stream API, status code is set (with body)";
         if (!err) {
+            // The user may read the status code right after set_value().
+            holder->response()->SetStatusCode(status_code);
             stream_data->headers_promise.set_value();
         } else {
             // The task will wake up and may reuse RequestState.
@@ -507,8 +511,6 @@ void RequestState::OnCompleted(std::shared_ptr<RequestState> holder, std::error_
             promise.set_exception(holder->PrepareException(err));
         }
     }
-
-    const auto status_code = static_cast<Status>(easy.get_response_code());
 
     holder->CheckResponseDeadline(err, status_code);
 
@@ -586,7 +588,10 @@ void RequestState::OnCompleted(std::shared_ptr<RequestState> holder, std::error_
         std::visit(visitor, holder->data_);
     } else {
         span.AddTag(tracing::kHttpResponseStatusCode, status_code);
-        holder->response()->SetStatusCode(status_code);
+        if (!stream_data) {
+            // In the stream API the status code is already set, and the user may already be reading it.
+            holder->response()->SetStatusCode(status_code);
+        }
         holder->response()->SetStats(easy.get_local_stats());
 
         if (holder->response()->IsError()) {
@@ -1141,6 +1146,11 @@ void RequestState::ThrowDeadlineExpiredException() {
     std::rethrow_exception(PrepareDeadlinePassedException(GetLoggedOriginalUrl(), LocalStats{}));
 }
 
+LocalStats RequestState::FetchLocalStats() {
+    // The ev thread may be handling the request, and cURL handles are not thread-safe.
+    return easy().GetThreadControl().RunInEvLoopSyncWithResult([this] { return easy().get_local_stats(); });
+}
+
 void RequestState::ResetDataForNewRequest() {
     response_ = std::make_shared<Response>();
     response_->SetExpectedStatusCodes(expected_status_codes_);
@@ -1367,7 +1377,7 @@ void RequestState::WaitForRequestCompletion() {
     UASSERT(engine::current_task::ShouldCancel());
     throw CancelException(
         "Wait for the previous HTTP response was aborted due to task cancellation",
-        easy().get_local_stats(),
+        FetchLocalStats(),
         ErrorKind::kCancel
     );
 }
