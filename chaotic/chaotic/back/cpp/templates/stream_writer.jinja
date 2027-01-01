@@ -82,7 +82,7 @@
             {% if type.extra_type == True %}
                 WriteToStream(field_value, sw);
             {% else %}
-                WriteToStream({{ type.extra_type.parser_type('', '') }}{ field_value }, sw);
+                WriteToStream({{ type.extra_parser_type('', '') }}{ field_value }, sw);
             {% endif %}
             }
     {% endif %}

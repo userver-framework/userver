@@ -257,7 +257,11 @@
                     = {{ userver }}::formats::common::Type::kObject;
 
                     for (const auto&[field_key, field_value]: value.extra) {
+                    {% if type.extra_type.nullable %}
+                        vb.EmplaceNocheck(field_key, {{ type.extra_parser_type('', '') }}{ field_value });
+                    {% else %}
                         vb.EmplaceNocheck(field_key, {{ _generate_serializer_value(type.extra_type, 'field_value') }});
+                    {% endif %}
                     }
                 {% else %}
                     {#- additionalProperties: false #}
