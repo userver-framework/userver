@@ -122,13 +122,16 @@ public:
     LruBase& operator=(const LruBase& lru) = delete;
 
     bool Put(const T& key, U value);
+    bool PutHashed(const T& key, U value, std::size_t hash);
 
     template <typename... Args>
     U* Emplace(const T&, Args&&... args);
 
     void Erase(const T& key);
+    void EraseHashed(const T& key, std::size_t hash);
 
     U* Get(const T& key) { return GetTransparentImpl(key); }
+    U* GetHashed(const T& key, std::size_t hash) { return GetTransparentImpl(key, hash); }
 
     template <class Key>
     U* GetTransparent(const Key& key) {
@@ -160,8 +163,20 @@ public:
     std::size_t GetCapacity() const;
 
 private:
+    struct PrecomputedHash {
+        std::size_t hash;
+
+        template <class Key>
+        std::size_t operator()(const Key&) const noexcept {
+            return hash;
+        }
+    };
+
     template <class Key>
     U* GetTransparentImpl(const Key& key);
+
+    template <class Key>
+    U* GetTransparentImpl(const Key& key, std::size_t hash);
 
     using Node = LruNode<T, U>;
     using List = boost::intrusive::list<Node, boost::intrusive::constant_time_size<false>>;
@@ -198,6 +213,8 @@ private:
     using BucketType = typename Map::bucket_type;
 
     U& Add(const T& key, U value);
+    U& AddHashed(const T& key, U value, std::size_t hash);
+    U& InsertNodeHashed(NodeType&& node, std::size_t hash) noexcept;
     void MarkRecentlyUsed(Node& node) noexcept;
     std::unique_ptr<Node> ExtractNode(typename List::iterator it) noexcept;
 
@@ -216,39 +233,50 @@ LruBase<T, U, Hash, Equal>::LruBase(size_t max_size, const Hash& hash, const Equ
 
 template <typename T, typename U, typename Hash, typename Eq>
 bool LruBase<T, U, Hash, Eq>::Put(const T& key, U value) {
-    auto it = map_.find(key, map_.hash_function(), map_.key_eq());
+    return PutHashed(key, std::move(value), map_.hash_function()(key));
+}
+
+template <typename T, typename U, typename Hash, typename Eq>
+bool LruBase<T, U, Hash, Eq>::PutHashed(const T& key, U value, std::size_t hash) {
+    auto it = map_.find(key, PrecomputedHash{hash}, map_.key_eq());
     if (it != map_.end()) {
         it->SetValue(std::move(value));
         MarkRecentlyUsed(*it);
         return false;
     }
 
-    Add(key, std::move(value));
+    AddHashed(key, std::move(value), hash);
     return true;
 }
 
 template <typename T, typename U, typename Hash, typename Eq>
 template <typename... Args>
 U* LruBase<T, U, Hash, Eq>::Emplace(const T& key, Args&&... args) {
-    auto* existing = Get(key);
+    const auto hash = map_.hash_function()(key);
+    auto* existing = GetTransparentImpl(key, hash);
     if (existing) {
         return existing;
     }
 
     if constexpr (std::is_move_assignable_v<U>) {
-        return &Add(key, U{std::forward<Args>(args)...});
+        return &AddHashed(key, U{std::forward<Args>(args)...}, hash);
     } else {
         auto node = std::make_unique<Node>(T{key}, std::forward<Args>(args)...);
         if (map_.size() >= buckets_.size()) {
             ExtractNode(list_.begin());
         }
-        return &InsertNode(std::move(node));
+        return &InsertNodeHashed(std::move(node), hash);
     }
 }
 
 template <typename T, typename U, typename Hash, typename Eq>
 void LruBase<T, U, Hash, Eq>::Erase(const T& key) {
-    auto it = map_.find(key, map_.hash_function(), map_.key_eq());
+    EraseHashed(key, map_.hash_function()(key));
+}
+
+template <typename T, typename U, typename Hash, typename Eq>
+void LruBase<T, U, Hash, Eq>::EraseHashed(const T& key, std::size_t hash) {
+    auto it = map_.find(key, PrecomputedHash{hash}, map_.key_eq());
     if (it == map_.end()) {
         return;
     }
@@ -258,7 +286,13 @@ void LruBase<T, U, Hash, Eq>::Erase(const T& key) {
 template <typename T, typename U, typename Hash, typename Eq>
 template <class Key>
 U* LruBase<T, U, Hash, Eq>::GetTransparentImpl(const Key& key) {
-    auto it = map_.find(key, map_.hash_function(), map_.key_eq());
+    return GetTransparentImpl(key, map_.hash_function()(key));
+}
+
+template <typename T, typename U, typename Hash, typename Eq>
+template <class Key>
+U* LruBase<T, U, Hash, Eq>::GetTransparentImpl(const Key& key, std::size_t hash) {
+    auto it = map_.find(key, PrecomputedHash{hash}, map_.key_eq());
     if (it == map_.end()) {
         return nullptr;
     }
@@ -345,15 +379,20 @@ std::size_t LruBase<T, U, Hash, Eq>::GetCapacity() const {
 
 template <typename T, typename U, typename Hash, typename Eq>
 U& LruBase<T, U, Hash, Eq>::Add(const T& key, U value) {
+    return AddHashed(key, std::move(value), map_.hash_function()(key));
+}
+
+template <typename T, typename U, typename Hash, typename Eq>
+U& LruBase<T, U, Hash, Eq>::AddHashed(const T& key, U value, std::size_t hash) {
     if (map_.size() < buckets_.size()) {
         auto node = std::make_unique<Node>(T{key}, std::move(value));
-        return InsertNode(std::move(node));
+        return InsertNodeHashed(std::move(node), hash);
     }
 
     auto node = ExtractNode(list_.begin());
     node->SetKey(key);
     node->SetValue(std::move(value));
-    return InsertNode(std::move(node));
+    return InsertNodeHashed(std::move(node), hash);
 }
 
 template <typename T, typename U, typename Hash, typename Eq>
@@ -374,9 +413,20 @@ std::unique_ptr<LruNode<T, U>> LruBase<T, U, Hash, Eq>::ExtractNode(typename Lis
 template <typename T, typename U, typename Hash, typename Eq>
 U& LruBase<T, U, Hash, Eq>::InsertNode(LruBase<T, U, Hash, Eq>::NodeType&& node) noexcept {
     UASSERT(node);
+    const auto hash = map_.hash_function()(node->GetKey());
+    return InsertNodeHashed(std::move(node), hash);
+}
 
-    auto [it, ok] = map_.insert(*node);  // noexcept
+template <typename T, typename U, typename Hash, typename Eq>
+U& LruBase<T, U, Hash, Eq>::InsertNodeHashed(LruBase<T, U, Hash, Eq>::NodeType&& node,
+                                             std::size_t hash) noexcept {
+    UASSERT(node);
+
+    typename Map::insert_commit_data commit_data;
+    auto [it, ok] = map_.insert_check(node->GetKey(), PrecomputedHash{hash}, map_.key_eq(), commit_data);
     UASSERT(ok);
+    (void)it;
+    map_.insert_commit(*node, commit_data);
     list_.insert(list_.end(), *node);  // noexcept
 
     return node.release()->GetValue();
