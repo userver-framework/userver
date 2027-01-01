@@ -121,7 +121,7 @@
             const auto value = val.template As<std::int64_t>();
             const auto converted_opt = TryConvert(value, {{ userver }}::chaotic::convert::To<{{ local_name }}>{});
             if (!converted_opt) {
-                {{ userver }}::chaotic::ThrowForValue(fmt::format("Invalid enum value ({}) for type {{ type.cpp_global_name() }}", value), val);
+                {{ userver }}::chaotic::ThrowForValue(fmt::format("Invalid enum value ({}), expected one of: {}", value, {{ enum_map_name(type) }}.DescribeSecond()), val);
             }
             return *converted_opt;
         }
@@ -139,7 +139,7 @@
           {% if type.with_fallback %}
             return {{ local_name }}::{{ type.enums[0].cpp_name }};
           {% else %}
-            {{ userver }}::chaotic::ThrowForValue(fmt::format("Invalid enum value ({}) for type {{ type.cpp_global_name() }}", value), val);
+            {{ userver }}::chaotic::ThrowForValue(fmt::format("Invalid enum value ({}), expected one of: {}", value, {{ enum_map_name(type) }}.DescribeSecond()), val);
           {% endif %}
         }
     {% elif type.get_py_type() == 'CppStructAllOf' %}
