@@ -7,11 +7,13 @@
 #include <chrono>
 #include <optional>
 
+#include <userver/cache/impl/cache_backend.hpp>
 #include <userver/cache/lru_cache_config.hpp>
 #include <userver/cache/lru_cache_statistics.hpp>
 #include <userver/cache/nway_lru_cache.hpp>
 #include <userver/dump/common.hpp>
 #include <userver/dump/dumper.hpp>
+#include <userver/dump/helpers.hpp>
 #include <userver/engine/async.hpp>
 #include <userver/utils/datetime.hpp>
 #include <userver/utils/impl/cached_time.hpp>
@@ -55,9 +57,19 @@ impl::ExpirableValue<Value> Read(dump::Reader& reader, dump::To<impl::ExpirableV
 /// Use @ref cache::LruMap for non-expirable LRU cache.
 ///
 /// @snippet core/src/cache/expirable_lru_cache_test.cpp Sample ExpirableLruCache
-template <typename Key, typename Value, typename Hash = std::hash<Key>, typename Equal = std::equal_to<Key>>
+template <
+    typename Key,
+    typename Value,
+    typename Hash = std::hash<Key>,
+    typename Equal = std::equal_to<Key>,
+    template <typename, typename, typename, typename> class Backend = cache::NWayLRU>
 class ExpirableLruCache final {
 public:
+    using BackendType = Backend<Key, impl::ExpirableValue<Value>, Hash, Equal>;
+    static_assert(impl::CacheBackend<BackendType, Key, impl::ExpirableValue<Value>, Hash, Equal>);
+
+    static constexpr bool kBackendSupportsDump = impl::DumpableCacheBackend<BackendType>;
+
     /// @brief Type of function used to compute or refresh a value for a key
     using UpdateValueFunc = std::function<Value(const Key&)>;
 
@@ -231,86 +243,139 @@ public:
 private:
     bool IsExpired(std::chrono::steady_clock::time_point update_time, std::chrono::steady_clock::time_point now) const;
 
-    bool ShouldUpdate(std::chrono::steady_clock::time_point update_time, std::chrono::steady_clock::time_point now)
-        const;
+    bool ShouldUpdate(
+        std::chrono::steady_clock::time_point update_time,
+        std::chrono::steady_clock::time_point now
+    ) const;
 
-    cache::NWayLRU<Key, impl::ExpirableValue<Value>, Hash, Equal> lru_;
+    BackendType backend_;
     std::atomic<std::chrono::milliseconds> max_lifetime_{std::chrono::milliseconds(0)};
     std::atomic<BackgroundUpdateMode> background_update_mode_{BackgroundUpdateMode::kDisabled};
     impl::ExpirableLruCacheStatistics stats_;
     utils::impl::WaitTokenStorage wait_token_storage_;
 };
 
-template <typename Key, typename Value, typename Hash, typename Equal>
+/// @brief Expirable cache facade parameterized by its storage backend.
+template <
+    typename Key,
+    typename Value,
+    template <typename, typename, typename, typename> class Backend,
+    typename Hash = std::hash<Key>,
+    typename Equal = std::equal_to<Key>>
+using ExpirableCache = ExpirableLruCache<Key, Value, Hash, Equal, Backend>;
+
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
 ExpirableLruCache<
     Key,
     Value,
     Hash,
-    Equal>::ExpirableLruCache(size_t ways, size_t way_size, const Hash& hash, const Equal& equal)
-    : lru_(ways, way_size, hash, equal)
-{}
+    Equal,
+    Backend>::ExpirableLruCache(size_t ways, size_t way_size, const Hash& hash, const Equal& equal)
+    : backend_(ways, way_size, hash, equal) {}
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-ExpirableLruCache<Key, Value, Hash, Equal>::~ExpirableLruCache() {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+ExpirableLruCache<Key, Value, Hash, Equal, Backend>::~ExpirableLruCache() {
     wait_token_storage_.WaitForAllTokens();
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::SetWaySize(size_t way_size) {
-    lru_.UpdateWaySize(way_size);
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::SetWaySize(size_t way_size) {
+    backend_.UpdateWaySize(way_size);
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-std::chrono::milliseconds ExpirableLruCache<Key, Value, Hash, Equal>::GetMaxLifetime() const noexcept {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+std::chrono::milliseconds ExpirableLruCache<Key, Value, Hash, Equal, Backend>::GetMaxLifetime() const noexcept {
     return max_lifetime_.load();
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::SetMaxLifetime(std::chrono::milliseconds max_lifetime) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::SetMaxLifetime(std::chrono::milliseconds max_lifetime) {
     max_lifetime_ = max_lifetime;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::SetBackgroundUpdate(BackgroundUpdateMode background_update) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::SetBackgroundUpdate(BackgroundUpdateMode background_update) {
     background_update_mode_ = background_update;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
 Value ExpirableLruCache<
     Key,
     Value,
     Hash,
-    Equal>::Get(const Key& key, const UpdateValueFunc& update_func, ReadMode read_mode) {
+    Equal,
+    Backend>::Get(const Key& key, const UpdateValueFunc& update_func, ReadMode read_mode) {
     auto now = utils::datetime::SteadyNow();
     auto opt_old_value = GetOptional(key, update_func);
     if (opt_old_value) {
         return std::move(*opt_old_value);
     }
 
-    auto mutex = lru_.GetMutexForKey(key);
+    auto mutex = backend_.LockKey(key);
     const std::lock_guard lock(mutex);
     // Test one more time - concurrent ExpirableLruCache::Get()
     // might have put the value
-    auto old_value = lru_.Get(key);
+    auto old_value = backend_.Get(key);
     if (old_value && !IsExpired(old_value->update_time, now)) {
         return std::move(old_value->value);
     }
 
     auto value = update_func(key);
     if (read_mode == ReadMode::kUseCache) {
-        lru_.Put(key, {.value = value, .update_time = now});
+        backend_.Put(key, {.value = value, .update_time = now});
     }
     return value;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
 std::optional<Value> ExpirableLruCache<
     Key,
     Value,
     Hash,
-    Equal>::GetOptional(const Key& key, const UpdateValueFunc& update_func) {
+    Equal,
+    Backend>::GetOptional(const Key& key, const UpdateValueFunc& update_func) {
     auto now = utils::datetime::SteadyNow();
-    auto old_value = lru_.Get(key);
+    auto old_value = backend_.Get(key);
 
     if (old_value) {
         if (!IsExpired(old_value->update_time, now)) {
@@ -330,9 +395,14 @@ std::optional<Value> ExpirableLruCache<
     return std::nullopt;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-std::optional<Value> ExpirableLruCache<Key, Value, Hash, Equal>::GetOptionalUnexpirable(const Key& key) {
-    auto old_value = lru_.Get(key);
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+std::optional<Value> ExpirableLruCache<Key, Value, Hash, Equal, Backend>::GetOptionalUnexpirable(const Key& key) {
+    auto old_value = backend_.Get(key);
 
     if (old_value) {
         impl::CacheHit(stats_);
@@ -343,14 +413,20 @@ std::optional<Value> ExpirableLruCache<Key, Value, Hash, Equal>::GetOptionalUnex
     return std::nullopt;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
 std::optional<Value> ExpirableLruCache<
     Key,
     Value,
     Hash,
-    Equal>::GetOptionalUnexpirableWithUpdate(const Key& key, const UpdateValueFunc& update_func) {
+    Equal,
+    Backend>::GetOptionalUnexpirableWithUpdate(const Key& key, const UpdateValueFunc& update_func) {
     auto now = utils::datetime::SteadyNow();
-    auto old_value = lru_.Get(key);
+    auto old_value = backend_.Get(key);
 
     if (old_value) {
         impl::CacheHit(stats_);
@@ -366,14 +442,20 @@ std::optional<Value> ExpirableLruCache<
     return std::nullopt;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
 std::optional<impl::ExpirableValue<Value>> ExpirableLruCache<
     Key,
     Value,
     Hash,
-    Equal>::GetOptionalNoUpdateWithLastUpdateTime(const Key& key) {
+    Equal,
+    Backend>::GetOptionalNoUpdateWithLastUpdateTime(const Key& key) {
     const auto now = utils::datetime::SteadyNow();
-    const auto old_value = lru_.Get(key);
+    const auto old_value = backend_.Get(key);
     if (old_value) {
         if (!IsExpired(old_value->update_time, now)) {
             impl::CacheHit(stats_);
@@ -386,8 +468,13 @@ std::optional<impl::ExpirableValue<Value>> ExpirableLruCache<
     return std::nullopt;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-std::optional<Value> ExpirableLruCache<Key, Value, Hash, Equal>::GetOptionalNoUpdate(const Key& key) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+std::optional<Value> ExpirableLruCache<Key, Value, Hash, Equal, Backend>::GetOptionalNoUpdate(const Key& key) {
     auto value_with_update_time = GetOptionalNoUpdateWithLastUpdateTime(key);
     if (value_with_update_time.has_value()) {
         return value_with_update_time->value;
@@ -395,89 +482,142 @@ std::optional<Value> ExpirableLruCache<Key, Value, Hash, Equal>::GetOptionalNoUp
     return std::nullopt;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::Put(const Key& key, const Value& value) {
-    lru_.Put(key, {.value = value, .update_time = utils::datetime::SteadyNow()});
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::Put(const Key& key, const Value& value) {
+    backend_.Put(key, {.value = value, .update_time = utils::datetime::SteadyNow()});
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::Put(const Key& key, Value&& value) {
-    lru_.Put(key, {.value = std::move(value), .update_time = utils::datetime::SteadyNow()});
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::Put(const Key& key, Value&& value) {
+    backend_.Put(key, {.value = std::move(value), .update_time = utils::datetime::SteadyNow()});
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-const impl::ExpirableLruCacheStatistics& ExpirableLruCache<Key, Value, Hash, Equal>::GetStatistics() const {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+const impl::ExpirableLruCacheStatistics& ExpirableLruCache<Key, Value, Hash, Equal, Backend>::GetStatistics() const {
     return stats_;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-size_t ExpirableLruCache<Key, Value, Hash, Equal>::GetSizeApproximate() const {
-    return lru_.GetSize();
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+size_t ExpirableLruCache<Key, Value, Hash, Equal, Backend>::GetSizeApproximate() const {
+    return backend_.GetSize();
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::Invalidate() {
-    lru_.Invalidate();
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::Invalidate() {
+    backend_.Invalidate();
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::InvalidateByKey(const Key& key) {
-    lru_.InvalidateByKey(key);
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::InvalidateByKey(const Key& key) {
+    backend_.InvalidateByKey(key);
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
 template <typename Predicate>
-void ExpirableLruCache<Key, Value, Hash, Equal>::InvalidateByKeyIf(const Key& key, Predicate pred) {
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::InvalidateByKeyIf(const Key& key, Predicate pred) {
     auto now = utils::datetime::SteadyNow();
 
-    auto mutex = lru_.GetMutexForKey(key);
+    auto mutex = backend_.LockKey(key);
     const std::lock_guard lock(mutex);
-    const auto cur_value = lru_.Get(key);
+    const auto cur_value = backend_.Get(key);
 
     if (cur_value.has_value() && !IsExpired(cur_value->update_time, now) && pred(cur_value->value)) {
         InvalidateByKey(key);
     }
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::UpdateInBackground(const Key& key, UpdateValueFunc update_func) {
-    impl::CacheBackgroundUpdate(stats_);
-
-    // cache will wait for all detached tasks in ~ExpirableLruCache()
-    engine::DetachUnscopedUnsafe(engine::AsyncNoTracing(
-        [token = wait_token_storage_.GetToken(), this, key, update_func = std::move(update_func)] {
-            auto mutex = lru_.GetMutexForKey(key);
-            const std::unique_lock lock(mutex, std::try_to_lock);
-            if (!lock) {
-                // someone is updating the key right now
-                return;
-            }
-
-            auto now = utils::datetime::SteadyNow();
-            auto value = update_func(key);
-            lru_.Put(key, {.value = value, .update_time = now});
-        }
-    ));
-}
-
-template <typename Key, typename Value, typename Hash, typename Equal>
-bool ExpirableLruCache<
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<
     Key,
     Value,
     Hash,
-    Equal>::IsExpired(std::chrono::steady_clock::time_point update_time, std::chrono::steady_clock::time_point now)
-    const {
+    Equal,
+    Backend>::UpdateInBackground(const Key& key, UpdateValueFunc update_func) {
+    impl::CacheBackgroundUpdate(stats_);
+
+    // cache will wait for all detached tasks in ~ExpirableLruCache()
+    engine::DetachUnscopedUnsafe(
+        engine::AsyncNoTracing(
+            [token = wait_token_storage_.GetToken(), this, key, update_func = std::move(update_func)] {
+                auto mutex = backend_.LockKey(key);
+                const std::unique_lock lock(mutex, std::try_to_lock);
+                if (!lock) {
+                    // someone is updating the key right now
+                    return;
+                }
+
+                auto now = utils::datetime::SteadyNow();
+                auto value = update_func(key);
+                backend_.Put(key, {.value = value, .update_time = now});
+            }
+        )
+    );
+}
+
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+bool ExpirableLruCache<Key, Value, Hash, Equal, Backend>::IsExpired(
+    std::chrono::steady_clock::time_point update_time,
+    std::chrono::steady_clock::time_point now
+) const {
     auto max_lifetime = max_lifetime_.load();
     return max_lifetime.count() != 0 && update_time + max_lifetime < now;
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-bool ExpirableLruCache<
-    Key,
-    Value,
-    Hash,
-    Equal>::ShouldUpdate(std::chrono::steady_clock::time_point update_time, std::chrono::steady_clock::time_point now)
-    const {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+bool ExpirableLruCache<Key, Value, Hash, Equal, Backend>::ShouldUpdate(
+    std::chrono::steady_clock::time_point update_time,
+    std::chrono::steady_clock::time_point now
+) const {
     auto max_lifetime = max_lifetime_.load();
     return (background_update_mode_.load() == BackgroundUpdateMode::kEnabled) && max_lifetime.count() != 0 &&
            update_time + max_lifetime / 2 < now;
@@ -487,11 +627,16 @@ bool ExpirableLruCache<
 /// for convenience.
 ///
 /// @snippet core/src/cache/expirable_lru_cache_test.cpp Sample LruCacheWrapper
-template <typename Key, typename Value, typename Hash = std::hash<Key>, typename Equal = std::equal_to<Key>>
+template <
+    typename Key,
+    typename Value,
+    typename Hash = std::hash<Key>,
+    typename Equal = std::equal_to<Key>,
+    template <typename, typename, typename, typename> class Backend = cache::NWayLRU>
 class LruCacheWrapper final {
 public:
     /// @brief The underlying cache type
-    using Cache = ExpirableLruCache<Key, Value, Hash, Equal>;
+    using Cache = ExpirableLruCache<Key, Value, Hash, Equal, Backend>;
     /// @brief Read mode for @ref Get (same as Cache::ReadMode)
     using ReadMode = typename Cache::ReadMode;
 
@@ -504,9 +649,7 @@ public:
     /// @param update_func Function to compute value when key is missing or
     /// expired.
     LruCacheWrapper(std::shared_ptr<Cache> cache, typename Cache::UpdateValueFunc update_func)
-        : cache_(std::move(cache)),
-          update_func_(std::move(update_func))
-    {}
+        : cache_(std::move(cache)), update_func_(std::move(update_func)) {}
 
     /// @brief Returns cached value or computes it if key is missing in cache.
     ///
@@ -554,25 +697,57 @@ private:
     typename Cache::UpdateValueFunc update_func_;
 };
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::Write(dump::Writer& writer) const {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::Write(dump::Writer& writer) const {
     utils::impl::UpdateGlobalTime();
-    lru_.Write(writer);
+    if constexpr (impl::DumpableCacheBackend<BackendType>) {
+        backend_.Write(writer);
+    } else {
+        dump::ThrowDumpUnimplemented("cache backend");
+    }
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::Read(dump::Reader& reader) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::Read(dump::Reader& reader) {
     utils::impl::UpdateGlobalTime();
-    lru_.Read(reader);
+    if constexpr (impl::DumpableCacheBackend<BackendType>) {
+        backend_.Read(reader);
+    } else {
+        dump::ThrowDumpUnimplemented("cache backend");
+    }
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void ExpirableLruCache<Key, Value, Hash, Equal>::SetDumper(std::shared_ptr<dump::Dumper> dumper) {
-    lru_.SetDumper(std::move(dumper));
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void ExpirableLruCache<Key, Value, Hash, Equal, Backend>::SetDumper(std::shared_ptr<dump::Dumper> dumper) {
+    if constexpr (impl::DumpableCacheBackend<BackendType>) {
+        backend_.SetDumper(std::move(dumper));
+    } else if (dumper) {
+        dump::ThrowDumpUnimplemented("cache backend");
+    }
 }
 
-template <typename Key, typename Value, typename Hash, typename Equal>
-void DumpMetric(utils::statistics::Writer& writer, const ExpirableLruCache<Key, Value, Hash, Equal>& cache) {
+template <
+    typename Key,
+    typename Value,
+    typename Hash,
+    typename Equal,
+    template <typename, typename, typename, typename> class Backend>
+void DumpMetric(utils::statistics::Writer& writer, const ExpirableLruCache<Key, Value, Hash, Equal, Backend>& cache) {
     writer["current-documents-count"] = cache.GetSizeApproximate();
     writer = cache.GetStatistics();
 }
